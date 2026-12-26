@@ -160,7 +160,8 @@
     if (s.deblock == 1) return;
     int sy = p.px->stride[0], sc = p.px->stride[1];
     uint8_t* D[3] = {p.px->p[0] + my * 16 * sy + mx * 16, p.px->p[1] + my * 8 * sc + mx * 8, p.px->p[2] + my * 8 * sc + mx * 8};
-    for (int dir = 0; dir < 2; dir++) for (int e = 0; e < 4; e++) {
+    const bool plain = !m.intra() && !m.part && !m.nz;  // one motion, no residual: nothing to smooth inside
+    for (int dir = 0; dir < 2; dir++) for (int e = 0; e < (plain ? 1 : 4); e++) {
       const Mb* n = &m;
       if (!e) {
         if (dir ? !my : !mx) continue;

@@ -1,7 +1,8 @@
 package com.aidx.app
 
-import android.content.Intent
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -25,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.Coverage
 import com.aidx.engine.DecoderOrder
@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
 internal enum class Screen(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Movie),
     SETTINGS("Settings", Icons.Rounded.Settings),
+    PLAYBACK("Playback", Icons.Rounded.PlayCircle),
     DECODER("Decoder", Icons.Rounded.Tune),
     PROCESSORS("Processors", Icons.Rounded.Memory),
     FORMATS("Formats", Icons.Rounded.VideoFile),
@@ -75,12 +76,9 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             finishActivity = { activity?.finishAndRemoveTask() },
         )
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            store.save(store.find(uri.toString()) ?: RecentVideo(uri.toString(), PlayerActivity.displayName(context, uri)))
-            context.startActivity(PlayerActivity.intent(context, uri))
-        }
+    fun play(queue: List<RecentVideo>, uri: String) {
+        PlayQueue.set(queue)
+        context.startActivity(PlayerActivity.intent(context, Uri.parse(uri)))
     }
     BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS) Screen.HOME else Screen.SETTINGS }
 
@@ -122,18 +120,18 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             }
         },
     ) { padding ->
+        if (page == Screen.HOME) {
+            HomePage(recent, Modifier.padding(padding), play = ::play, onRemove = { store.remove(it.uri); reload() })
+            return@Scaffold
+        }
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (page) {
-                Screen.HOME -> HomePage(
-                    recent,
-                    onOpen = { picker.launch(arrayOf("video/*")) },
-                    onPlay = { context.startActivity(PlayerActivity.intent(context, Uri.parse(it.uri))) },
-                    onRemove = { store.remove(it.uri); reload() },
-                )
+                Screen.HOME -> Unit
                 Screen.SETTINGS -> {
+                    SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
                     SettingsLink(Screen.DECODER, "Which decoder plays a video first") { page = it }
                     SettingsLink(Screen.PROCESSORS, "How the CPU, GPU and NPU share the work") { page = it }
                     SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
@@ -146,6 +144,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                         modifier = Modifier.clickable { page = Screen.UPDATES },
                     )
                 }
+                Screen.PLAYBACK -> PlaybackPage(settings)
                 Screen.DECODER -> DecoderPage(settings)
                 Screen.PROCESSORS -> ProcessorsPage(settings)
                 Screen.FORMATS -> Coverage.entries.forEach {
@@ -171,35 +170,30 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
 }
 
 @Composable
-private fun HomePage(recent: List<RecentVideo>, onOpen: () -> Unit, onPlay: (RecentVideo) -> Unit, onRemove: (RecentVideo) -> Unit) {
-    Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Rounded.FolderOpen, null)
-        Spacer(Modifier.width(8.dp))
-        Text("Open video")
-    }
-    if (recent.isEmpty()) {
-        Text("Videos you open appear here, ready to resume.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    Text("Recent", style = MaterialTheme.typography.titleMedium)
-    recent.forEach { video ->
-        ListItem(
-            headlineContent = { Text(video.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { LinearProgressIndicator(progress = { video.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) },
-            leadingContent = { Icon(Icons.Rounded.PlayCircle, null) },
-            trailingContent = { IconButton(onClick = { onRemove(video) }) { Icon(Icons.Rounded.Close, "Remove ${video.title}") } },
-            modifier = Modifier.clickable { onPlay(video) },
-        )
-    }
-}
-
-@Composable
 private fun SettingsLink(target: Screen, detail: String, open: (Screen) -> Unit) = ListItem(
     headlineContent = { Text(target.title) },
     supportingContent = { Text(detail) },
     leadingContent = { Icon(target.icon, null) },
     modifier = Modifier.clickable { open(target) },
 )
+
+@Composable
+private fun PlaybackPage(settings: AppSettings) {
+    var pip by remember { mutableStateOf(settings.pip) }
+    var background by remember { mutableStateOf(settings.background) }
+    var gestures by remember { mutableStateOf(settings.gestures) }
+    var resume by remember { mutableStateOf(settings.resume) }
+    var next by remember { mutableStateOf(settings.autoNext) }
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { /* sound continues either way */ }
+    Toggle("Picture in picture", "Keep the video in a small window when you leave the app", pip) { pip = it; settings.pip = it }
+    Toggle("Background sound", "Keep playing sound when the video is not visible", background) {
+        background = it; settings.background = it
+        if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    Toggle("Gestures", "Swipe to seek or change brightness and volume, double-tap to skip, hold for 2×", gestures) { gestures = it; settings.gestures = it }
+    Toggle("Resume", "Continue a video where you stopped", resume) { resume = it; settings.resume = it }
+    Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
+}
 
 @Composable
 private fun DecoderPage(settings: AppSettings) {

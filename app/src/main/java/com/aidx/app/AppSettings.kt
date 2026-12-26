@@ -3,6 +3,8 @@ package com.aidx.app
 import android.content.Context
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EnhanceMode
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 
 internal inline fun <reified T : Enum<T>> parseEnum(name: String?, default: T): T =
     enumValues<T>().firstOrNull { it.name == name } ?: default
@@ -22,4 +24,20 @@ internal class AppSettings(context: Context) {
     var showStats: Boolean
         get() = prefs.getBoolean("showStats", true)
         set(v) = prefs.edit().putBoolean("showStats", v).apply()
+    var pip by flag("pip", true)
+    var background by flag("background", false)
+    var gestures by flag("gestures", true)
+    var resume by flag("resume", true)
+    var autoNext by flag("autoNext", true)
+    var preset: Int
+        get() = prefs.getInt("preset", -1)
+        set(v) = prefs.edit().putInt("preset", v).apply()
+    var subtitlePercent: Int
+        get() = prefs.getInt("subtitlePercent", 100)
+        set(v) = prefs.edit().putInt("subtitlePercent", v).apply()
+
+    private fun flag(name: String, default: Boolean) = object : ReadWriteProperty<Any?, Boolean> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>) = prefs.getBoolean(name, default)
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) = prefs.edit().putBoolean(name, value).apply()
+    }
 }

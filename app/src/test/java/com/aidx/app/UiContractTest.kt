@@ -28,8 +28,15 @@ class UiContractTest {
     }
 
     @Test fun updatesComeLastAfterADivider() {
-        val menu = main.substringAfter("Screen.SETTINGS -> {").substringBefore("Screen.DECODER -> DecoderPage")
+        val menu = main.substringAfter("Screen.SETTINGS -> {").substringBefore("Screen.PLAYBACK -> PlaybackPage")
         assertTrue(menu.indexOf("HorizontalDivider(") in 0 until menu.indexOf("\"About & updates\""))
+    }
+
+    @Test fun pictureInPictureIsWired() {
+        val manifest = src("app/src/main/AndroidManifest.xml")
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(manifest.contains("supportsPictureInPicture=\"true\"") && manifest.contains("smallestScreenSize"))
+        assertTrue(player.contains("setAutoEnterEnabled(") && player.contains("onPictureInPictureModeChanged("))
     }
 
     @Test fun noLogsPageAndNoStoredLogs() {

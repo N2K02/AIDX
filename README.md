@@ -17,6 +17,15 @@ Everything else (HEVC, VP9, AV1, interlaced, 10-bit, DRM) plays through Android'
 
 AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. Choose **Settings > Decoder > Android first** for long viewing.
 
+## Player
+
+- Picture in picture, background sound with a media notification, screen lock, rotation
+- Video library with folders, search, sorting and thumbnails; plays the list in order and resumes where you stopped
+- Files, and HTTP, HLS, DASH and RTSP links
+- Swipes for seek, brightness and volume; double-tap to skip; hold for 2x
+- Speed 0.25x to 4x, audio and subtitle tracks, added subtitle files (SRT, VTT, ASS, TTML), subtitle size
+- Equalizer presets, volume boost, sleep timer, A-B repeat, crop and stretch, saved pictures
+
 ## Layout
 
 - `core/`: the decoders, plain C++17, no dependencies

@@ -8,6 +8,7 @@ object EngineStats {
     private val inputs = AtomicLong()
     private val corrupt = AtomicLong()
     @Volatile var stage = EnhanceStage.NONE
+    @Volatile var threads = 0
     @Volatile var npuMs = 0f
     @Volatile var npuNote = ""
     @Volatile var gpuNote = ""

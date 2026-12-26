@@ -40,16 +40,39 @@ class Workers {
  private:
   void run() {
     for (int y; (y = row_.fetch_add(1)) < h_;) {
+      int above = 0;
       for (int x = 0; x < w_; x++) {
         if (y > 0) {
-          int need = x + 2 < w_ ? x + 2 : w_, spins = 0;
-          while (progress_[y - 1].load(std::memory_order_acquire) < need)
-            if (++spins > 64) std::this_thread::yield();
+          int need = x + 2 < w_ ? x + 2 : w_;
+          if (above < need) above = waitFor(y - 1, need);
         }
         (*fn_)(x, y);
-        progress_[y].store(x + 1, std::memory_order_release);
+        progress_[y].store(x + 1);
+        // Wake sleepers in batches: a wake-up costs more than decoding a few macroblocks.
+        Bed& bed = beds_[y & 15];
+        if (((x & 15) == 15 || x + 1 == w_) && bed.sleepers.load() > 0) {
+          { std::lock_guard<std::mutex> l(bed.m); }
+          bed.cv.notify_all();
+        }
       }
     }
+  }
+  // Short spin, then sleep. Sleeping threads free their core instead of burning battery.
+  int waitFor(int row, int need) {
+    for (int i = 0; i < 200; i++) {
+      int v = progress_[row].load(std::memory_order_acquire);
+      if (v >= need) return v;
+#if defined(__aarch64__)
+      __asm__ __volatile__("yield");
+#endif
+    }
+    int target = need + 16 < w_ ? need + 16 : w_;  // let a useful amount of work build up
+    Bed& bed = beds_[row & 15];
+    std::unique_lock<std::mutex> l(bed.m);
+    bed.sleepers++;
+    bed.cv.wait(l, [&] { return progress_[row].load() >= target; });
+    bed.sleepers--;
+    return progress_[row].load();
   }
   void loop() {
     uint64_t seen = 0;
@@ -69,6 +92,8 @@ class Workers {
   std::vector<std::atomic<int>> progress_;
   std::mutex m_;
   std::condition_variable cv_, done_;
+  struct Bed { std::mutex m; std::condition_variable cv; std::atomic<int> sleepers{0}; };  // one per waiting row
+  Bed beds_[16];
   std::atomic<int> row_{0};
   const std::function<void(int, int)>* fn_ = nullptr;
   int w_ = 0, h_ = 0, busy_ = 0;

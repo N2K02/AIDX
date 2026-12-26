@@ -50,8 +50,10 @@ class AidxVideoRenderer(
     ): Decoder<DecoderInputBuffer, out VideoDecoderOutputBuffer, out DecoderException> {
         val codec = codecOf(format.sampleMimeType) ?: throw DecoderException("Unexpected format")
         uncovered(codec, format)?.let { throw DecoderException("Not covered by AIDX: $it") }
+        val threads = Processors.decoderThreads(Runtime.getRuntime().availableProcessors(), format.width, format.height, format.frameRate)
         EngineStats.reset()
-        return AidxDecoder(codec, format, configOf(format), Processors.decoderThreads(Runtime.getRuntime().availableProcessors()), enhance)
+        EngineStats.threads = threads
+        return AidxDecoder(codec, format, configOf(format), threads, enhance)
     }
 
     override fun setDecoderOutputMode(outputMode: Int) = Unit
