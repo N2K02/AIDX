@@ -1,6 +1,7 @@
 package com.aidx.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,5 +92,13 @@ class EffortTest {
         repeat(20) { e.update(9, 10, 6, 38f, 1) }
         assertEquals(2, e.threads)
         assertEquals(0, e.ease)
+    }
+
+    @Test fun aCorrectedFrameRateChangesTheNeed() {
+        val e = Effort(2, 8, 40f)
+        assertFalse(e.update(6, 10, 2, 30f, 0))
+        e.frameMs = 1000f / 60 // the file did not say it shows 60 pictures a second
+        assertTrue(e.update(6, 10, 2, 30f, 0))
+        assertEquals(3, e.threads)
     }
 }

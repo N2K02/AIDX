@@ -56,6 +56,8 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
 @Composable
 private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
     var clock by remember { mutableStateOf(false) }
+    Switcher("Autopilot", "Decides about processors, sharpness, black bars, sound and battery, and takes back what does not help. What you change yourself stays.", ui.autopilot, actions::autopilot)
+    if (ui.autopilot) ui.decisions.take(4).forEach { Text(PlaybackText.decision(it), style = MaterialTheme.typography.bodyMedium) }
     Text("Finish by a set time", style = MaterialTheme.typography.titleMedium)
     Text("Speeds up only the parts without dialogue when automatic subtitles are on. Otherwise the whole video plays a little faster.", style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -152,6 +154,7 @@ private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
     LookSlider("Saturation", look.saturation, 0f..3f) { actions.look(look.copy(saturation = it)) }
     LookSlider("Gamma", look.gamma, 0.3f..3f) { actions.look(look.copy(gamma = it)) }
     Chips("Colour vision help", ColourHelp.entries.map { it.label }, look.help.ordinal) { actions.look(look.copy(help = ColourHelp.entries[it])) }
+    if (ui.cropped) OutlinedButton(onClick = actions::showBars) { Text("Show the black bars again") }
     Chips("Shape", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { ui.panel = Panel.NONE; actions.screenshot() }) { Text("Save picture") }

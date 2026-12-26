@@ -29,4 +29,10 @@ class PlaybackTextTest {
         assertEquals(EnhanceMode.AUTO, parseEnum("OLD_VALUE", EnhanceMode.AUTO))
         assertEquals(EnhanceMode.OFF, parseEnum("OFF", EnhanceMode.AUTO))
     }
+
+    @Test fun decisionsSayHowTheyWorkedOut() {
+        val n = com.aidx.engine.Autopilot.Note(0, "Black bars cut off", com.aidx.engine.Autopilot.Outcome.UNDONE)
+        assertEquals("Black bars cut off · taken back", PlaybackText.decision(n))
+        assertEquals("Normal sound again", PlaybackText.decision(n.copy(text = "Normal sound again", outcome = com.aidx.engine.Autopilot.Outcome.DONE)))
+    }
 }

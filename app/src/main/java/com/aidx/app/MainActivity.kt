@@ -37,6 +37,7 @@ import com.aidx.engine.Brain
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceMode
+import com.aidx.engine.Experience
 import com.aidx.engine.Goal
 import com.aidx.engine.Plan
 import com.aidx.engine.Processors
@@ -70,6 +71,7 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Movie),
     NETWORK("Network folders", Icons.Rounded.Lan),
     SETTINGS("Settings", Icons.Rounded.Settings),
+    AUTOPILOT("Autopilot", Icons.Rounded.AutoAwesome),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
     DECODER("Decoder", Icons.Rounded.Tune),
     PROCESSORS("Processors", Icons.Rounded.Memory),
@@ -152,6 +154,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             when (screen) {
                 Screen.HOME, Screen.NETWORK -> Unit
                 Screen.SETTINGS -> {
+                    SettingsLink(Screen.AUTOPILOT, "AIDX runs the player by itself") { page = it }
                     SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
                     SettingsLink(Screen.DECODER, "Which decoder plays a video first") { page = it }
                     SettingsLink(Screen.PROCESSORS, "How the CPU, GPU and NPU share the work") { page = it }
@@ -166,6 +169,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                     )
                 }
                 Screen.PLAYBACK -> PlaybackPage(settings)
+                Screen.AUTOPILOT -> AutopilotPage(settings)
                 Screen.DECODER -> DecoderPage(settings)
                 Screen.PROCESSORS -> ProcessorsPage(settings)
                 Screen.FORMATS -> Coverage.entries.forEach {
@@ -198,6 +202,26 @@ private fun SettingsLink(target: Screen, detail: String, open: (Screen) -> Unit)
     leadingContent = { Icon(target.icon, null) },
     modifier = Modifier.clickable { open(target) },
 )
+
+@Composable
+private fun AutopilotPage(settings: AppSettings) {
+    var on by remember { mutableStateOf(settings.autopilot) }
+    var known by remember { mutableStateOf(settings.experience) }
+    val lessons = remember(known) { Experience().apply { load(known) }.lessons() }
+    Toggle("Autopilot", "Watches every video, looks ahead, decides, and takes back what does not help", on) { on = it; settings.autopilot = it }
+    listOf(
+        "Processors" to "Cores, threads and the NPU follow what the next pictures need. Extras pause before the phone gets hot.",
+        "Picture" to "Sharpness fits the size on your screen and the quality of the file. Colours are repaired scene by scene. Black bars inside a video are cut off when the picture gets larger.",
+        "Screen" to "The refresh rate follows the video.",
+        "Sound" to "Quiet speech comes up and sudden noise down, more so at night or at low volume.",
+        "Subtitles" to "Switched on when a video speaks a language your phone is not set to.",
+    ).forEach { (name, detail) -> ListItem(headlineContent = { Text(name) }, supportingContent = { Text(detail) }) }
+    Text("What you change yourself while watching stays as you set it.", style = MaterialTheme.typography.bodyMedium)
+    if (lessons.isEmpty()) return
+    Text("What it learned on this phone", style = MaterialTheme.typography.titleMedium)
+    lessons.forEach { (what, helped, tried) -> Text("$what: helped $helped of $tried times", style = MaterialTheme.typography.bodyMedium) }
+    TextButton(onClick = { settings.experience = ""; known = "" }) { Text("Forget this") }
+}
 
 @Composable
 private fun PlaybackPage(settings: AppSettings) {

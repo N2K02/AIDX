@@ -3,12 +3,15 @@
 package com.aidx.engine
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.decoder.CryptoConfig
 import androidx.media3.decoder.Decoder
 import androidx.media3.decoder.DecoderException
@@ -18,11 +21,14 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.DecoderVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Media3 video renderer backed by AIDX's decoder (CPU), screen stage (GPU) and filter (NPU). */
 class AidxVideoRenderer(
@@ -73,15 +79,16 @@ class AidxVideoRenderer(
     override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) {
         try {
             if (screen == 0L) screen = AidxNative.screenCreate()
-            val sharpen = if (EngineStats.stage == EnhanceStage.GPU) SHARPEN else 0f
+            val sharpen = if (EngineStats.stage == EnhanceStage.GPU) tuning.sharpness else 0f
             val degrees = outputBuffer.format?.rotationDegrees ?: 0
             val began = android.os.SystemClock.elapsedRealtimeNanos()
-            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare),
+            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare, tuning.crop),
                 FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
             val ms = (android.os.SystemClock.elapsedRealtimeNanos() - began) / 1e6f
             EngineStats.screenMs = if (EngineStats.screenMs == 0f) ms else EngineStats.screenMs * 0.95f + ms * 0.05f
             EngineStats.gpuNote = note
             if (pictures++ % 12 == 0L) lookAtScreen()
+            matchScreen(surface)
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
         } finally {
             outputBuffer.release()
@@ -92,27 +99,40 @@ class AidxVideoRenderer(
     private val size = IntArray(2)
     private fun lookAtScreen() {
         val scene = FloatArray(11)
-        val seen = AidxNative.screenSeen(screen, size, scene)
+        val bars = FloatArray(5)
+        val seen = AidxNative.screenSeen(screen, size, scene, bars)
+        EngineStats.bars = bars
         EngineStats.screenWidth = size[0]; EngineStats.screenHeight = size[1]
         if (seen) EngineStats.scene = scene
     }
+
+    /** Tells Android how many pictures a second are coming, so the screen can refresh in step with them. */
+    private fun matchScreen(surface: Surface) {
+        val fps = EngineStats.fps
+        if (Build.VERSION.SDK_INT < 30 || fps < 1f || fps == matchedFps && surface === matched) return
+        matched = surface; matchedFps = fps
+        runCatching { surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
+    }
+    private var matched: Surface? = null
+    private var matchedFps = 0f
 
     override fun onDisabled() {
         super.onDisabled()
         // Detach from the surface so Android's decoder can use it next.
         if (screen != 0L) AidxNative.screenDestroy(screen)
         screen = 0L
+        matched = null
     }
 
     companion object {
-        private const val SHARPEN = 0.5f
-
         internal fun codecOf(mime: String?): Int? = when (mime) {
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
             MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC
             MimeTypes.VIDEO_VP9 -> AidxNative.CODEC_VP9
             MimeTypes.VIDEO_AV1 -> AidxNative.CODEC_AV1
             MimeTypes.VIDEO_MJPEG -> AidxNative.CODEC_MJPEG
+            MimeTypes.VIDEO_MPEG, MimeTypes.VIDEO_MPEG2 -> AidxNative.CODEC_MPEG2
+            MimeTypes.VIDEO_MP4V, MimeTypes.VIDEO_DIVX -> AidxNative.CODEC_MPEG4
             else -> null
         }
 
@@ -128,6 +148,28 @@ class AidxVideoRenderer(
                 AidxNative.CODEC_VP9 -> FileColour.vp9Gap(format.codecs)
                 else -> null
             }
+    }
+}
+
+/** Runs the [Leveller] on ordinary 16-bit sound. Anything else, such as sound decoded by a receiver, passes by. */
+private class LevellerStage(private val leveller: Leveller) : BaseAudioProcessor() {
+    private var samples = ShortArray(0)
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
+        leveller.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        return inputAudioFormat
+    }
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val n = inputBuffer.remaining() / 2
+        if (n == 0) return
+        if (samples.size < n) samples = ShortArray(n)
+        inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer().get(samples, 0, n)
+        inputBuffer.position(inputBuffer.limit())
+        leveller.process(samples, n)
+        val out = replaceOutputBuffer(n * 2)
+        out.asShortBuffer().put(samples, 0, n)
+        out.position(n * 2)
+        out.flip()
     }
 }
 
@@ -157,7 +199,11 @@ class AidxRenderersFactory(
     init { setEnableDecoderFallback(true) }
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
-        super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)?.let { DelayedAudioSink(it, tuning) }
+        DelayedAudioSink(
+            DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(LevellerStage(tuning.leveller))).build(),
+            tuning,
+        )
 
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
         val made = ArrayList<Renderer>()

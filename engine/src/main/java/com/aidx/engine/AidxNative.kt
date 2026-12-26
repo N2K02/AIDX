@@ -12,6 +12,8 @@ internal object AidxNative {
     const val CODEC_HEVC = 2
     const val CODEC_VP9 = 3
     const val CODEC_AV1 = 4
+    const val CODEC_MPEG2 = 5
+    const val CODEC_MPEG4 = 6
 
     external fun create(codec: Int, threads: Int, config: ByteArray?): Long
     external fun destroy(decoder: Long)
@@ -41,8 +43,8 @@ internal object AidxNative {
     external fun screenDestroy(screen: Long)
     external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int): String?
 
-    /** The picture's size on the screen, and what AI colour measured in the scene (false: nothing yet). */
-    external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray): Boolean
+    /** The picture's size on the screen, what AI colour measured in the scene (false: nothing yet), and the black [bars] inside the video. */
+    external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray, bars: FloatArray): Boolean
 
     external fun npuName(): String
     external fun npuOpen(width: Int, height: Int, upscale: Boolean, why: Array<String?>): Long

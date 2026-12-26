@@ -9,9 +9,9 @@ data class PictureLook(
 ) {
     val changed: Boolean get() = this != PictureLook()
     /** [compare] leaves the left half of the screen as it was. */
-    internal fun values(compare: Boolean = false) = floatArrayOf(
+    internal fun values(compare: Boolean = false, crop: Crop? = null) = floatArrayOf(
         brightness.coerceIn(-0.5f, 0.5f), contrast.coerceIn(0f, 2f), saturation.coerceIn(0f, 3f), gamma.coerceIn(0.3f, 3f), if (automatic) 1f else 0f,
-    ) + ColourMatrix.grade(temperature, tint, help) + if (compare) 1f else 0f
+    ) + ColourMatrix.grade(temperature, tint, help) + floatArrayOf(if (compare) 1f else 0f, crop?.left ?: 0f, crop?.top ?: 0f, crop?.right ?: 0f, crop?.bottom ?: 0f)
 }
 
 enum class PicturePreset(val label: String, val look: PictureLook) {
@@ -62,6 +62,15 @@ class Tuning {
     @Volatile var thermal = 0
     /** Set while saving battery: enhancement pauses without changing the user's choice. */
     @Volatile var saveBattery = false
+    /** The autopilot pauses sharpening and added detail for a moment. */
+    @Volatile var rest = false
+    @Volatile var restWhy = ""
+    /** How strongly the picture is sharpened, 0 to 1. */
+    @Volatile var sharpness = Autopilot.NORMAL_SHARPNESS
+    /** Black bars inside the video that are cut off. */
+    @Volatile var crop: Crop? = null
+    /** Evens out loud and quiet sound. */
+    val leveller = Leveller()
     /** Where the brain wants the sharpening; null leaves it to the frame-by-frame scheduler. */
     @Volatile var planned: EnhanceStage? = null
     @Volatile var plannedWhy = ""
@@ -79,7 +88,7 @@ object FileColour {
     fun space(media: Int): Int = when (media) { 2 -> 1; 1 -> 2; 6 -> 3; else -> 0 }
     /** 16 PQ, 18 HLG, 0 everything else. */
     fun transfer(media: Int): Int = when (media) { 6 -> 16; 7 -> 18; else -> 0 }
-    /** Profiles 1 and 3 have more colour samples than AIDX draws. Null when the video is covered. */
+    /** Profiles 1 and 3 have more colour samples than AIDX's VP9 decoder reads. Null when the video is covered. */
     fun vp9Gap(codecs: String?): String? {
         val profile = codecs?.split(',')?.firstOrNull { it.trim().startsWith("vp09.") }?.trim()?.split('.')?.getOrNull(1)?.toIntOrNull() ?: return null
         return if (profile == 1 || profile == 3) "only 4:2:0 colour is covered" else null

@@ -20,6 +20,7 @@ class Gpu {
   int screenWidth() const { return sw_; }
   int screenHeight() const { return sh_; }
   const Features& seen() const { return auto_.seen(); }
+  const Borders& framed() const { return borders_; }
   const std::string& error() const { return err_; }
 
  private:
@@ -32,9 +33,11 @@ class Gpu {
   EGLNativeWindowType win_ = 0;
   GLuint prog_ = 0, tex_[4] = {}, vao_ = 0;
   const int offscreen_;
-  int w_ = 0, h_ = 0, depth_ = 0, dw_ = 0, dh_ = 0;
+  int w_ = 0, h_ = 0, depth_ = 0, ssx_ = 1, ssy_ = 1, dw_ = 0, dh_ = 0;
   int sw_ = 0, sh_ = 0;
   AutoGrade auto_;
+  Borders borders_;
+  long drawn_ = 0;
   std::string err_;
 };
 

@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build python3-numpy
       - name: Build core
         run: cmake -S core -B build/core -G Ninja && cmake --build build/core
       - name: NPU runtime against a simulated device, and the choice of cores
@@ -24,11 +24,16 @@ jobs:
       - name: Byte-for-byte comparison with FFmpeg
         run: python3 core/tests/conformance.py build/core/aidx_cli && python3 core/tests/fields.py build/core/aidx_cli
       - name: Byte-for-byte comparison of H.265
-        run: python3 core/tests/hevc.py build/core/aidx_cli
+        run: |  # Kvazaar is the only free encoder that makes tiles
+          git clone -q --filter=blob:none https://github.com/ultravideo/kvazaar build/kvazaar && git -C build/kvazaar checkout -q e5f407fb94639e54ad9be62013d692dd0445fbbf
+          cmake -S build/kvazaar -B build/kvz -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF >/dev/null && cmake --build build/kvz >/dev/null
+          KVAZAAR=$(find "$PWD/build/kvz" "$PWD/build/kvazaar" -type f -name kvazaar -perm -u+x | head -1) python3 core/tests/hevc.py build/core/aidx_cli
       - name: Byte-for-byte comparison of VP9
         run: python3 core/tests/vp9.py build/core/aidx_cli
       - name: Byte-for-byte comparison of AV1
         run: python3 core/tests/av1.py build/core/aidx_cli
+      - name: Comparison of MPEG-1, MPEG-2 and MPEG-4
+        run: python3 core/tests/mpeg2.py build/core/aidx_cli && python3 core/tests/mpeg4.py build/core/aidx_cli
       - name: Public clips in every format, exact and faster than they play
         run: |  # built with the compiler family the app uses, so the speed means something
           cmake -S core -B build/clang -G Ninja -DCMAKE_CXX_COMPILER=clang++ && cmake --build build/clang

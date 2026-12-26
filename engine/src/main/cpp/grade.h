@@ -18,6 +18,7 @@ struct Features { float v[11] = {}; bool ok = false; };
 inline Features features(const Frame& f) {
   Features r;
   const int down = f.depth - 8;
+  const bool direct = f.colorspace == 4;  // green, blue, red
   auto at = [&](int c, int x, int y) { const size_t i = (size_t)y * f.stride[c] + x; return down ? std::min(255, ((const uint16_t*)f.plane[c])[i] >> down) : f.plane[c][i]; };
   const int o = f.fullRange ? 0 : 16, bar = o + 5;
   const float s = f.fullRange ? 255 : 219, cs = f.fullRange ? 255 : 224;
@@ -36,7 +37,11 @@ inline Features features(const Frame& f) {
   int light[256] = {}, vivid[256] = {}, n = 0, grey = 0;
   double sy = 0, ss = 0, su = 0, sv = 0;
   for (int y = top; y < bottom; y += 16) for (int x = left; x < right; x += 16) {
-    const float l = std::max(0.f, std::min(1.f, (at(0, x, y) - o) / s)), u = (at(1, x / 2, y / 2) - 128) / cs, v = (at(2, x / 2, y / 2) - 128) / cs, c = std::sqrt(u * u + v * v);
+    float l = (at(0, x, y) - o) / s, u = at(1, x >> f.ssx, y >> f.ssy), v = at(2, x >> f.ssx, y >> f.ssy);
+    if (direct) { u = (u - o) / s; v = (v - o) / s; l = .7152f * l + .0722f * u + .2126f * v; u = (u - l) / 1.8556f; v = (v - l) / 1.5748f; }
+    else { u = (u - 128) / cs; v = (v - 128) / cs; }
+    l = std::max(0.f, std::min(1.f, l));
+    const float c = std::sqrt(u * u + v * v);
     light[(int)(l * 255)]++; vivid[std::min(255, (int)(c * 255))]++; n++;
     sy += l; ss += c;
     if (c < .095f) { su += u; sv += v; grey++; }  // nearly grey areas reveal the cast
@@ -47,6 +52,26 @@ inline Features features(const Frame& f) {
   const float x[11] = {quantile(light, .01f), quantile(light, .1f), quantile(light, .5f), quantile(light, .9f), quantile(light, .99f), (float)sy / n, (float)ss / n, quantile(vivid, .9f), (float)su * trust, (float)sv * trust, share};
   std::copy(x, x + 11, r.v);
   r.ok = r.v[5] > .03f;  // fades to black say nothing either
+  return r;
+}
+
+// Black bars that are part of the picture, as shares of its size. Not ok: the picture is too dark to tell.
+struct Borders { float left = 0, top = 0, right = 0, bottom = 0; bool ok = false; };
+inline Borders borders(const Frame& f) {
+  Borders r;
+  const int down = f.depth - 8, bar = (f.fullRange ? 0 : 16) + 10, w = f.width, h = f.height;
+  auto lit = [&](int x, int y) { const size_t i = (size_t)y * f.stride[0] + x; return (down ? ((const uint16_t*)f.plane[0])[i] >> down : f.plane[0][i]) > bar; };
+  // A few single bright samples are noise, not picture.
+  auto row = [&](int y) { int n = 0; for (int x = 4; x < w; x += 8) n += lit(x, y); return n > 2; };
+  auto column = [&](int x, int a, int b) { int n = 0; for (int y = a; y < b; y += 8) n += lit(x, y); return n > 2; };
+  int top = 0, bottom = h, left = 0, right = w;
+  while (top < h && !row(top)) top++;
+  if (top > h * 2 / 5) return r;
+  while (bottom > top && !row(bottom - 1)) bottom--;
+  while (left < w && !column(left, top, bottom)) left++;
+  while (right > left && !column(right - 1, top, bottom)) right--;
+  if (bottom - top < h / 3 || right - left < w / 3) return r;
+  r.left = (float)left / w; r.right = (float)(w - right) / w; r.top = (float)top / h; r.bottom = (float)(h - bottom) / h; r.ok = true;
   return r;
 }
 

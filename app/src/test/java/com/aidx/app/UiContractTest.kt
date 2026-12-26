@@ -50,4 +50,12 @@ class UiContractTest {
         assertFalse(main.contains("LOGS"))
         assertFalse(src("app/src/main/java/com/aidx/app/AppLog.kt").contains("appendText("))
     }
+
+    @Test fun autopilotIsOnByDefaultAndGivesWayToTheUser() {
+        assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("flag(\"autopilot\", true)"))
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        for (part in listOf("BARS", "SOUND", "SUBTITLES")) assertTrue(part, player.contains("hands(Autopilot.Part.$part"))
+        assertTrue("switching it off undoes its changes", player.contains("if (!on) obey(Autopilot.Orders())"))
+        assertTrue(main.contains("SettingsLink(Screen.AUTOPILOT"))
+    }
 }

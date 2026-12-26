@@ -6,7 +6,8 @@
 namespace aidx {
 
 // `compare` leaves the left half of the screen as it was. `grade` is a row-major 3x3 colour matrix for temperature, tint and colour-vision help.
-struct Look { float brightness = 0, contrast = 1, saturation = 1, gamma = 1, automatic = 0, grade[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, compare = 0; };
+// `left` to `bottom`: shares of the picture that are cut off, for black bars inside the video.
+struct Look { float brightness = 0, contrast = 1, saturation = 1, gamma = 1, automatic = 0, grade[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, compare = 0, left = 0, top = 0, right = 0, bottom = 0; };
 
 // Texture coordinate = m * (screen coordinate - 0.5) + 0.5, screen y pointing down.
 // `degrees` is the clockwise turn the picture needs, as stored in the file.

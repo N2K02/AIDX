@@ -28,7 +28,8 @@ internal class AidxDecoder(
     private val lent = ArrayDeque<DecoderInputBuffer>() // handed to the renderer, not queued yet
     private val inputs = ArrayDeque<DecoderInputBuffer>()
     private val outputs = ArrayDeque<VideoDecoderOutputBuffer>()
-    private val frameMs = Processors.frameMs(format.frameRate)
+    private val pictureClock = FrameClock(format.frameRate)
+    private val frameMs get() = pictureClock.frameMs
     private val scheduler = StageScheduler(frameMs)
     private val effort = Effort(threads, maxThreads, frameMs)
     private val forecast = Forecast(frameMs)
@@ -55,7 +56,7 @@ internal class AidxDecoder(
     private var npuTask = NpuTask.SHARPEN
     private var nextCheckMs = 0L
 
-    init { EngineStats.video = "${format.sampleMimeType?.substringAfter('/')} ${format.width}x${format.height} at ${Math.round(1000f / frameMs)}" }
+    init { EngineStats.video = "${format.sampleMimeType?.substringAfter('/')} ${format.width}x${format.height}"; EngineStats.fps = if (format.frameRate >= 1f) 1000f / frameMs else 0f }
     init { repeat(INPUTS) { freeInputs.add(DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)) } }
 
     private val worker = Thread(::work, "AIDX decoder").apply { priority = Thread.MAX_PRIORITY - 1 }
@@ -144,7 +145,7 @@ internal class AidxDecoder(
             if (!flushNow) input = inputs.removeFirst()
         }
         // After a seek nothing is ready yet; that is not the decoder being slow.
-        if (flushNow) { AidxNative.flush(handle); forecast.forget(); nextBalanceMs = SystemClock.elapsedRealtime() + 150; if (effort.catchUp()) tell(SystemClock.elapsedRealtime()); return true }
+        if (flushNow) { AidxNative.flush(handle); forecast.forget(); pictureClock.pause(); nextBalanceMs = SystemClock.elapsedRealtime() + 150; if (effort.catchUp()) tell(SystemClock.elapsedRealtime()); return true }
         balance()
         val buffer = checkNotNull(input)
         val end = buffer.isEndOfStream
@@ -181,6 +182,12 @@ internal class AidxDecoder(
                 continue
             }
             if (info[3] != 0L) EngineStats.damaged()
+            if (effort.ease == 2) pictureClock.pause()
+            else if (pictureClock.picture(info[2])) {
+                effort.frameMs = frameMs; scheduler.frameMs = frameMs
+                EngineStats.fps = 1000f / frameMs
+                EngineStats.event(SystemClock.elapsedRealtime(), "This video shows %.4g pictures a second".format(java.util.Locale.ROOT, 1000f / frameMs))
+            }
             synchronized(lock) {
                 if (mine != epoch || released) AidxNative.freeFrame(frame)
                 else { enhancing.addLast(Item(frame, info.copyOf(), mine, takeSkipped())); framesOut++; lock.notifyAll() }
@@ -312,7 +319,7 @@ internal class AidxDecoder(
     /** The NPU filter works on 8-bit samples; deeper pictures are sharpened by the GPU. */
     private fun enhance(frame: Long, width: Int, height: Int, deep: Boolean) {
         val planned = tuning.planned
-        val mode = StageScheduler.mode(tuning.enhance, tuning.saveBattery, planned)
+        val mode = StageScheduler.mode(tuning.enhance, tuning.saveBattery || tuning.rest, planned)
         val now = SystemClock.elapsedRealtime()
         // The right job depends on how much the screen enlarges the picture, known after the first ones.
         if (EngineStats.screenWidth == 0) return
@@ -335,7 +342,7 @@ internal class AidxDecoder(
         if (deep) EngineStats.npuUsable = false
         val before = scheduler.switches
         val stage = scheduler.decide(now, mode, npu != 0L && !deep, tuning.thermal, synchronized(lock) { outputs.size },
-            if (tuning.saveBattery) "saving battery" else if (planned != null && tuning.enhance == EnhanceMode.AUTO) tuning.plannedWhy else "")
+            if (tuning.saveBattery) "saving battery" else if (tuning.rest) tuning.restWhy else if (planned != null && tuning.enhance == EnhanceMode.AUTO) tuning.plannedWhy else "")
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
             if (ms < 0f) EngineStats.npuUsable = false

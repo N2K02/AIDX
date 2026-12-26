@@ -20,6 +20,8 @@ object EngineStats {
     @Volatile var screenMs = 0f
     @Volatile var placement = Placement.ANYWHERE
     @Volatile var video = ""
+    /** Pictures a second as measured from their time stamps; 0 when nothing is known yet. */
+    @Volatile var fps = 0f
     /** What the forecast expects for the pictures that come next. */
     @Volatile var expectedMs = 0f
     /** How much work the decoder saves, see [Effort.ease]. */
@@ -33,6 +35,8 @@ object EngineStats {
     /** Size of the picture on the screen, kept from video to video. */
     @Volatile var screenWidth = 0
     @Volatile var screenHeight = 0
+    /** Black borders inside the video: left, top, right, bottom, and 1 when known. */
+    @Volatile var bars: FloatArray? = null
     /** What AI colour measured in the current scene. */
     @Volatile var scene: FloatArray? = null
     /** False once the NPU refused or failed in this video. */
@@ -42,7 +46,7 @@ object EngineStats {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         readMs = 0f; drawMs = 0f; screenMs = 0f; placement = Placement.ANYWHERE; video = ""
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
-        npuTask = NpuTask.SHARPEN; scene = null
+        npuTask = NpuTask.SHARPEN; scene = null; bars = null; fps = 0f
     }
     fun damaged() { corrupt.incrementAndGet() }
     fun event(nowMs: Long, text: String) {
@@ -50,7 +54,7 @@ object EngineStats {
         listener?.invoke(text)
     }
     /** One line for Logcat: where the time goes. */
-    fun stages() = "%s, reading %.1f ms, drawing %.1f ms, screen %.1f ms a picture, %s".format(java.util.Locale.ROOT, video, readMs, drawMs, screenMs, placement.label)
+    fun stages() = "%s, %.4g pictures a second, reading %.1f ms, drawing %.1f ms, screen %.1f ms a picture, %s".format(java.util.Locale.ROOT, video, fps, readMs, drawMs, screenMs, placement.label)
     /** Newest first. */
     fun history(): List<Event> = synchronized(events) { events.toList() }
 

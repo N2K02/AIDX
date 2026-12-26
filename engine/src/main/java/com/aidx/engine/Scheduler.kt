@@ -7,7 +7,7 @@ package com.aidx.engine
  * falls behind, the phone is hot or the picture buffer runs dry, the GPU takes over at the next frame.
  * The NPU is then tried again after a pause that doubles with every failed try.
  */
-class StageScheduler(private val frameMs: Float) {
+class StageScheduler(@Volatile var frameMs: Float) {
     var stage = EnhanceStage.NONE; private set
     var reason = ""; private set
     var switches = 0; private set
@@ -99,7 +99,7 @@ class StageScheduler(private val frameMs: Float) {
  * smoothing of pictures nothing refers to, then those pictures themselves. Quality returns when there is
  * time to spare, after a pause that doubles whenever returning turned out to be too early.
  */
-class Effort(start: Int, private val max: Int, private val frameMs: Float) {
+class Effort(start: Int, private val max: Int, var frameMs: Float) {
     var threads = start.coerceIn(1, max); private set
     /** 0 everything, 1 no smoothing on side pictures, 2 side pictures left out. */
     var ease = 0; private set

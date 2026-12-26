@@ -59,6 +59,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
+import com.aidx.engine.Autopilot
+import com.aidx.engine.Experience
 import com.aidx.engine.Taste
 import com.aidx.engine.NpuTask
 import com.aidx.engine.DecoderOrder
@@ -66,6 +68,7 @@ import com.aidx.engine.BatteryReading
 import com.aidx.engine.Brain
 import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceMode
+import com.aidx.engine.EnhanceStage
 import com.aidx.engine.Pilot
 import com.aidx.engine.Processors
 import com.aidx.engine.Situation
@@ -122,6 +125,10 @@ class PlayerActivity : ComponentActivity() {
     private val brain = Brain()
     private val pilot = Pilot(brain)
     private val taste = Taste()
+    private val experience = Experience()
+    private val autopilot = Autopilot(experience)
+    /** Track number of subtitles the autopilot switched on, until the user chooses. */
+    private var ownSubtitles = false
     /** The user chose colours in this video, so the learned preference stays out of the way. */
     private var ownLook = false
     private var toLearn: FloatArray? = null
@@ -169,6 +176,8 @@ class PlayerActivity : ComponentActivity() {
         brain.load(settings.brain)
         tuning.costs.load(settings.costs)
         taste.load(settings.taste)
+        experience.load(settings.experience)
+        ui.autopilot = settings.autopilot
         tuning.accepts = pilot::accepts
         models = SpeechModels(this)
         ui.preset = settings.preset
@@ -220,6 +229,9 @@ class PlayerActivity : ComponentActivity() {
         ui.positionMs = positionMs
         ui.durationMs = 0
         freshColours()
+        autopilot.newVideo()
+        obey(Autopilot.Orders())
+        ownSubtitles = false
         preview?.close()
         preview = FramePreview(RoutingDataSource.Factory(this), v.uri) { ui.preview = it }
         restartSpeech()
@@ -239,6 +251,7 @@ class PlayerActivity : ComponentActivity() {
         visible = false
         settings.brain = brain.save()
         settings.costs = tuning.costs.save()
+        settings.experience = experience.save()
         learnTaste()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
@@ -350,8 +363,9 @@ class PlayerActivity : ComponentActivity() {
             player?.let { p -> memory.restore(tracks, p.trackSelectionParameters)?.let { p.trackSelectionParameters = it } }
             ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
             ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
+            helpToRead(tracks)
         }
-        override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
+        override fun onVideoSizeChanged(videoSize: VideoSize) { view.post(::shape); updatePip() } // after the view has set its own shape
     }
 
     private fun choices(tracks: Tracks, type: Int): List<TrackChoice> {
@@ -461,6 +475,7 @@ class PlayerActivity : ComponentActivity() {
         if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
         steer(p, now, shown.toLong(), dropped.toLong())
+        fly(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
@@ -509,7 +524,7 @@ class PlayerActivity : ComponentActivity() {
         if (!visible || !p.isPlaying || decoder.isEmpty() || shown < 5) return
         val steady = p.playbackParameters.speed == 1f && !ui.speechOn && !ui.pip && !tuning.saveBattery && ui.panel == Panel.NONE
         val amps = BatteryReading.amps(getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask), f.width, f.height, f.frameRate, steady, amps, shown, dropped)
+        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask), f.width, f.height, f.frameRate, steady, amps, shown, dropped, realFps(f.frameRate))
         tuning.plannedWhy = step.why
         tuning.planned = step.stage
         ui.brain = step.why
@@ -518,6 +533,60 @@ class PlayerActivity : ComponentActivity() {
             p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
             policy.reset()
         }
+    }
+
+    private fun realFps(declared: Float) = EngineStats.fps.takeIf { ui.aidx && it > 0f } ?: declared
+
+    // ---- The autopilot: looks at everything once a second and corrects what can be better
+    private fun fly(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
+        val f = p.videoFormat ?: return
+        if (!ui.autopilot || !p.isPlaying || ui.pip || decoder.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 30 && now - headroomAtMs >= 10_000) { // Android answers only now and then
+            headroomAtMs = now
+            headroom = getSystemService(PowerManager::class.java).getThermalHeadroom(20).takeIf { it.isFinite() && it > 0f }
+        }
+        val m = Autopilot.Moment(
+            now, ui.aidx, f.width, f.height, realFps(f.frameRate), f.bitrate, EngineStats.screenWidth, EngineStats.screenHeight, tuning.thermal, headroom,
+            EngineStats.stage != EnhanceStage.NONE, shown, dropped, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
+            EngineStats.bars, f.rotationDegrees % 360 != 0, f.pixelWidthHeightRatio, if (view.height > 0) view.width.toFloat() / view.height else 0f,
+        )
+        obey(autopilot.step(m))
+        val notes = autopilot.notes()
+        val first = notes.firstOrNull()
+        if (first != null && first != ui.decisions.firstOrNull()) EngineStats.event(now, "Autopilot: ${PlaybackText.decision(first)}")
+        ui.decisions = notes
+    }
+    private var headroom: Float? = null
+    private var headroomAtMs = 0L
+
+    private fun obey(o: Autopilot.Orders) {
+        tuning.sharpness = o.sharpness
+        tuning.leveller.strength = o.loudness
+        tuning.restWhy = o.why
+        tuning.rest = o.rest
+        if (tuning.crop != o.crop) { tuning.crop = o.crop; ui.cropped = o.crop != null; shape() }
+    }
+
+    /** The frame around the picture follows what is left of it after cutting off black bars. */
+    private fun shape() {
+        val size = player?.videoSize ?: return
+        if (size.width <= 0 || size.height <= 0) return
+        val full = size.width * size.pixelWidthHeightRatio / size.height
+        view.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.setAspectRatio(tuning.crop?.shape(full) ?: full)
+    }
+
+    /** Subtitles come on by themselves when the sound is in a language the phone's owner has not set. */
+    private fun helpToRead(tracks: Tracks) {
+        if (!ui.autopilot || ownSubtitles || ui.speechOn || ui.textTracks.isEmpty() || ui.textTracks.any { it.selected }) return
+        val spoken = ui.audioTracks.firstOrNull { it.selected } ?: return
+        val list = resources.configuration.locales
+        val languages = (0 until list.size()).map { list[it].language }
+        val texts = ui.textTracks.map { t -> tracks.groups[t.group].getTrackFormat(t.track).let { it.language to it.label } }
+        val pick = autopilot.subtitles(SystemClock.elapsedRealtime(), tracks.groups[spoken.group].getTrackFormat(spoken.track).language, texts, languages) ?: return
+        ownSubtitles = true
+        choose(C.TRACK_TYPE_TEXT, ui.textTracks[pick], remember = false)
+        ui.decisions = autopilot.notes()
     }
 
     /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
@@ -673,11 +742,24 @@ class PlayerActivity : ComponentActivity() {
         override fun stats(on: Boolean) { ui.showStats = on; settings.showStats = on }
         override fun aspect(next: Aspect) {
             ui.aspect = next
+            if (next != Aspect.FIT) hands(Autopilot.Part.BARS)
             view.resizeMode = when (next) {
                 Aspect.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                 Aspect.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 Aspect.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
+        }
+        override fun autopilot(on: Boolean) {
+            ui.autopilot = on; settings.autopilot = on
+            if (!on) obey(Autopilot.Orders())
+        }
+        override fun showBars() = hands(Autopilot.Part.BARS, undoes = true)
+        /** From now on this belongs to the user. */
+        private fun hands(part: Autopilot.Part, undoes: Boolean = false) {
+            autopilot.byHand(part, SystemClock.elapsedRealtime(), undoes)
+            if (part == Autopilot.Part.BARS) { tuning.crop = null; ui.cropped = false; shape() }
+            if (part == Autopilot.Part.SOUND) tuning.leveller.strength = 0f
+            ui.decisions = autopilot.notes()
         }
         override fun speed(value: Float) { cancelFinish(); ui.speed = value; player?.setPlaybackSpeed(value) }
         override fun repeatOne(on: Boolean) { ui.repeatOne = on; player?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
@@ -713,8 +795,8 @@ class PlayerActivity : ComponentActivity() {
         private fun setMarks(uri: String, list: List<Long>) { ui.bookmarks = list; marks.setBookmarks(uri, list) }
 
         override fun audioTrack(choice: TrackChoice) = choose(C.TRACK_TYPE_AUDIO, choice)
-        override fun preset(index: Int) { ui.preset = index; settings.preset = index; effects?.preset(index) }
-        override fun boost(percent: Int) { ui.boost = percent; effects?.boost(percent) }
+        override fun preset(index: Int) { hands(Autopilot.Part.SOUND); ui.preset = index; settings.preset = index; effects?.preset(index) }
+        override fun boost(percent: Int) { hands(Autopilot.Part.SOUND); ui.boost = percent; effects?.boost(percent) }
         override fun audioDelay(ms: Int) {
             ui.audioDelay = ms
             tuning.audioDelayMs = ms
@@ -723,7 +805,10 @@ class PlayerActivity : ComponentActivity() {
             restart = Runnable { player?.let { it.seekTo(it.currentPosition) } }.also { clock.postDelayed(it, 400) }
         }
 
-        override fun textTrack(choice: TrackChoice?) = choose(C.TRACK_TYPE_TEXT, choice)
+        override fun textTrack(choice: TrackChoice?) {
+            hands(Autopilot.Part.SUBTITLES, undoes = choice == null && ownSubtitles)
+            choose(C.TRACK_TYPE_TEXT, choice)
+        }
         override fun addSubtitle() = pickSubtitle.launch(arrayOf("*/*"))
         override fun subtitlePercent(percent: Int) {
             ui.subtitlePercent = percent
@@ -846,7 +931,7 @@ class PlayerActivity : ComponentActivity() {
         val surface = view.videoSurfaceView as? SurfaceView
         val size = player?.videoSize ?: VideoSize.UNKNOWN
         if (surface == null || size.width <= 0 || Build.VERSION.SDK_INT < 29) { toast(R.string.picture_failed); return }
-        val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(size.width, (size.height * (tuning.crop?.let { 1 - it.top - it.bottom } ?: 1f)).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         runCatching {
             PixelCopy.request(surface, bitmap, { result ->
                 if (result != PixelCopy.SUCCESS) { toast(R.string.picture_failed); return@request }

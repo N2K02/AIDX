@@ -31,15 +31,14 @@ object Coverage {
     data class Entry(val format: String, val detail: String, val own: Boolean)
 
     val entries = listOf(
-        Entry("H.264 / AVC", "Baseline, Main, High and High 10; interlaced and black-and-white too", true),
-        Entry("H.265 / HEVC", "Main and Main 10, with HDR10 and HLG shown on an ordinary screen", true),
+        Entry("H.264 / AVC", "Every profile up to High 4:4:4, 8 and 10 bits, interlaced, lossless and black-and-white", true),
+        Entry("H.265 / HEVC", "4:2:0, 4:2:2 and 4:4:4 with 8 to 12 bits, tiles, HDR10 and HLG", true),
         Entry("VP9", "Profiles 0 and 2 (8 to 12 bits per sample)", true),
-        Entry("AV1", "Main; 8 to 12 bits per sample, with film grain", true),
+        Entry("AV1", "4:2:0, 4:2:2 and 4:4:4 with 8 to 12 bits, film grain", true),
+        Entry("MPEG-4 (DivX, Xvid)", "Simple and Advanced Simple, with quarter samples, global motion and interlacing", true),
+        Entry("MPEG-2 and MPEG-1", "DVD and TV recordings, 4:2:0 and 4:2:2, interlaced too", true),
         Entry("Motion JPEG", "4:2:0, 4:2:2 and 4:4:4", true),
-        Entry("H.264 with 4:2:2 or 4:4:4 colour", "Android decoder", false),
-        Entry("H.265 with tiles or 4:2:2 colour", "Android decoder", false),
-        Entry("AV1 with 4:4:4 colour", "Android decoder", false),
-        Entry("MPEG-2 and MPEG-4", "Android decoder", false),
-        Entry("Protected video (DRM)", "Android decoder", false),
+        Entry("Rare studio formats", "H.265 screen content and 16-bit tools, VP9 with 4:2:2 or 4:4:4 colour: Android decoder", false),
+        Entry("Protected video (DRM)", "Only Android may decode it", false),
     )
 }

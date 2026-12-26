@@ -143,6 +143,7 @@ struct SliceData { uint32_t at, size; int row; };
 struct Job final : PipeJob {
   Sequence s; Header h; PicP pic, ref[2]; bool secondField = false, light = false;
   std::vector<uint8_t> data; std::vector<SliceData> slices;
+  std::unique_ptr<std::atomic<uint8_t>[]> drawn;  // one flag per macroblock
   void read() override {}
   void draw(Workers& pool) override;
 };
@@ -194,7 +195,10 @@ class Slice {
     if (v < -range) v += 2 * range; else if (v >= range) v -= 2 * range;
     return v;
   }
+  // Damaged data can send two slices to the same place, but only one may draw there.
+  void claim(int x, int y) { if (j_.drawn[(size_t)y * s_.w + x].exchange(1, std::memory_order_relaxed)) throw Bad{"macroblock twice"}; }
   void skip(int x, int y) {
+    claim(x, y);
     resetDc();
     if (h_.type == 1) throw Bad{"skipped macroblock"};
     if (h_.type == 2) { resetMotion(); kind_ = kForward; }
@@ -203,6 +207,7 @@ class Slice {
     for (int l = 0; l < 2; l++) if (kind_ >> (l ? 2 : 3) & 1) predict(x, y, l, 0, 16, pmv_[0][l][0] * (1 + h_.full[l]), pmv_[0][l][1] * (1 + h_.full[l]), field_ ? (low_ ? 2 : 1) : 0, 0, l && (kind_ & kForward));
   }
   void macroblock(int x, int y) {
+    claim(x, y);
     kind_ = types(h_.type).read(b_);
     int motion = field_ ? 1 : 2; bool fieldDct = false;
     const bool moving = kind_ & (kForward | kBack);
@@ -352,21 +357,20 @@ class Slice {
 
 void Job::draw(Workers& pool) {
   const int rows = (h.structure == 3 ? pic->px->h : pic->px->h / 2) / 16;
-  // What never arrives shows the previous picture.
-  std::vector<uint8_t> have(rows);
-  for (auto& d : slices) for (int y = d.row; y < (s.two ? std::min(rows, d.row + 1) : rows); y++) have[y] = 1;
-  const Planes* old = ref[0] ? ref[0]->px.get() : nullptr;
-  for (int y = 0; y < rows; y++) if (!have[y]) {
-    pic->corrupt = true;
-    for (int c = 0; old && c < 3; c++) {
-      const int st = pic->px->stride[c], n = 16 >> (c ? s.sy : 0), f = h.structure == 3 ? 1 : 2;
-      for (int i = 0; i < n; i++) { const size_t at = (size_t)(y * n + i) * f * st + (h.structure == 2 ? st : 0); memcpy(pic->px->p[c] + at, old->p[c] + at, st); }
-    }
-  }
+  drawn.reset(new std::atomic<uint8_t>[(size_t)rows * s.w]());
   pool.rows((int)slices.size(), [&](int i) {
     Slice one(*this);
     try { one.run(slices[i]); } catch (const Bad&) { pic->corrupt = true; }
   });
+  // What never arrived shows the previous picture.
+  const Planes* old = ref[0] ? ref[0]->px.get() : nullptr;
+  for (int y = 0; y < rows; y++) for (int x = 0; x < s.w; x++) if (!drawn[(size_t)y * s.w + x]) {
+    pic->corrupt = true;
+    for (int c = 0; old && c < 3; c++) {
+      const int st = pic->px->stride[c], n = 16 >> (c ? s.sy : 0), w = 16 >> (c ? s.sx : 0), f = h.structure == 3 ? 1 : 2;
+      for (int i = 0; i < n; i++) { const size_t at = (size_t)(y * n + i) * f * st + (h.structure == 2 ? st : 0) + x * w; memcpy(pic->px->p[c] + at, old->p[c] + at, w); }
+    }
+  }
   ref[0].reset(); ref[1].reset(); pic.reset();
   data.clear(); data.shrink_to_fit();
 }

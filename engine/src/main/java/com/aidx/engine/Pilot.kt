@@ -54,10 +54,10 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
 
     /**
      * Once a second while a picture is shown. [actual] is what really runs, whatever was planned.
-     * [steady] is false when speed-ups, subtitles recognition and the like would falsify a measurement.
+     * [fps] is what the file says, [realFps] what was measured. [steady] is false when speed-ups, subtitles recognition and the like would falsify a measurement.
      */
-    @Synchronized fun step(nowMs: Long, actual: Plan, width: Int, height: Int, fps: Float, steady: Boolean, amps: Float?, shown: Long, dropped: Long): Step {
-        val s = now.copy(width = width, height = height, fps = fps)
+    @Synchronized fun step(nowMs: Long, actual: Plan, width: Int, height: Int, fps: Float, steady: Boolean, amps: Float?, shown: Long, dropped: Long, realFps: Float = fps): Step {
+        val s = now.copy(width = width, height = height, fps = realFps)
         val k = key(width, height, fps)
         val conditions = if (steady) listOf(actual, k, s.heat, Math.round(s.brightness * 20), s.charging) else null
         sampler.add(nowMs, conditions, amps.takeIf { !s.charging }, shown, dropped)?.let { brain.learn(actual, s, it.amps, it.dropShare) }

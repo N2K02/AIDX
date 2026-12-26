@@ -20,7 +20,7 @@ jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str())
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_AidxNative_##name
 
 FN(jlong, create)(JNIEnv* e, jobject, jint codec, jint threads, jbyteArray config) {
-  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : codec == 3 ? Codec::kVp9 : codec == 4 ? Codec::kAv1 : Codec::kH264, threads);
+  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : codec == 3 ? Codec::kVp9 : codec == 4 ? Codec::kAv1 : codec == 5 ? Codec::kMpeg2 : codec == 6 ? Codec::kMpeg4 : Codec::kH264, threads);
   if (config) {
     jsize n = e->GetArrayLength(config);
     std::vector<uint8_t> c(n);
@@ -103,8 +103,8 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
 }
 FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look, jint space, jint transfer) {
   Look k;
-  static_assert(sizeof(Look) == 15 * sizeof(float));
-  e->GetFloatArrayRegion(look, 0, 15, &k.brightness);
+  static_assert(sizeof(Look) == 19 * sizeof(float));
+  e->GetFloatArrayRegion(look, 0, 19, &k.brightness);
   auto* s = as<Screen>(h);
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
@@ -117,12 +117,16 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
   return ok ? nullptr : str(e, s->gpu.error());
 }
 
-// Fills size with the screen's pixels and scene with what AI colour measured. False before the first picture.
-FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArray scene) {
+// Fills size with the screen's pixels, scene with what AI colour measured and bars with the black borders inside the
+// video (left, top, right, bottom, and 1 when known). False before the first picture.
+FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArray scene, jfloatArray bars) {
   const Gpu& g = as<Screen>(h)->gpu;
   const jint s[2] = {g.screenWidth(), g.screenHeight()};
   e->SetIntArrayRegion(size, 0, 2, s);
   e->SetFloatArrayRegion(scene, 0, 11, g.seen().v);
+  const Borders& b = g.framed();
+  const jfloat v[5] = {b.left, b.top, b.right, b.bottom, b.ok ? 1.f : 0.f};
+  e->SetFloatArrayRegion(bars, 0, 5, v);
   return g.seen().ok;
 }
 

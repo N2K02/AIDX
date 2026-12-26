@@ -1,10 +1,14 @@
 package com.aidx.app
 
+import com.aidx.engine.Autopilot
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.NpuTask
 
 /** Wording for the live figures shown over the video. */
 internal object PlaybackText {
+    /** One decision of the autopilot, with its result once that is known. */
+    fun decision(n: Autopilot.Note) = n.text + if (n.outcome.label.isEmpty()) "" else " · ${n.outcome.label}"
+
     fun stats(
         aidx: Boolean, decoder: String, threads: Int, workMs: Float, ease: Int, stage: EnhanceStage, npuMs: Float, reason: String,
         switches: Int, ready: Int, gpuNote: String, shown: Int, dropped: Int, damaged: Long, task: NpuTask = NpuTask.SHARPEN,

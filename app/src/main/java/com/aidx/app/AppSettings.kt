@@ -31,6 +31,12 @@ internal class AppSettings(context: Context) {
     var taste: String
         get() = prefs.getString("taste", null).orEmpty()
         set(v) = prefs.edit().putString("taste", v).apply()
+    /** Lets AIDX decide everything by itself while a video plays. */
+    var autopilot by flag("autopilot", true)
+    /** Which of its decisions helped on this phone. */
+    var experience: String
+        get() = prefs.getString("experience", null).orEmpty()
+        set(v) = prefs.edit().putString("experience", v).apply()
     var aiColour by flag("aiColour", true)
     var enhance: EnhanceMode
         get() = parseEnum(prefs.getString("enhance", null), EnhanceMode.AUTO)

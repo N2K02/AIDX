@@ -72,6 +72,36 @@ int main() {
   lines("interlaced movement", true, true, 55, 55);
   lines("interlaced thin line", true, false, 55, 201);
   lines("progressive stripes", false, true, 55, 201);
+  // More colour samples than usual, and planes that already hold green, blue and red.
+  for (int sx = 0; sx < 2; sx++) for (int sy = 0; sy < 2; sy++) for (int rgb = 0; rgb < 2; rgb++) {
+    const int n = 64, cw = n >> sx, ch = n >> sy;
+    if (rgb && (sx || sy)) continue;
+    std::vector<uint8_t> a(n * n), b(cw * ch), c(cw * ch);
+    // The right half differs, so a wrong plane size shows.
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) a[y * n + x] = rgb ? (x < 32 ? 200 : 30) : 63;
+    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) { const bool l = x < cw / 2; b[y * cw + x] = rgb ? (l ? 40 : 250) : (l ? 102 : 128); c[y * cw + x] = rgb ? (l ? 90 : 10) : (l ? 240 : 128); }
+    Frame f; f.width = f.height = n; f.ssx = sx; f.ssy = sy; f.colorspace = rgb ? 4 : 2; f.fullRange = rgb;
+    f.plane[0] = a.data(); f.plane[1] = b.data(); f.plane[2] = c.data(); f.stride[0] = n; f.stride[1] = f.stride[2] = cw;
+    uint8_t l[4] = {}, r[4] = {};
+    if (g.draw(f, 0, 0, 0, Look())) { glReadPixels(12, 40, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, l); glReadPixels(52, 12, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, r); }
+    const int wl[3] = {rgb ? 90 : 255, rgb ? 200 : 0, rgb ? 40 : 0}, wr[3] = {rgb ? 10 : 55, rgb ? 30 : 55, rgb ? 250 : 55};
+    bool ok = true; for (int i = 0; i < 3; i++) ok &= std::abs(l[i] - wl[i]) <= 3 && std::abs(r[i] - wr[i]) <= 3;
+    printf("%s colour samples 1/%d x 1/%d%s: %d %d %d and %d %d %d\n", ok ? "ok  " : "FAIL", 1 << sx, 1 << sy, rgb ? " RGB" : "", l[0], l[1], l[2], r[0], r[1], r[2]);
+    bad += !ok;
+  }
+  // Black bars inside the video are measured and can be cut off.
+  {
+    Picture p(8, 16, 128, 128, 2, 1);
+    for (int y = 8; y < 56; y++) for (int x = 4; x < 64; x++) p.mem[y * 64 + x] = y < 32 ? 235 : 126;
+    const Borders b = borders(p.f);
+    bool ok = b.ok && b.top == .125f && b.bottom == .125f && b.left == 4 / 64.f && b.right == 0;
+    Look k; k.top = b.top; k.bottom = b.bottom; k.left = b.left; k.right = b.right;
+    uint8_t c[4] = {}, d[4] = {};
+    if (g.draw(p.f, 0, 0, 0, k)) { glReadPixels(1, 62, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c); glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, d); }
+    ok &= std::abs(c[0] - 255) <= 4 && std::abs(d[0] - 128) <= 8 && !borders(Picture(8, 16, 128, 128, 2, 1).f).ok;
+    printf("%s black bars: %.3f %.3f %.3f %.3f, corners %d and %d\n", ok ? "ok  " : "FAIL", b.left, b.top, b.right, b.bottom, c[0], d[0]);
+    bad += !ok;
+  }
   printf(bad ? "gpu test FAILED\n" : "gpu test passed\n");
   return bad > 0;
 }

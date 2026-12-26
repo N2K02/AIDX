@@ -3,7 +3,7 @@
 rounding of the transform open, so pictures must agree almost, not to the last bit. Usage: mpeg2.py aidx_cli [name]"""
 import random, subprocess, sys, tempfile
 import numpy as np
-CLI, ONLY = sys.argv[1], sys.argv[2:]
+CLI, ONLY = sys.argv[1], sys.argv[2:]  # or: --write file seed, for other tests
 I = ["-flags", "+ilme+ildct"]
 C = {  # name: (size, frames, pixel format, encoder options)
  "intra": ("352x288", 5, "yuv420p", ["-g", "1", "-q:v", "4"]),
@@ -108,6 +108,9 @@ def fields(seed):
         t += 3
     b.start(0xB7)
     return b.bytes()
+
+if CLI == "--write":  # for the damaged-file tests
+    open(ONLY[0], "wb").write(fields(int(ONLY[1]))); sys.exit()
 
 def planes(pix, w, h):
     sx, sy = pix != "yuv444p", pix == "yuv420p"; return w * h + 2 * ((w + sx) >> sx) * ((h + sy) >> sy)

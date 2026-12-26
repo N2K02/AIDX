@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aidx.engine.Autopilot
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.PictureLook
 import com.aidx.engine.SpokenLine
@@ -72,6 +73,11 @@ internal class PlayerUi {
     /** Why the current processors were chosen. */
     var brain by mutableStateOf("")
     var stage by mutableStateOf(EnhanceStage.NONE)
+    var autopilot by mutableStateOf(true)
+    /** What it did lately, newest first. */
+    var decisions by mutableStateOf(emptyList<Autopilot.Note>())
+    /** Black bars inside the video are cut off right now. */
+    var cropped by mutableStateOf(false)
     var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")
 
@@ -127,6 +133,8 @@ internal interface PlayerActions {
     fun lock(on: Boolean)
     fun rotate()
     fun stats(on: Boolean)
+    fun autopilot(on: Boolean)
+    fun showBars()
     fun aspect(next: Aspect)
     fun speed(value: Float)
     fun repeatOne(on: Boolean)

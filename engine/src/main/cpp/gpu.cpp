@@ -6,9 +6,10 @@ namespace {
 const char* kVertex = R"(#version 300 es
 out vec2 uv;
 uniform mat2 turn;
+uniform vec4 crop;    // the part that is shown: left, top, width, height
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  uv = turn * (vec2(p.x, 1.0 - p.y) - 0.5) + 0.5;
+  uv = crop.xy + crop.zw * (turn * (vec2(p.x, 1.0 - p.y) - 0.5) + 0.5);
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 })";
 
@@ -29,6 +30,7 @@ uniform bool weave;   // two moments in alternating lines (interlaced video)
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
 uniform vec2 pick;    // joins the low and high byte of deep samples, on the 8-bit scale
+uniform bool direct;  // the planes hold green, blue and red
 uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
 in vec2 uv;
 out vec4 color;
@@ -88,9 +90,15 @@ void main() {
   vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look, a = plain ? vec4(0.0, 1.0, 0.0, 0.0) : fix;
   vec2 b = plain ? vec2(1.0) : fix2;
   y = (y - range.x) * range.y;
+  vec2 c = vec2(dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick), dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick));
+  if (direct) {
+    c = (c - range.x) * range.y;
+    y = dot(vec3(c.y, y, c.x), vec3(0.2126, 0.7152, 0.0722));
+    c = (c - y) / vec2(1.8556, 1.5748);
+  } else c = (c - 128.0 / 255.0) * range.z;
   y = (y - a.x) / (a.y - a.x);
   if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
-  float u = ((dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick) - 128.0 / 255.0) * range.z - a.z) * b.y * k.z, v = ((dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick) - 128.0 / 255.0) * range.z - a.w) * b.y * k.z;
+  float u = (c.x - a.z) * b.y * k.z, v = (c.y - a.w) * b.y * k.z;
   y = (y - 0.5) * k.y + 0.5 + k.x;
   vec3 rgb = clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0);
   if (curve > 0) rgb = toScreen(rgb);
@@ -159,9 +167,9 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   const bool deep = f.depth > 8;
   const GLenum format = deep ? GL_RG : GL_RED;
-  bool resize = w_ != f.width || h_ != f.height || depth_ != f.depth;
+  bool resize = w_ != f.width || h_ != f.height || depth_ != f.depth || ssx_ != f.ssx || ssy_ != f.ssy;
   for (int i = 0; i < 3; i++) {
-    int w = i ? (f.width + 1) / 2 : f.width, h = i ? (f.height + 1) / 2 : f.height;
+    int w = i ? (f.width + f.ssx) >> f.ssx : f.width, h = i ? (f.height + f.ssy) >> f.ssy : f.height;
     glActiveTexture(GL_TEXTURE0 + i);
     glBindTexture(GL_TEXTURE_2D, tex_[i]);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, f.stride[i]);
@@ -171,7 +179,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
       for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
     } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, GL_UNSIGNED_BYTE, f.plane[i]);
   }
-  w_ = f.width; h_ = f.height; depth_ = f.depth;
+  w_ = f.width; h_ = f.height; depth_ = f.depth; ssx_ = f.ssx; ssy_ = f.ssy;
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_2D, tex_[3]);
   if (f.detail) {
@@ -192,7 +200,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glBindVertexArray(vao_);
   glUniform2f(glGetUniformLocation(prog_, "size"), (float)w_, (float)h_);
   glUniform1f(glGetUniformLocation(prog_, "sharpen"), sharpen);
-  Matrix c = matrix(f.colorspace, f.width, f.height);
+  Matrix c = matrix(f.colorspace == 4 ? 2 : f.colorspace, f.width, f.height);
   Range r = range(f.fullRange);
   Turn t = turn(degrees);
   glUniform4f(glGetUniformLocation(prog_, "matrix"), c.rv, c.gu, c.gv, c.bu);
@@ -208,6 +216,9 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform1i(glGetUniformLocation(prog_, "weave"), f.interlaced);
   glUniform1f(glGetUniformLocation(prog_, "split"), look.compare > 0 ? (float)(sw / 2) : 0.f);
   glUniformMatrix3fv(glGetUniformLocation(prog_, "grade"), 1, GL_TRUE, look.grade);
+  glUniform1i(glGetUniformLocation(prog_, "direct"), f.colorspace == 4);
+  if (drawn_++ % 12 == 0) borders_ = borders(f);
+  glUniform4f(glGetUniformLocation(prog_, "crop"), look.left, look.top, 1 - look.left - look.right, 1 - look.top - look.bottom);
   glUniformMatrix2fv(glGetUniformLocation(prog_, "turn"), 1, GL_FALSE, t.m);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (!eglSwapBuffers(dpy_, surf_)) return fail("the screen surface went away");
