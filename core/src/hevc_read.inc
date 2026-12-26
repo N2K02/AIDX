@@ -67,12 +67,13 @@ class Reader {
       k_.range[rs].second = (uint32_t)k_.ops.size();
       if (c_.overrun()) throw Bad{"slice data"};
       const bool last = c_.terminate();
+      ctb_ = -1;  // complete: a later error must not take it back, others may already use it
       if (ts == next_) next_++; else tidy_ = false;
       if (tidy_ && !p_->tiles && x == s_.cw - 1) progress_.publish(pic_.read, y + 1);
       if (p_->wpp) {
         if (x > 0 && p_->tile[rs - 1] == p_->tile[rs] && (x == 1 || p_->tile[rs - 2] != p_->tile[rs])) { c_.save(&row_); rowSaved_ = true; }
       }
-      if (last) { c_.save(&end_); saved_ = true; ctb_ = -1; return; }
+      if (last) { c_.save(&end_); saved_ = true; return; }
       if (ts + 1 < blocks) {
         const int nrs = p_->toRs[ts + 1];
         const bool tile = p_->tiles && p_->tile[nrs] != p_->tile[rs];

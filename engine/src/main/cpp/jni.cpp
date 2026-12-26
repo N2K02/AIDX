@@ -19,7 +19,7 @@ jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str())
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_AidxNative_##name
 
 FN(jlong, create)(JNIEnv* e, jobject, jint codec, jint threads, jbyteArray config) {
-  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : Codec::kH264, threads);
+  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : codec == 3 ? Codec::kVp9 : Codec::kH264, threads);
   if (config) {
     jsize n = e->GetArrayLength(config);
     std::vector<uint8_t> c(n);
@@ -78,14 +78,17 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
   if (s->win) ANativeWindow_release(s->win);
   delete s;
 }
-FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look) {
+FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look, jint space, jint transfer) {
   Look k;
   static_assert(sizeof(Look) == 14 * sizeof(float));
   e->GetFloatArrayRegion(look, 0, 14, &k.brightness);
   auto* s = as<Screen>(h);
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
-  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen, degrees, k);
+  Frame f = *as<Frame>(frame);
+  if (!f.colorspace) f.colorspace = space;  // some formats leave this to the file around them
+  if (f.transfer == 0 || f.transfer == 2) f.transfer = transfer;
+  bool ok = s->gpu.draw(f, w, sharpen, degrees, k);
   if (s->win) ANativeWindow_release(s->win);  // kept until the next frame so its address stays unique
   s->win = w;
   return ok ? nullptr : str(e, s->gpu.error());

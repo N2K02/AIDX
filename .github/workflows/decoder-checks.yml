@@ -25,6 +25,8 @@ jobs:
         run: python3 core/tests/conformance.py build/core/aidx_cli
       - name: Byte-for-byte comparison of H.265
         run: python3 core/tests/hevc.py build/core/aidx_cli
+      - name: Byte-for-byte comparison of VP9
+        run: python3 core/tests/vp9.py build/core/aidx_cli
       - name: Screen shader on a software GPU
         run: |
           sudo apt-get install -y -qq libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libgles-dev libegl-dev

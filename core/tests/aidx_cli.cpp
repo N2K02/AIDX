@@ -1,4 +1,4 @@
-// Test tool: aidx_cli h264|hevc|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
+// Test tool: aidx_cli h264|hevc|vp9|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@ using namespace aidx;
 
 int main(int n, char** v) {
   if (n < 3) return 2;
-  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc");
+  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc"), ivf = !strcmp(v[1], "vp9");
   std::ifstream in(v[2], std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
   FILE* out = nullptr;
@@ -23,12 +23,13 @@ int main(int n, char** v) {
     if (!strcmp(v[i], "-fuzz")) seed = atoi(v[i + 1]);
   }
   if (seed) { srand(seed); for (size_t i = 0; i < d.size() / 2000 + 3; i++) d[(size_t)rand() * 7919u % d.size()] = rand(); }
-  auto dec = createDecoder(jpeg ? Codec::kMjpeg : hevc ? Codec::kHevc : Codec::kH264, threads);
+  auto dec = createDecoder(jpeg ? Codec::kMjpeg : ivf ? Codec::kVp9 : hevc ? Codec::kHevc : Codec::kH264, threads);
   dec->setEase(ease);
   // Split into access units: JPEG by SOI, H.264 before AUD/SPS/first slice.
-  std::vector<size_t> cut;
+  std::vector<size_t> cut, len;
+  if (ivf) for (size_t i = 32; i + 12 <= d.size();) { size_t n = d[i] | d[i + 1] << 8 | d[i + 2] << 16 | (size_t)d[i + 3] << 24; i += 12; n = std::min(n, d.size() - i); cut.push_back(i); len.push_back(n); i += n; }
   bool vcl = false;
-  for (size_t i = 0; i + 4 < d.size(); i++) {
+  for (size_t i = 0; !ivf && i + 4 < d.size(); i++) {
     if (jpeg) { if (d[i] == 0xFF && d[i + 1] == 0xD8 && d[i + 2] == 0xFF) cut.push_back(i); continue; }
     if (d[i] || d[i + 1] || d[i + 2] != 1) continue;
     int t = hevc ? d[i + 3] >> 1 & 63 : d[i + 3] & 31;
@@ -49,7 +50,7 @@ int main(int n, char** v) {
     }
   };
   bool ok = true;
-  for (size_t i = 0; ok && i + 1 < cut.size(); i++) { if (vary) dec->setThreads(1 + i % threads); ok = dec->decode(&d[cut[i]], cut[i + 1] - cut[i], i); pull(); }
+  for (size_t i = 0; ok && i + 1 < cut.size(); i++) { if (vary) dec->setThreads(1 + i % threads); ok = dec->decode(&d[cut[i]], ivf ? len[i] : cut[i + 1] - cut[i], i); pull(); }
   dec->drain(); pull();
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   if (out) fclose(out);

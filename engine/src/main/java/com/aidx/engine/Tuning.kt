@@ -68,6 +68,19 @@ class Tuning {
     @Volatile var subtitleDelayMs = 0
 }
 
+/** Colour details that only the file knows, translated from Media3's numbers to those of the screen stage. */
+object FileColour {
+    /** 0 unknown, 1 BT.601, 2 BT.709, 3 BT.2020. */
+    fun space(media: Int): Int = when (media) { 2 -> 1; 1 -> 2; 6 -> 3; else -> 0 }
+    /** 16 PQ, 18 HLG, 0 everything else. */
+    fun transfer(media: Int): Int = when (media) { 6 -> 16; 7 -> 18; else -> 0 }
+    /** Profiles 1 and 3 have more colour samples than AIDX draws. Null when the video is covered. */
+    fun vp9Gap(codecs: String?): String? {
+        val profile = codecs?.split(',')?.firstOrNull { it.trim().startsWith("vp09.") }?.trim()?.split('.')?.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (profile == 1 || profile == 3) "only 4:2:0 colour is covered" else null
+    }
+}
+
 object DisplayShape {
     /** Size on screen after pixel shape and rotation. */
     fun size(width: Int, height: Int, pixelRatio: Float, degrees: Int): Pair<Int, Int> {

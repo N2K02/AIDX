@@ -2,7 +2,7 @@
 # Decode damaged files under address, undefined-behaviour and thread checkers. Usage: fuzz.sh [seeds]
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-build() { g++ -std=c++17 -g -O1 "$@" -I"$here/src" "$here"/src/*.cpp "$here/tests/aidx_cli.cpp" -pthread; }
+build() { g++ -std=c++17 -g -O1 -fwrapv -Wno-psabi -Wno-tsan "$@" -I"$here/src" "$here"/src/*.cpp "$here/tests/aidx_cli.cpp" -pthread; }
 build -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$t/asan"
 build -fsanitize=thread -o "$t/tsan"
 clip() { ffmpeg -v error -y -f lavfi -i testsrc2=s=176x144:r=25:d=1.6 "${@:2}" "$t/$1"; }
@@ -11,8 +11,10 @@ clip b -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx264 -x264-params log=-1
 clip c -pix_fmt yuvj422p -c:v mjpeg -f mjpeg
 clip h -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx265 -x265-params log-level=none:bframes=3:keyint=15:amp=1:rect=1:slices=2 -f hevc
 clip i -vf noise=alls=8:allf=t -pix_fmt yuv420p10le -c:v libx265 -x265-params log-level=none:bframes=2:keyint=15:tskip=1:weightb=1 -f hevc
+clip v -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libvpx-vp9 -deadline good -cpu-used 4 -b:v 300k -g 15 -f ivf
+clip w -vf noise=alls=8:allf=t -pix_fmt yuv420p10le -c:v libvpx-vp9 -profile:v 2 -deadline good -cpu-used 4 -b:v 300k -g 15 -aq-mode 2 -f ivf
 for s in $(seq 1 "${1:-60}"); do
-  for x in "h264 a" "h264 b" "mjpeg c" "hevc h" "hevc i"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
+  for x in "h264 a" "h264 b" "mjpeg c" "hevc h" "hevc i" "vp9 v" "vp9 w"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
 done
 "$t/tsan" h264 "$t/a" -t 4
 "$t/tsan" h264 "$t/a" -t 4 -vary 1
@@ -20,4 +22,5 @@ done
 "$t/tsan" h264 "$t/b" -t 6 -vary 1
 for s in 1 2 3 4 5 6; do "$t/tsan" h264 "$t/a" -t 6 -fuzz "$s"; "$t/tsan" h264 "$t/b" -t 6 -fuzz "$s"; done
 for x in h i; do "$t/tsan" hevc "$t/$x" -t 6; for s in 1 2 3 4; do "$t/tsan" hevc "$t/$x" -t 6 -vary 1 -fuzz "$s"; done; done
+for x in v w; do "$t/tsan" vp9 "$t/$x" -t 6; for s in 1 2 3; do "$t/tsan" vp9 "$t/$x" -t 6 -vary 1 -fuzz "$s"; done; done
 echo "fuzz passed"

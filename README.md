@@ -20,9 +20,10 @@ Above it sits the **brain**, which learns on the phone. It knows four plans: CPU
 
 - **H.264**: Baseline (without FMO/ASO), Main and High, 8-bit 4:2:0, progressive
 - **H.265 / HEVC**: Main and Main 10, including HDR10 and HLG, which are converted for an ordinary screen
+- **VP9**: profiles 0 and 2
 - **Motion JPEG**: baseline, 4:2:0, 4:2:2 and 4:4:4
 
-Everything else (VP9, AV1, interlaced or 10-bit H.264, H.265 with tiles, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. A video is never handed over for being heavy, unless **AIDX or video chip** is selected. The live figures over the video always name the decoder and processors really in use.
+Everything else (AV1, interlaced or 10-bit H.264, H.265 with tiles, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. A video is never handed over for being heavy, unless **AIDX or video chip** is selected. The live figures over the video always name the decoder and processors really in use.
 
 AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX first (the default), AIDX or video chip, and Android first.
 
@@ -59,6 +60,7 @@ cmake -S core -B build/core -G Ninja && cmake --build build/core
 ctest --test-dir build/core                                  # NPU runtime, simulated device
 python3 core/tests/conformance.py build/core/aidx_cli        # byte-for-byte against FFmpeg
 python3 core/tests/hevc.py build/core/aidx_cli               # the same for H.265
+python3 core/tests/vp9.py build/core/aidx_cli                # and for VP9
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```

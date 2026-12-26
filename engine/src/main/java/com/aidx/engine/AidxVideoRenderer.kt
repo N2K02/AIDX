@@ -70,7 +70,8 @@ class AidxVideoRenderer(
             if (screen == 0L) screen = AidxNative.screenCreate()
             val sharpen = if (EngineStats.stage == EnhanceStage.GPU) SHARPEN else 0f
             val degrees = outputBuffer.format?.rotationDegrees ?: 0
-            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values()).orEmpty()
+            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(),
+                FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
             EngineStats.gpuNote = note
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
         } finally {
@@ -91,6 +92,7 @@ class AidxVideoRenderer(
         private fun codecOf(mime: String?): Int? = when (mime) {
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
             MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC
+            MimeTypes.VIDEO_VP9 -> AidxNative.CODEC_VP9
             MimeTypes.VIDEO_MJPEG -> AidxNative.CODEC_MJPEG
             else -> null
         }
@@ -103,6 +105,7 @@ class AidxVideoRenderer(
             when (codec) {
                 AidxNative.CODEC_H264 -> configOf(format)?.let(AidxNative::probeH264)
                 AidxNative.CODEC_HEVC -> configOf(format)?.let(AidxNative::probeHevc)
+                AidxNative.CODEC_VP9 -> FileColour.vp9Gap(format.codecs)
                 else -> null
             }
     }

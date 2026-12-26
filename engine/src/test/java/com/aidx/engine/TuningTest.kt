@@ -50,4 +50,12 @@ class TuningTest {
         val m = ColourMatrix.grade(0f, 0f, ColourHelp.DEUTAN)
         assertTrue(kotlin.math.abs(m[6] - m[7]) > 0.3f) // red and green now differ in blue
     }
+
+    @Test fun fileColoursReachTheScreenStage() {
+        assertEquals(listOf(1, 2, 3, 0), listOf(2, 1, 6, -1).map(FileColour::space))
+        assertEquals(listOf(16, 18, 0, 0), listOf(6, 7, 3, -1).map(FileColour::transfer))
+        assertEquals(null, FileColour.vp9Gap("vp09.02.10.10"))
+        assertEquals(null, FileColour.vp9Gap(null))
+        assertTrue(FileColour.vp9Gap("vp09.01.20.08") != null)
+    }
 }

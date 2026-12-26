@@ -10,6 +10,7 @@ internal object AidxNative {
     const val CODEC_H264 = 0
     const val CODEC_MJPEG = 1
     const val CODEC_HEVC = 2
+    const val CODEC_VP9 = 3
 
     external fun create(codec: Int, threads: Int, config: ByteArray?): Long
     external fun destroy(decoder: Long)
@@ -29,7 +30,7 @@ internal object AidxNative {
 
     external fun screenCreate(): Long
     external fun screenDestroy(screen: Long)
-    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray): String?
+    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int): String?
 
     external fun npuName(): String
     external fun npuOpen(width: Int, height: Int, why: Array<String?>): Long

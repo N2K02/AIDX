@@ -197,7 +197,7 @@ inline void fir(int16_t* o, int os, const S* r, int rs, int step, int w, int h, 
 }
 template <int T, class P>
 inline void sample(int16_t* o, const P* r, int rs, int w, int h, const int8_t* fx, const int8_t* fy, int depth) {
-  if (!fx && !fy) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y * 64 + x] = r[y * rs + x] << (14 - depth); return; }
+  if (!fx && !fy) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y * 64 + x] = r[y * rs + x] * (1 << (14 - depth)); return; }
   if (!fy) { fir<T>(o, 64, r, rs, 1, w, h, fx, depth - 8); return; }
   if (!fx) { fir<T>(o, 64, r, rs, rs, w, h, fy, depth - 8); return; }
   alignas(16) int16_t t[(64 + 8) * 64];
@@ -217,7 +217,7 @@ template <class P>
 inline void storeWeighted(P* d, int s, const int16_t* a, const int16_t* b, int w, int h, int depth, int lg, Weight wa, Weight wb) {
   const int top = (1 << depth) - 1, sh = lg + 14 - depth;
   for (int y = 0; y < h; y++, d += s, a += 64) {
-    if (b) { for (int x = 0; x < w; x++) d[x] = clip3(0, top, (a[x] * wa.w + b[x] * wb.w + ((wa.o + wb.o + 1) << sh)) >> (sh + 1)); b += 64; }
+    if (b) { for (int x = 0; x < w; x++) d[x] = clip3(0, top, (a[x] * wa.w + b[x] * wb.w + (wa.o + wb.o + 1) * (1 << sh)) >> (sh + 1)); b += 64; }
     else for (int x = 0; x < w; x++) d[x] = clip3(0, top, (sh >= 1 ? (a[x] * wa.w + (1 << (sh - 1))) >> sh : a[x] * wa.w) + wa.o);
   }
 }

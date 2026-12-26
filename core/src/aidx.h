@@ -7,7 +7,7 @@
 
 namespace aidx {
 
-enum class Codec { kH264, kMjpeg, kHevc };
+enum class Codec { kH264, kMjpeg, kHevc, kVp9 };
 
 struct Frame {
   int width = 0, height = 0;
