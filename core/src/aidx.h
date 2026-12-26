@@ -13,13 +13,14 @@ struct Frame {
   // Optional, twice the width and height: what a network adds to the brightness when enlarging. 128 is nothing.
   const uint8_t* detail = nullptr;
   int width = 0, height = 0;
-  const uint8_t* plane[3] = {};  // 4:2:0, Y U V; two bytes per sample when depth > 8
+  const uint8_t* plane[3] = {};  // Y U V; two bytes per sample when depth > 8
+  int ssx = 1, ssy = 1;          // colour planes: 1 half, 0 full width and height
   int stride[3] = {};            // in samples
   int depth = 8;                 // bits per sample
   int transfer = 0;              // brightness curve as numbered by ITU-T H.273: 16 PQ, 18 HLG
   int64_t pts = 0;
   bool corrupt = false;
-  int colorspace = 0;            // 0 unknown, 1 BT.601, 2 BT.709, 3 BT.2020
+  int colorspace = 0;            // 0 unknown, 1 BT.601, 2 BT.709, 3 BT.2020, 4 no conversion: green, blue, red
   bool interlaced = false;       // two moments in alternating lines
   bool fullRange = false;        // brightness uses 0-255 instead of 16-235
   std::shared_ptr<void> owner;   // keeps the planes alive

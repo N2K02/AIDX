@@ -2,7 +2,7 @@
 template <class P>
 class Drawer {
  public:
-  Drawer(Pic& p, const Pic* before, const Sps& s, Work& w, bool light) : pic_(p), before_(before), s_(s), k_(w), light_(light), w4_(s.cw << (s.ctb - 2)) {}
+  Drawer(Pic& p, const Pic* before, const Sps& s, Work& w, bool light) : pic_(p), before_(before), s_(s), k_(w), light_(light), planes_(s.cf ? 3 : 1), w4_(s.cw << (s.ctb - 2)) {}
 
   void picture(Workers& pool) {
     pool.wavefront(s_.cw, s_.ch, [&](int x, int y) { block(x, y); });
@@ -14,28 +14,32 @@ class Drawer {
       pool.rows(s_.ch, [&](int y) { edges(y, true); });
     }
     if (!sao) return;
-    copy_ = std::make_unique<Planes>(s_.cw << s_.ctb, s_.ch << s_.ctb, (int)sizeof(P));
+    copy_ = std::make_unique<Planes>(s_.cw << s_.ctb, s_.ch << s_.ctb, (int)sizeof(P), s_.sx, s_.sy);
     pool.rows(s_.ch, [&](int y) {
-      for (int c = 0; c < 3; c++) {
-        const int h = 1 << (s_.ctb - (c > 0)), st = pic_.px->stride[c];
+      for (int c = 0; c < planes_; c++) {
+        const int h = 1 << (s_.ctb - (c ? s_.sy : 0)), st = pic_.px->stride[c];
         memcpy((P*)copy_->p[c] + (size_t)y * h * st, plane(c) + (size_t)y * h * st, (size_t)h * st * sizeof(P));
       }
     });
-    pool.rows(s_.ch, [&](int y) { for (int x = 0; x < s_.cw; x++) for (int c = 0; c < 3; c++) smooth(x, y, c); });
+    pool.rows(s_.ch, [&](int y) { for (int x = 0; x < s_.cw; x++) for (int c = 0; c < planes_; c++) smooth(x, y, c); });
   }
 
  private:
   P* plane(int c) const { return (P*)pic_.px->p[c]; }
 
   void block(int cx, int cy) {
+    if (!s_.cf) for (int c = 1; c < 3; c++) {  // black-and-white
+      const int n = 1 << (s_.ctb - 1), st = pic_.px->stride[c];
+      for (int y = 0; y < n; y++) std::fill_n(plane(c) + (size_t)(cy * n + y) * st + cx * n, n, (P)(1 << (s_.depth - 1)));
+    }
     const int rs = cy * s_.cw + cx;
     if (pic_.slice[rs] < 0) {  // never arrived: repeat the previous picture
       const bool copy = before_ && before_->px->mem.size() == pic_.px->mem.size();
       for (int c = 0; c < 3; c++) {
-        const int n = 1 << (s_.ctb - (c > 0)), st = pic_.px->stride[c];
-        P* d = plane(c) + (size_t)cy * n * st + cx * n;
-        const P* r = copy ? (const P*)before_->px->p[c] + (size_t)cy * n * st + cx * n : nullptr;
-        for (int y = 0; y < n; y++) if (r) memcpy(d + y * st, r + y * st, n * sizeof(P)); else std::fill_n(d + y * st, n, (P)(1 << (s_.depth - 1)));
+        const int n = 1 << (s_.ctb - (c ? s_.sx : 0)), m = 1 << (s_.ctb - (c ? s_.sy : 0)), st = pic_.px->stride[c];
+        P* d = plane(c) + (size_t)cy * m * st + cx * n;
+        const P* r = copy ? (const P*)before_->px->p[c] + (size_t)cy * m * st + cx * n : nullptr;
+        for (int y = 0; y < m; y++) if (r) memcpy(d + y * st, r + y * st, n * sizeof(P)); else std::fill_n(d + y * st, n, (P)(1 << (s_.depth - 1)));
       }
       return;
     }
@@ -44,7 +48,7 @@ class Drawer {
       const Op& o = k_.ops[i];
       const int st = pic_.px->stride[o.comp], n = 1 << o.lg;
       P* d = plane(o.comp) + (size_t)o.y * st + o.x;
-      if (o.kind == Op::kIntra) intra(d, st, n, o.mode, o.have, o.comp ? 2 : 4, !o.comp, s_.strong, s_.depth);
+      if (o.kind == Op::kIntra) intra(d, st, n, o.mode, o.have, o.comp && s_.sx ? 2 : 4, !o.comp, !o.comp || s_.cf == 3, s_.strong, s_.depth);
       else if (o.kind == Op::kResidual) {
         int16_t* c = &k_.coef[o.coef];
         alignas(16) int16_t r[32 * 32];
@@ -59,19 +63,20 @@ class Drawer {
       } else if (o.kind == Op::kInter) inter(sl, k_.parts[o.coef], o.x, o.y, o.w4 * 4, o.h4 * 4);
       else {
         const int16_t* c = &k_.coef[o.coef];
-        for (int p = 0; p < 3; p++) {
-          const int m = n >> (p > 0), t = pic_.px->stride[p];
-          P* q = plane(p) + (size_t)(o.y >> (p > 0)) * t + (o.x >> (p > 0));
-          for (int y = 0; y < m; y++) for (int x = 0; x < m; x++) q[y * t + x] = *c++;
+        for (int p = 0; p < planes_; p++) {
+          const int sx = p ? s_.sx : 0, sy = p ? s_.sy : 0, m = n >> sx, t = pic_.px->stride[p];
+          P* q = plane(p) + (size_t)(o.y >> sy) * t + (o.x >> sx);
+          for (int y = 0; y < n >> sy; y++) for (int x = 0; x < m; x++) q[y * t + x] = *c++;
         }
       }
     }
   }
 
   void fetch(int16_t* out, const Pic& r, int c, int x, int y, int w, int h, Mv v) {
-    const int sh = c > 0, T = c ? 4 : 8, st = r.px->stride[c], W = s_.w >> sh, H = s_.h >> sh;
-    const int fx = c ? v.x & 7 : v.x & 3, fy = c ? v.y & 7 : v.y & 3;
-    x = (x >> sh) + (v.x >> (2 + sh)); y = (y >> sh) + (v.y >> (2 + sh)); w >>= sh; h >>= sh;
+    const int sx = c ? s_.sx : 0, sy = c ? s_.sy : 0, T = c ? 4 : 8, st = r.px->stride[c], W = s_.w >> sx, H = s_.h >> sy;
+    // Colour vectors count in eighths, whatever the size of the plane.
+    const int fx = c ? (v.x & ((4 << sx) - 1)) << (1 - sx) : v.x & 3, fy = c ? (v.y & ((4 << sy) - 1)) << (1 - sy) : v.y & 3;
+    x = (x >> sx) + (v.x >> (2 + sx)); y = (y >> sy) + (v.y >> (2 + sy)); w >>= sx; h >>= sy;
     const int b = T / 2 - 1;
     const P* s = (const P*)r.px->p[c] + (ptrdiff_t)y * st + x; int ss = st;
     P t[80 * 72];
@@ -89,14 +94,14 @@ class Drawer {
     alignas(16) int16_t buf[2][64 * 64];
     const Pic* ref[2] = {};
     for (int l = 0; l < 2; l++) if (m.use >> l & 1) { ref[l] = sl.list[l][m.ref[l]].get(); if (ref[l]->px->mem.size() != pic_.px->mem.size()) return; }
-    for (int c = 0; c < 3; c++) {
-      const int sh = c > 0, st = pic_.px->stride[c];
-      P* d = plane(c) + (size_t)(y >> sh) * st + (x >> sh);
+    for (int c = 0; c < planes_; c++) {
+      const int sx = c ? s_.sx : 0, sy = c ? s_.sy : 0, st = pic_.px->stride[c];
+      P* d = plane(c) + (size_t)(y >> sy) * st + (x >> sx);
       for (int l = 0; l < 2; l++) if (ref[l]) fetch(buf[l], *ref[l], c, x, y, w, h, m.mv[l]);
       const int a = ref[0] ? 0 : 1;
       const int16_t* second = ref[0] && ref[1] ? buf[1] : nullptr;
-      if (!sl.weighted) store(d, st, buf[a], second, w >> sh, h >> sh, s_.depth);
-      else storeWeighted(d, st, buf[a], second, w >> sh, h >> sh, s_.depth, sl.lgW[sh], sl.w[a][m.ref[a]][c], second ? sl.w[1][m.ref[1]][c] : Weight{0, 0});
+      if (!sl.weighted) store(d, st, buf[a], second, w >> sx, h >> sy, s_.depth);
+      else storeWeighted(d, st, buf[a], second, w >> sx, h >> sy, s_.depth, sl.lgW[c > 0], sl.w[a][m.ref[a]][c], second ? sl.w[1][m.ref[1]][c] : Weight{0, 0});
     }
   }
 
@@ -141,9 +146,10 @@ class Drawer {
       const bool kp = k_.keep[p], kq = k_.keep[q];
       const int tc = kTc[clip3(0, 53, qp + 2 * (bs - 1) + sq.tc)] * up;
       edgeLuma(plane(0) + (size_t)y * 4 * st[0] + x * 4, flat ? st[0] : 1, flat ? 1 : st[0], beta(qp + sq.beta) * up, tc, kp, kq, s_.depth);
-      if (bs == 2 && !((flat ? y : x) & 3)) for (int c = 0; c < 2; c++) {
-        const int qc = chromaQp(qp + sq.pps->cqp[c]);
-        edgeChroma(plane(c + 1) + (size_t)y * 2 * st[1] + x * 2, flat ? st[1] : 1, flat ? 1 : st[1], 2, kTc[clip3(0, 53, qc + 2 + sq.tc)] * up, kp, kq, s_.depth);
+      // Colour edges lie eight samples of their own plane apart.
+      if (bs == 2 && s_.cf && !((flat ? y << (1 - s_.sy) : x << (1 - s_.sx)) & 3)) for (int c = 0; c < 2; c++) {
+        const int qc = chromaQp(qp + sq.pps->cqp[c], s_.cf);
+        edgeChroma(plane(c + 1) + (size_t)(y * 4 >> s_.sy) * st[1] + (x * 4 >> s_.sx), flat ? st[1] : 1, flat ? 1 : st[1], 4 >> (flat ? s_.sx : s_.sy), kTc[clip3(0, 53, qc + 2 + sq.tc)] * up, kp, kq, s_.depth);
       }
     }
   }
@@ -154,8 +160,8 @@ class Drawer {
     if (si < 0) return;
     const Sao& o = k_.sao[rs];
     if (!o.type[c]) return;
-    const int sh = c > 0, n = 1 << (s_.ctb - sh), st = pic_.px->stride[c], W = s_.w >> sh, H = s_.h >> sh, x0 = cx * n, y0 = cy * n;
-    const int w = std::min(n, W - x0), h = std::min(n, H - y0), top = (1 << s_.depth) - 1;
+    const int sx = c ? s_.sx : 0, sy = c ? s_.sy : 0, n = 1 << (s_.ctb - sx), nh = 1 << (s_.ctb - sy), st = pic_.px->stride[c], W = s_.w >> sx, H = s_.h >> sy, x0 = cx * n, y0 = cy * nh;
+    const int w = std::min(n, W - x0), h = std::min(nh, H - y0), top = (1 << s_.depth) - 1;
     P* d = plane(c) + (size_t)y0 * st + x0;
     const P* r = (const P*)copy_->p[c] + (size_t)y0 * st + x0;
     if (o.type[c] == 1) {
@@ -183,7 +189,7 @@ class Drawer {
       const ptrdiff_t step = (ptrdiff_t)b * st + a;
       auto inside = [&](int x, int y) {
         if (x0 + x < 0 || y0 + y < 0 || x0 + x >= W || y0 + y >= H) return false;
-        return ok[(y < 0 ? -1 : y >= n) + 1][(x < 0 ? -1 : x >= n) + 1];
+        return ok[(y < 0 ? -1 : y >= nh) + 1][(x < 0 ? -1 : x >= n) + 1];
       };
       auto run = [&](int y, int from, int to) {
         const P* q = r + y * st; P* z = d + y * st;
@@ -205,12 +211,13 @@ class Drawer {
       }
     }
     if (s_.pcmNoFilter || me(si).pps->bypass) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
-      if (k_.keep[(((y0 + y) << sh) >> 2) * w4_ + (((x0 + x) << sh) >> 2)]) d[y * st + x] = r[y * st + x];
+      if (k_.keep[(((y0 + y) << sy) >> 2) * w4_ + (((x0 + x) << sx) >> 2)]) d[y * st + x] = r[y * st + x];
   }
   const Slice& me(int i) const { return pic_.slices[i]; }
 
   Pic& pic_; const Pic* before_; const Sps& s_; Work& k_;
   const bool light_;
+  const int planes_;
   const int w4_;
   std::unique_ptr<Planes> copy_;
 };

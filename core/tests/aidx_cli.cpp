@@ -46,7 +46,7 @@ int main(int n, char** v) {
     Frame f;
     while (dec->next(&f)) {
       frames++; corrupt += f.corrupt; last = f.pts; space = f.colorspace; full = f.fullRange;
-      if (out) for (int c = 0; c < 3; c++) for (int y = 0; y < (c ? (f.height + 1) / 2 : f.height); y++) fwrite(f.plane[c] + (size_t)y * f.stride[c] * (f.depth > 8 ? 2 : 1), f.depth > 8 ? 2 : 1, c ? (f.width + 1) / 2 : f.width, out);
+      if (out) for (int c = 0; c < 3; c++) for (int y = 0; y < (c ? (f.height + f.ssy) >> f.ssy : f.height); y++) fwrite(f.plane[c] + (size_t)y * f.stride[c] * (f.depth > 8 ? 2 : 1), f.depth > 8 ? 2 : 1, c ? (f.width + f.ssx) >> f.ssx : f.width, out);
     }
   };
   bool ok = true;

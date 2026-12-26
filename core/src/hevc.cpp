@@ -1,4 +1,4 @@
-// AIDX H.265 decoder: Main and Main 10 (4:2:0, 8 to 12 bits per sample).
+// AIDX H.265 decoder: black-and-white, 4:2:0, 4:2:2 and 4:4:4, 8 to 12 bits per sample, with tiles.
 //
 // Three stages, as in h264.cpp: headers on the caller's thread, readers that turn the compressed data of
 // several pictures into lists of drawing steps, and a drawing stage spread over all workers.
@@ -22,6 +22,7 @@ struct Rps { int neg = 0, pos = 0; int delta[32]; bool used[32]; int count() con
 struct Lists { uint8_t s4[6][16], s8[6][64], s16[6][64], s32[6][64], dc16[6], dc32[6]; };
 
 struct Sps {
+  int cf = 1, sx = 1, sy = 1;  // colour format as numbered by the standard, and its shifts
   int w = 0, h = 0, crop[4] = {}, depth = 8, pocBits = 4, reorder = 0, dpb = 1, latency = 0;
   int minCb = 3, ctb = 4, minTb = 2, maxTb = 5, depthInter = 0, depthIntra = 0;
   bool scaling = false, amp = false, sao = false, pcm = false, pcmNoFilter = false, longTerm = false, mvp = false, strong = false;
@@ -67,9 +68,9 @@ struct Slice {
 
 struct Planes {
   std::vector<uint8_t> mem; uint8_t* p[3]; int stride[3];  // stride in samples
-  Planes(int w, int h, int bytes) {
-    stride[0] = (w + 31) & ~31; stride[1] = stride[2] = stride[0] / 2;
-    const size_t a = (size_t)stride[0] * h * bytes, b = (size_t)stride[1] * ((h + 1) / 2) * bytes;
+  Planes(int w, int h, int bytes, int sx, int sy) {
+    stride[0] = (w + 31) & ~31; stride[1] = stride[2] = stride[0] >> sx;
+    const size_t a = (size_t)stride[0] * h * bytes, b = (size_t)stride[1] * ((h + sy) >> sy) * bytes;
     mem.resize(a + 2 * b + 64);
     p[0] = mem.data(); p[1] = p[0] + a; p[2] = p[1] + b;
   }
@@ -151,7 +152,7 @@ const Scans& scans() {
 const uint8_t kIntra8[64] = {16,16,16,16,17,18,21,24,16,16,16,16,17,19,22,25,16,16,17,18,20,22,25,29,16,16,18,21,24,27,31,36,17,17,20,24,30,35,41,47,18,19,22,27,35,44,54,65,21,22,25,31,41,54,70,88,24,25,29,36,47,65,88,115};
 const uint8_t kInter8[64] = {16,16,16,16,17,18,20,24,16,16,16,17,18,20,24,25,16,16,17,18,20,24,25,28,16,17,18,20,24,25,28,33,17,18,20,24,25,28,33,41,18,20,24,25,28,33,41,54,20,24,25,28,33,41,54,71,24,25,28,33,41,54,71,91};
 const uint8_t kChromaQp[13] = {29,30,31,32,33,33,34,34,35,35,36,36,37};
-inline int chromaQp(int q) { return q < 30 ? q : q >= 43 ? q - 6 : kChromaQp[q - 30]; }
+inline int chromaQp(int q, int cf) { if (cf != 1) return std::min(q, 51); return q < 30 ? q : q >= 43 ? q - 6 : kChromaQp[q - 30]; }
 
 // ---- Headers
 void defaults(Lists& l) {  // raster order
@@ -223,13 +224,16 @@ Sps parseSps(Bits& b, int* id) {
   parseLevels(b, sub);
   *id = b.ue();
   if (*id > 15 || sub > 6) throw Bad{"SPS id"};
-  if (b.ue() != 1) throw Unsupported{"only 4:2:0 colour is covered"};
+  const uint32_t format = b.ue();
+  if (format > 3) throw Bad{"SPS colour format"};
+  if (format == 3 && b.bit()) throw Unsupported{"separate colour planes are not covered"};
+  s.cf = format; s.sx = s.cf < 3; s.sy = s.cf < 2;
   s.w = b.ue(); s.h = b.ue();
   if (s.w < 8 || s.h < 8 || s.w > 8192 || s.h > 8192) throw Bad{"SPS size"};
-  if (b.bit()) for (int& c : s.crop) c = b.ue() * 2;
+  if (b.bit()) for (int i = 0; i < 4; i++) s.crop[i] = b.ue() << (s.cf && (i < 2 ? s.sx : s.sy));
   if ((unsigned)s.crop[0] + s.crop[1] >= (unsigned)s.w || (unsigned)s.crop[2] + s.crop[3] >= (unsigned)s.h || *std::min_element(s.crop, s.crop + 4) < 0) memset(s.crop, 0, sizeof s.crop);
   s.depth = b.ue() + 8;
-  if ((int)b.ue() + 8 != s.depth || s.depth > 12) throw Unsupported{"this sample depth is not covered"};
+  if (((int)b.ue() + 8 != s.depth && s.cf) || s.depth > 12) throw Unsupported{"this sample depth is not covered"};
   s.pocBits = b.ue() + 4;
   if (s.pocBits > 16) throw Bad{"SPS fields"};
   bool all = b.bit();
@@ -262,7 +266,7 @@ Sps parseSps(Bits& b, int* id) {
       if (b.bit()) {
         b.get(8); s.transfer = b.get(8);
         int m = b.get(8);
-        s.colorspace = m == 1 ? 2 : m == 5 || m == 6 ? 1 : m == 9 || m == 10 ? 3 : 0;
+        s.colorspace = m == 0 && s.cf == 3 ? 4 : m == 1 ? 2 : m == 5 || m == 6 ? 1 : m == 9 || m == 10 ? 3 : 0;
       }
     }
     if (b.bit()) { b.ue(); b.ue(); }
@@ -308,8 +312,6 @@ Pps parsePps(Bits& b, int* id) {
   if ((p.cuQp = b.bit())) p.qgDepth = b.ue();
   p.cqp[0] = b.se(); p.cqp[1] = b.se(); p.sliceCqp = b.bit();
   p.weighted = b.bit(); p.bipred = b.bit(); p.bypass = b.bit(); p.tiles = b.bit(); p.wpp = b.bit();
-  // Written but not yet proven: no encoder at hand produces tiles, so these videos go to Android.
-  if (p.tiles) throw Unsupported{"tiles are not covered"};
   if (p.tiles) {
     int c = b.ue() + 1, r = b.ue() + 1;
     if (c > 20 || r > 22 || c < 1 || r < 1) throw Bad{"tiles"};
@@ -432,9 +434,9 @@ class H265 final : public VideoDecoder {
     if (p->job) { if (!draining_ && !pipe_.done(*p->job)) return false; pipe_.wait(*p->job); }
     out_.pop_front();
     const Sps& s = *p->sps;
-    f->width = s.w - s.crop[0] - s.crop[1]; f->height = s.h - s.crop[2] - s.crop[3]; f->depth = s.depth;
+    f->width = s.w - s.crop[0] - s.crop[1]; f->height = s.h - s.crop[2] - s.crop[3]; f->depth = s.depth; f->ssx = s.sx; f->ssy = s.sy;
     const int bytes = s.depth > 8 ? 2 : 1;
-    for (int i = 0; i < 3; i++) { int sh = i > 0; f->stride[i] = p->px->stride[i]; f->plane[i] = p->px->p[i] + ((s.crop[2] >> sh) * (size_t)f->stride[i] + (s.crop[0] >> sh)) * bytes; }
+    for (int i = 0; i < 3; i++) { f->stride[i] = p->px->stride[i]; f->plane[i] = p->px->p[i] + ((s.crop[2] >> (i ? s.sy : 0)) * (size_t)f->stride[i] + (s.crop[0] >> (i ? s.sx : 0))) * bytes; }
     f->pts = p->pts; f->corrupt = p->corrupt; f->colorspace = s.colorspace; f->transfer = s.transfer; f->fullRange = s.fullRange;
     f->owner = p->px;
     return true;
@@ -559,7 +561,7 @@ class H265 final : public VideoDecoder {
       begin(sps, pps, poc, pts, output, noRasl, rps, [&](auto fn) { for (auto& l : lts) fn(l.poc, l.msb, l.used); });
       job_->light = ease_ >= 1 && !(type & 1) && type < 16;
     }
-    if (s.sao) { sl.sao[0] = b.bit(); sl.sao[1] = b.bit(); }
+    if (s.sao) { sl.sao[0] = b.bit(); if (s.cf) sl.sao[1] = b.bit(); }
     if (sl.type) {
       sl.num[0] = pps->refs[0]; sl.num[1] = sl.type == 2 ? pps->refs[1] : 0;
       if (b.bit()) { sl.num[0] = b.ue() + 1; if (sl.type == 2) sl.num[1] = b.ue() + 1; }
@@ -610,13 +612,13 @@ class H265 final : public VideoDecoder {
   }
   void weights(Bits& b, Slice& sl, const Sps& s) {
     sl.weighted = true;
-    sl.lgW[0] = b.ue(); sl.lgW[1] = sl.lgW[0] + b.se();
+    sl.lgW[0] = b.ue(); sl.lgW[1] = s.cf ? sl.lgW[0] + (int)b.se() : 0;
     if ((unsigned)sl.lgW[0] > 7 || (unsigned)sl.lgW[1] > 7) throw Bad{"weights"};
     for (int l = 0; l < sl.type; l++) {
       bool y[16], c[16];
       // A picture that is in both the list and the current one cannot occur outside screen content coding.
       for (int i = 0; i < sl.num[l]; i++) y[i] = b.bit();
-      for (int i = 0; i < sl.num[l]; i++) c[i] = b.bit();
+      for (int i = 0; i < sl.num[l]; i++) c[i] = s.cf && b.bit();
       for (int i = 0; i < sl.num[l]; i++) {
         for (int k = 0; k < 3; k++) sl.w[l][i][k] = {1 << sl.lgW[k > 0], 0};
         const int up = s.depth - 8;
@@ -638,9 +640,9 @@ class H265 final : public VideoDecoder {
     return msb + lsb;
   }
   std::shared_ptr<Planes> takePlanes(const Sps& s) {
-    if (!shape_ || shape_->w != s.w || shape_->h != s.h || shape_->depth != s.depth) { free_.clear(); shape_ = std::make_shared<Sps>(s); }
+    if (!shape_ || shape_->w != s.w || shape_->h != s.h || shape_->depth != s.depth || shape_->cf != s.cf) { free_.clear(); shape_ = std::make_shared<Sps>(s); }
     for (auto& q : free_) if (q.use_count() == 1) { std::atomic_thread_fence(std::memory_order_acquire); return q; }
-    free_.push_back(std::make_shared<Planes>(s.cw << s.ctb, s.ch << s.ctb, s.depth > 8 ? 2 : 1));
+    free_.push_back(std::make_shared<Planes>(s.cw << s.ctb, s.ch << s.ctb, s.depth > 8 ? 2 : 1, s.sx, s.sy));
     return free_.back();
   }
   PicP missing(int poc, const std::shared_ptr<Sps>& sps) {

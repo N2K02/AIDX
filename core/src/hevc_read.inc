@@ -105,8 +105,8 @@ class Reader {
     if (rx > 0 && same(rs - 1) && c_.get(cSao)) { k_.sao[rs] = k_.sao[rs - 1]; return; }
     if (ry > 0 && same(rs - s_.cw) && c_.get(cSao)) { k_.sao[rs] = k_.sao[rs - s_.cw]; return; }
     Sao& o = k_.sao[rs];
-    const int up = s_.depth - std::min(s_.depth, 10), max = (1 << (std::min(s_.depth, 10) - 5)) - 1;
-    for (int c = 0; c < 3; c++) {
+    const int max = (1 << (std::min(s_.depth, 10) - 5)) - 1;
+    for (int c = 0; c < (s_.cf ? 3 : 1); c++) {
       if (!sl_->sao[c > 0]) continue;
       if (c < 2) o.type[c] = c_.get(cSaoType) ? 1 + c_.bypass() : 0; else o.type[2] = o.type[1];
       if (!o.type[c]) continue;
@@ -115,7 +115,7 @@ class Reader {
       if (o.type[c] == 1) { for (int& a : v) if (a && c_.bypass()) a = -a; o.band[c] = c_.bypass(5); }
       else { v[2] = -v[2]; v[3] = -v[3]; if (c < 2) o.dir[c] = c_.bypass(2); else o.dir[2] = o.dir[1]; }
       o.off[c][0] = 0;
-      for (int i = 0; i < 4; i++) o.off[c][i + 1] = v[i] * (1 << up);
+      for (int i = 0; i < 4; i++) o.off[c][i + 1] = v[i];
     }
   }
 
@@ -141,7 +141,7 @@ class Reader {
     const int off = 6 * (s_.depth - 8);
     qp_ = (predQp_ + delta_ + 52 + 2 * off) % (52 + off) - off;
     tuQp_[0] = qp_ + off;
-    for (int c = 0; c < 2; c++) tuQp_[c + 1] = chromaQp(clip3(-off, 57, qp_ + p_->cqp[c] + sl_->cqp[c])) + off;
+    for (int c = 0; c < 2; c++) tuQp_[c + 1] = chromaQp(clip3(-off, 57, qp_ + p_->cqp[c] + sl_->cqp[c]), s_.cf) + off;
   }
 
   // ---- Coding unit
@@ -199,7 +199,7 @@ class Reader {
         if (!intra_ && !(part_ == k2Nx2N && merged_)) root = c_.get(cRootCbf);
         if (root) {
           maxDepth_ = intra_ ? s_.depthIntra + (part_ == kNxN) : s_.depthInter;
-          tree(x, y, x, y, lg, 0, 0, true, true);
+          tree(x, y, x, y, lg, 0, 0, s_.cf != 0, s_.cf != 0);
         }
       }
     }
@@ -214,12 +214,12 @@ class Reader {
   }
   void pcmUnit(int x, int y, int lg) {
     Bits b = c_.rest();
-    const int n = 1 << lg;
-    const size_t need = (size_t)n * n * s_.pcmDepth[0] + (size_t)n * n / 2 * s_.pcmDepth[1];
+    const int n = 1 << lg, colour = s_.cf ? 2 * (n >> s_.sx) * (n >> s_.sy) : 0;
+    const size_t need = (size_t)n * n * s_.pcmDepth[0] + (size_t)colour * s_.pcmDepth[1];
     if (b.pos() + need > b.size()) throw Bad{"PCM data"};
     Op o{}; o.kind = Op::kPcm; o.x = x; o.y = y; o.lg = lg; o.coef = (uint32_t)k_.coef.size();
     for (int i = 0; i < n * n; i++) k_.coef.push_back(b.get(s_.pcmDepth[0]) << (s_.depth - s_.pcmDepth[0]));
-    for (int i = 0; i < n * n / 2; i++) k_.coef.push_back(b.get(s_.pcmDepth[1]) << (s_.depth - s_.pcmDepth[1]));
+    for (int i = 0; i < colour; i++) k_.coef.push_back(b.get(s_.pcmDepth[1]) << (s_.depth - s_.pcmDepth[1]));
     c_.restart((b.pos() + 7) / 8);
     k_.ops.push_back(o);
     // Neighbours see plain (DC) prediction, which is what `mode` already holds unless another picture part wrote it.
@@ -252,18 +252,26 @@ class Reader {
       fill(k_.mode, a, b, h, h, v);
     }
     static const uint8_t other[4] = {0, 26, 10, 1};
-    if (!c_.get(cChroma)) chroma_ = modes_[0];
-    else { chroma_ = other[c_.bypass(2)]; if (chroma_ == modes_[0]) chroma_ = 34; }
+    static const uint8_t flat[35] = {0,1,2,2,2,2,3,5,7,8,10,11,13,15,17,18,19,20,21,22,23,23,24,24,25,25,26,27,27,28,28,29,29,30,31};  // 4:2:2 samples are not square
+    if (s_.cf) for (int i = 0; i < (s_.cf == 3 ? parts : 1); i++) {
+      int& m = chroma_[i];
+      if (!c_.get(cChroma)) m = modes_[i];
+      else { m = other[c_.bypass(2)]; if (m == modes_[i]) m = 34; }
+      if (s_.cf == 2) m = flat[m];
+    }
   }
 
   // ---- Transform tree
-  void tree(int x, int y, int xb, int yb, int lg, int depth, int idx, bool cb, bool cr) {
+  void tree(int x, int y, int xb, int yb, int lg, int depth, int idx, int cb, int cr) {  // cb, cr: one bit per colour block
     const bool intraSplit = intra_ && part_ == kNxN;
     bool split;
     if (lg <= s_.maxTb && lg > s_.minTb && depth < maxDepth_ && !(intraSplit && !depth)) split = c_.get(cSplitT + 5 - lg);
     else split = lg > s_.maxTb || (intraSplit && !depth) || (!s_.depthInter && !intra_ && part_ != k2Nx2N && !depth);
     if (split && lg <= 2) throw Bad{"transform split"};
-    if (lg > 2) { if (cb) cb = c_.get(cCbfC + depth); if (cr) cr = c_.get(cCbfC + depth); }
+    if ((lg > 2 && s_.cf) || s_.cf == 3) {
+      const bool two = s_.cf == 2 && (!split || lg == 3);
+      for (int* c : {&cb, &cr}) if (*c) { *c = c_.get(cCbfC + depth); if (two) *c |= c_.get(cCbfC + depth) << 1; }
+    }
     if (split) {
       const int h = 1 << (lg - 1);
       for (int i = 0; i < 4; i++) tree(x + (i & 1) * h, y + (i >> 1) * h, x, y, lg - 1, depth + 1, i, cb, cr);
@@ -272,7 +280,7 @@ class Reader {
     const bool luma = intra_ || depth || cb || cr ? c_.get(cCbfL + !depth) : true;
     transform(x, y, xb, yb, lg, idx, luma, cb, cr);
   }
-  void transform(int x, int y, int xb, int yb, int lg, int idx, bool luma, bool cb, bool cr) {
+  void transform(int x, int y, int xb, int yb, int lg, int idx, bool luma, int cb, int cr) {
     const int n = 1 << lg;
     markEdges(x, y, n, n, 1);
     if ((luma || cb || cr) && p_->cuQp && !deltaKnown_) {
@@ -286,27 +294,29 @@ class Reader {
       setQp();
     }
     if (luma) fill(k_.cbf, x, y, n, n, 1);
-    const int mode = intra_ ? modes_[part_ == kNxN ? ((y - cy_) * 2 / cn_) * 2 + (x - cx_) * 2 / cn_ : 0] : -1;
+    const int q = intra_ && part_ == kNxN ? ((y - cy_) * 2 / cn_) * 2 + (x - cx_) * 2 / cn_ : 0, mode = intra_ ? modes_[q] : -1;
     if (intra_) intraOp(x, y, lg, 0, mode, x, y);
     if (luma) residual(x, y, lg, 0, mode);
-    if (lg == 2) { if (idx != 3) return; x = xb; y = yb; }
-    const int lc = lg == 2 ? 2 : lg - 1;
-    for (int c = 1; c < 3; c++) {
-      if (intra_) intraOp(x / 2, y / 2, lc, c, chroma_, x, y);
-      if (c == 1 ? cb : cr) residual(x / 2, y / 2, lc, c, intra_ ? chroma_ : -1);
+    if (!s_.cf) return;
+    if (lg == 2 && s_.cf != 3) { if (idx != 3) return; x = xb; y = yb; }
+    const int lc = s_.cf == 3 ? lg : lg == 2 ? 2 : lg - 1, cm = chroma_[s_.cf == 3 ? q : 0];
+    for (int c = 1; c < 3; c++) for (int k = 0; k < (s_.cf == 2 ? 2 : 1); k++) {
+      const int a = x >> s_.sx, b = (y >> s_.sy) + (k << lc);
+      if (intra_) intraOp(a, b, lc, c, cm, a << s_.sx, b << s_.sy);
+      if ((c == 1 ? cb : cr) >> k & 1) residual(a, b, lc, c, intra_ ? cm : -1);
     }
   }
   // (x, y) in samples of the plane, (lx, ly) in luma samples.
   void intraOp(int x, int y, int lg, int c, int mode, int lx, int ly) {
     Op o{};
     o.kind = Op::kIntra; o.x = x; o.y = y; o.lg = lg; o.comp = c; o.mode = mode;
-    const int n = c ? 2 << lg : 1 << lg, u = n / 2;  // luma size; 2 * n / 4 neighbours on each side
+    const int n = 1 << lg, unit = c && s_.sx ? 2 : 4, u = 2 * n / unit, sx = c ? s_.sx : 0, sy = c ? s_.sy : 0;  // u groups of neighbours on each side
     auto ok = [&](int a, int b) { return available(lx, ly, a, b) && !(p_->constrainedIntra && pic_.motion[at(a, b)].use); };
     // Blocks become available in groups, but checking each one is still cheap next to reading coefficients.
     uint64_t m = 0;
-    for (int k = 0; k < u; k++) if (ok(lx - 1, ly + 2 * n - 4 - 4 * k)) m |= 1ull << k;
+    for (int k = 0; k < u; k++) if (ok(lx - 1, ly + ((2 * n - unit - unit * k) << sy))) m |= 1ull << k;
     if (ok(lx - 1, ly - 1)) m |= 1ull << u;
-    for (int k = 0; k < u; k++) if (ok(lx + 4 * k, ly - 1)) m |= 1ull << (u + 1 + k);
+    for (int k = 0; k < u; k++) if (ok(lx + (unit * k << sx), ly - 1)) m |= 1ull << (u + 1 + k);
     o.have = m;
     k_.ops.push_back(o);
   }
@@ -333,7 +343,7 @@ class Reader {
     auto suffix = [&](int v) { if (v < 4) return v; int k = (v >> 1) - 1, s = 0; for (int i = 0; i < k; i++) s = s << 1 | r.bypass(); return (1 << k) * (2 + (v & 1)) + s; };
     lx = suffix(lx); ly = suffix(ly);
     int order = 0;
-    if (mode >= 0 && (lg == 2 || (lg == 3 && !comp))) order = mode >= 6 && mode <= 14 ? 2 : mode >= 22 && mode <= 30 ? 1 : 0;
+    if (mode >= 0 && (lg == 2 || (lg == 3 && (!comp || s_.cf == 3)))) order = mode >= 6 && mode <= 14 ? 2 : mode >= 22 && mode <= 30 ? 1 : 0;
     if (order == 2) std::swap(lx, ly);
 
     const Scans& sc = scans();
@@ -345,8 +355,8 @@ class Reader {
     const uint8_t* list = nullptr; int dc = 16;
     if (lists_) {
       const int m = inter + comp;
-      list = lg == 2 ? lists_->s4[m] : lg == 3 ? lists_->s8[m] : lg == 4 ? lists_->s16[m] : lists_->s32[m];
-      dc = lg == 4 ? lists_->dc16[m] : lg == 5 ? lists_->dc32[m] : list[0];
+      list = lg == 2 ? lists_->s4[m] : lg == 3 ? lists_->s8[m] : lg == 4 || comp ? lists_->s16[m] : lists_->s32[m];
+      dc = lg == 4 || (lg == 5 && comp) ? lists_->dc16[m] : lg == 5 ? lists_->dc32[m] : list[0];
     }
     int one = 1, right = 0, low = 0;
     for (int g = lastGroup; g >= 0; g--) {
@@ -585,5 +595,5 @@ class Reader {
   Cabac c_; Cabac::Saved row_, end_;
   bool rowSaved_ = false, saved_ = false, noBackward_ = false, tidy_ = true, intra_ = false, bypass_ = false, merged_ = false, deltaKnown_ = false;
   int index_ = 0, ctb_ = -1, next_ = 0, w4_ = 0, cx_ = 0, cy_ = 0, cn_ = 0, depth_ = 0, part_ = 0, maxDepth_ = 0;
-  int qp_ = 0, lastQp_ = 0, predQp_ = 0, delta_ = 0, tuQp_[3] = {}, modes_[4] = {}, chroma_ = 0;
+  int qp_ = 0, lastQp_ = 0, predQp_ = 0, delta_ = 0, tuQp_[3] = {}, modes_[4] = {}, chroma_[4] = {};
 };

@@ -102,10 +102,10 @@ inline void add(P* d, int s, const int16_t* r, int n, int depth) {
   for (int y = 0; y < n; y++, d += s, r += n) for (int x = 0; x < n; x++) { int v = d[x] + r[x]; v = v < 0 ? 0 : v; d[x] = v > top ? top : v; }
 }
 
-// ---- Prediction inside a picture. `have`: one bit per 4 samples (2 for chroma), from the lowest left
-// neighbour upwards, then the corner, then along the top. `unit` is that step.
+// ---- Prediction inside a picture. `have`: one bit per `unit` samples, from the lowest left
+// neighbour upwards, then the corner, then along the top.
 template <class P>
-void intra(P* d, int s, int n, int mode, uint64_t have, int unit, bool luma, bool strong, int depth) {
+void intra(P* d, int s, int n, int mode, uint64_t have, int unit, bool luma, bool smoothed, bool strong, int depth) {
   P mem[4 * 64 + 1 + 16], mem2[4 * 64 + 1 + 16];
   P* e = mem + 8;  // e[0] is the lowest left sample, e[2n] the corner, e[4n] the last on top
   const int u = 2 * n / unit, total = 2 * u + 1;
@@ -127,12 +127,12 @@ void intra(P* d, int s, int n, int mode, uint64_t have, int unit, bool luma, boo
     }
   }
   // Smoothing of the border samples
-  if (luma && n > 4 && mode != 1) {
+  if (smoothed && n > 4 && mode != 1) {
     int away = std::min(abs(mode - 26), abs(mode - 10));
     if (mode == 0 || away > (n == 8 ? 7 : n == 16 ? 1 : 0)) {
       P* f = mem2 + 8;
       const int c = e[2 * n], bl = e[0], tr = e[4 * n];
-      if (strong && n == 32 && abs(c + tr - 2 * e[3 * n]) < 1 << (depth - 5) && abs(c + bl - 2 * e[n]) < 1 << (depth - 5)) {
+      if (strong && luma && n == 32 && abs(c + tr - 2 * e[3 * n]) < 1 << (depth - 5) && abs(c + bl - 2 * e[n]) < 1 << (depth - 5)) {
         for (int i = 0; i <= 64; i++) f[i] = (bl * (64 - i) + c * i + 32) >> 6;
         for (int i = 1; i <= 64; i++) f[64 + i] = (c * (64 - i) + tr * i + 32) >> 6;
         f[0] = bl; f[64] = c; f[128] = tr;
