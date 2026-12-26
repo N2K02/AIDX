@@ -73,7 +73,7 @@ class AidxVideoRenderer(
             val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare),
                 FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
             EngineStats.gpuNote = note
-            if (pictures++ % 12 == 0) lookAtScreen()
+            if (pictures++ % 12 == 0L) lookAtScreen()
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
         } finally {
             outputBuffer.release()
