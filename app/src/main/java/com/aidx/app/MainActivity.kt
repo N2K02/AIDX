@@ -215,7 +215,7 @@ private fun DecoderPage(settings: AppSettings) {
 private fun ProcessorsPage(settings: AppSettings) {
     var mode by remember { mutableStateOf(settings.enhance) }
     val cores = Runtime.getRuntime().availableProcessors()
-    ListItem(headlineContent = { Text("CPU") }, supportingContent = { Text("Decoding on ${Processors.decoderThreads(cores)} of $cores cores") })
+    ListItem(headlineContent = { Text("CPU") }, supportingContent = { Text("Decoding on 1 to ${Processors.decoderThreads(cores, 3840, 2160, 60f)} of $cores cores, depending on the video") })
     ListItem(headlineContent = { Text("GPU") }, supportingContent = { Text("Colour conversion and scaling") })
     ListItem(headlineContent = { Text("NPU") }, supportingContent = { Text(Processors.npuName.ifEmpty { "Not offered to apps by this phone" }) })
     HorizontalDivider()
