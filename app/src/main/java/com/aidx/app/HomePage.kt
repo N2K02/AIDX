@@ -130,7 +130,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
         items(shown, key = { it.uri }) { v ->
             VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
-                favourite = v.uri in favourites to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
+                favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
                 modifier = Modifier.animateItem(),
             ) { play(shown.map { RecentVideo(it.uri, it.title) }, v.uri) }
         }
