@@ -1,0 +1,52 @@
+// Draws small pictures with the real screen shader on a software GPU and checks the colours.
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <vector>
+#include "../../engine/src/main/cpp/gpu.h"
+using namespace aidx;
+static int bad = 0;
+struct Picture {
+  std::vector<uint8_t> mem; Frame f;
+  Picture(int depth, int y, int u, int v, int space, int transfer) {
+    const int n = 64, bytes = depth > 8 ? 2 : 1;
+    mem.resize(n * n * 3 / 2 * bytes);
+    f.width = f.height = n; f.depth = depth; f.colorspace = space; f.transfer = transfer;
+    uint8_t* p = mem.data();
+    const int value[3] = {y, u, v};
+    for (int c = 0; c < 3; c++) {
+      const int m = c ? n / 2 : n;
+      f.plane[c] = p; f.stride[c] = m;
+      for (int i = 0; i < m * m; i++) if (depth > 8) ((uint16_t*)p)[i] = value[c]; else p[i] = value[c];
+      p += m * m * bytes;
+    }
+  }
+};
+static void expect(Gpu& g, const char* name, const Picture& p, int r, int gr, int b, int tolerance) {
+  Look look;
+  if (!g.draw(p.f, 0, 0, 0, look)) { printf("FAIL %s: %s\n", name, g.error().c_str()); bad++; return; }
+  uint8_t px[4];
+  glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  const bool ok = std::abs(px[0] - r) <= tolerance && std::abs(px[1] - gr) <= tolerance && std::abs(px[2] - b) <= tolerance;
+  printf("%s %s: %d %d %d, wanted %d %d %d\n", ok ? "ok  " : "FAIL", name, px[0], px[1], px[2], r, gr, b);
+  bad += !ok;
+}
+int main() {
+  Gpu g(64);
+  expect(g, "8-bit white", Picture(8, 235, 128, 128, 2, 1), 255, 255, 255, 1);
+  expect(g, "8-bit grey", Picture(8, 126, 128, 128, 2, 1), 128, 128, 128, 1);
+  expect(g, "10-bit white", Picture(10, 940, 512, 512, 2, 1), 255, 255, 255, 1);
+  expect(g, "10-bit grey", Picture(10, 504, 512, 512, 2, 1), 128, 128, 128, 1);
+  expect(g, "8-bit red", Picture(8, 63, 102, 240, 2, 1), 255, 0, 0, 3);
+  expect(g, "10-bit red", Picture(10, 252, 408, 960, 2, 1), 255, 0, 0, 3);
+  // 203 candela is code 0.5807 in PQ and 0.75 in HLG. Both must give the same bright, not clipped, white.
+  const int pq = 64 + (int)std::lround(0.5807 * 876), hlg = 64 + (int)std::lround(0.75 * 876);
+  const double paper = 255 * std::pow(0.6 + 0.4 * (1 - std::exp(-1.0)), 1 / 2.2);
+  expect(g, "HDR10 paper white", Picture(10, pq, 512, 512, 3, 16), paper, paper, paper, 3);
+  expect(g, "HLG paper white", Picture(10, hlg, 512, 512, 3, 18), paper, paper, paper, 3);
+  expect(g, "HDR10 black", Picture(10, 64, 512, 512, 3, 16), 0, 0, 0, 1);
+  expect(g, "HDR10 highlight", Picture(10, 800, 512, 512, 3, 16), 255, 255, 255, 3);
+  expect(g, "back to 8-bit", Picture(8, 126, 128, 128, 2, 1), 128, 128, 128, 1);
+  printf(bad ? "gpu test FAILED\n" : "gpu test passed\n");
+  return bad > 0;
+}

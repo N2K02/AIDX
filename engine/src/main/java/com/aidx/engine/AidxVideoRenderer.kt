@@ -90,6 +90,7 @@ class AidxVideoRenderer(
 
         private fun codecOf(mime: String?): Int? = when (mime) {
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
+            MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC
             MimeTypes.VIDEO_MJPEG -> AidxNative.CODEC_MJPEG
             else -> null
         }
@@ -99,7 +100,11 @@ class AidxVideoRenderer(
 
         /** Reason this stream is outside AIDX's coverage, or null when it is covered. */
         private fun uncovered(codec: Int, format: Format): String? =
-            if (codec == AidxNative.CODEC_H264) configOf(format)?.let(AidxNative::probeH264) else null
+            when (codec) {
+                AidxNative.CODEC_H264 -> configOf(format)?.let(AidxNative::probeH264)
+                AidxNative.CODEC_HEVC -> configOf(format)?.let(AidxNative::probeHevc)
+                else -> null
+            }
     }
 }
 

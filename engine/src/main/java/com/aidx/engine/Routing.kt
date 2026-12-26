@@ -32,9 +32,10 @@ object Coverage {
 
     val entries = listOf(
         Entry("H.264 / AVC", "Baseline, Main and High; 8-bit, progressive", true),
+        Entry("H.265 / HEVC", "Main and Main 10, with HDR10 and HLG shown on an ordinary screen", true),
         Entry("Motion JPEG", "4:2:0, 4:2:2 and 4:4:4", true),
         Entry("H.264 interlaced or 10-bit", "Android decoder", false),
-        Entry("H.265 / HEVC", "Android decoder", false),
+        Entry("H.265 with tiles or 4:2:2 colour", "Android decoder", false),
         Entry("VP9", "Android decoder", false),
         Entry("AV1", "Android decoder", false),
         Entry("MPEG-2 and MPEG-4", "Android decoder", false),

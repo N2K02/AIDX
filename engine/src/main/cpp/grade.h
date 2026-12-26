@@ -11,9 +11,11 @@ struct Correction { float black = 0, white = 1, u = 0, v = 0; };  // in 0..1 aft
 // Measures one picture from a sparse grid. Cheap: about 1/256 of the pixels.
 inline Correction measure(const Frame& f) {
   int hist[256] = {}, n = 0;
+  const int down = f.depth - 8;
+  auto at = [&](int c, int x, int y) { const size_t i = (size_t)y * f.stride[c] + x; return down ? std::min(255, ((const uint16_t*)f.plane[c])[i] >> down) : f.plane[c][i]; };
   long su = 0, sv = 0, m = 0;
   for (int y = 8; y < f.height; y += 16) for (int x = 8; x < f.width; x += 16) {
-    int l = f.plane[0][(size_t)y * f.stride[0] + x], a = f.plane[1][(size_t)(y / 2) * f.stride[1] + x / 2] - 128, b = f.plane[2][(size_t)(y / 2) * f.stride[2] + x / 2] - 128;
+    int l = at(0, x, y), a = at(1, x / 2, y / 2) - 128, b = at(2, x / 2, y / 2) - 128;
     hist[l]++; n++;
     if (std::abs(a) < 24 && std::abs(b) < 24) { su += a; sv += b; m++; }  // near-neutral areas reveal the cast
   }

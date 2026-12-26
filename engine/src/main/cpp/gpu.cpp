@@ -24,29 +24,47 @@ uniform vec3 range;   // black level, brightness scale, colour scale
 uniform vec4 look;    // brightness, contrast, saturation, gamma
 uniform vec4 fix;     // automatic correction: black, white, colour cast u, v
 uniform mat3 grade;
+uniform vec2 pick;    // joins the low and high byte of deep samples, on the 8-bit scale
+uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
 in vec2 uv;
 out vec4 color;
+// Bright HDR pictures on an ordinary screen: decode to light, compress what is brighter than paper white, encode.
+vec3 toScreen(vec3 c) {
+  vec3 l;  // 1.0 is paper white, 203 candela per square metre
+  if (curve == 1) {
+    vec3 p = pow(c, vec3(1.0 / 78.84375));
+    l = pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), vec3(1.0 / 0.1593017578125)) * (10000.0 / 203.0);
+  } else {
+    l = mix(c * c / 3.0, (exp((c - 0.55991073) / 0.17883277) + 0.28466892) / 12.0, step(0.5, c));
+    l *= pow(max(dot(l, vec3(0.2627, 0.678, 0.0593)), 1e-6), 0.2) * (1000.0 / 203.0);
+  }
+  float y = max(dot(l, vec3(0.2627, 0.678, 0.0593)), 1e-6), k = 0.6;
+  l *= (y < k ? y : k + (1.0 - k) * (1.0 - exp(-(y - k) / (1.0 - k)))) / y;
+  l = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * l;
+  return pow(clamp(l, 0.0, 1.0), vec3(1.0 / 2.2));
+}
 float luma(vec2 p) {
   vec2 c = floor(p - 0.5) + 0.5, f = p - c;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
   vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
   vec2 a = (c - 1.0) / size, b = (c + w2 / w12) / size, d = (c + 2.0) / size;
-  return texture(ty, vec2(a.x, a.y)).r * w0.x * w0.y + texture(ty, vec2(b.x, a.y)).r * w12.x * w0.y + texture(ty, vec2(d.x, a.y)).r * w3.x * w0.y
-       + texture(ty, vec2(a.x, b.y)).r * w0.x * w12.y + texture(ty, vec2(b.x, b.y)).r * w12.x * w12.y + texture(ty, vec2(d.x, b.y)).r * w3.x * w12.y
-       + texture(ty, vec2(a.x, d.y)).r * w0.x * w3.y + texture(ty, vec2(b.x, d.y)).r * w12.x * w3.y + texture(ty, vec2(d.x, d.y)).r * w3.x * w3.y;
+  return dot(texture(ty, vec2(a.x, a.y)).rg, pick) * w0.x * w0.y + dot(texture(ty, vec2(b.x, a.y)).rg, pick) * w12.x * w0.y + dot(texture(ty, vec2(d.x, a.y)).rg, pick) * w3.x * w0.y
+       + dot(texture(ty, vec2(a.x, b.y)).rg, pick) * w0.x * w12.y + dot(texture(ty, vec2(b.x, b.y)).rg, pick) * w12.x * w12.y + dot(texture(ty, vec2(d.x, b.y)).rg, pick) * w3.x * w12.y
+       + dot(texture(ty, vec2(a.x, d.y)).rg, pick) * w0.x * w3.y + dot(texture(ty, vec2(b.x, d.y)).rg, pick) * w12.x * w3.y + dot(texture(ty, vec2(d.x, d.y)).rg, pick) * w3.x * w3.y;
 }
 void main() {
   float y = luma(uv * size);
   if (sharpen > 0.0) {
     vec2 o = 1.0 / size;
-    float n = texture(ty, uv + vec2(o.x, 0.0)).r + texture(ty, uv - vec2(o.x, 0.0)).r + texture(ty, uv + vec2(0.0, o.y)).r + texture(ty, uv - vec2(0.0, o.y)).r;
+    float n = dot(texture(ty, uv + vec2(o.x, 0.0)).rg, pick) + dot(texture(ty, uv - vec2(o.x, 0.0)).rg, pick) + dot(texture(ty, uv + vec2(0.0, o.y)).rg, pick) + dot(texture(ty, uv - vec2(0.0, o.y)).rg, pick);
     y += sharpen * (y - 0.25 * n);
   }
   y = (y - range.x) * range.y;
   y = (y - fix.x) / (fix.y - fix.x);
-  float u = ((texture(tu, uv).r - 128.0 / 255.0) * range.z - fix.z) * look.z, v = ((texture(tv, uv).r - 128.0 / 255.0) * range.z - fix.w) * look.z;
+  float u = ((dot(texture(tu, uv).rg, pick) - 128.0 / 255.0) * range.z - fix.z) * look.z, v = ((dot(texture(tv, uv).rg, pick) - 128.0 / 255.0) * range.z - fix.w) * look.z;
   y = (y - 0.5) * look.y + 0.5 + look.x;
   vec3 rgb = clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0);
+  if (curve > 0) rgb = toScreen(rgb);
   rgb = clamp(grade * rgb, 0.0, 1.0);
   color = vec4(look.w == 1.0 ? rgb : pow(rgb, vec3(1.0 / look.w)), 1.0);
 })";
@@ -70,7 +88,7 @@ GLuint shader(GLenum type, const char* src, std::string* err) {
 bool Gpu::setup() {
   dpy_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (dpy_ == EGL_NO_DISPLAY || !eglInitialize(dpy_, nullptr, nullptr)) return fail("no EGL display");
-  const EGLint want[] = {EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+  const EGLint want[] = {EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL_SURFACE_TYPE, offscreen_ ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
   EGLint n = 0;
   if (!eglChooseConfig(dpy_, want, &cfg_, 1, &n) || n < 1) return fail("no EGL config");
   const EGLint attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -83,7 +101,8 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   if (win_ != window || surf_ == EGL_NO_SURFACE) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
-    surf_ = eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
+    const EGLint size[] = {EGL_WIDTH, offscreen_, EGL_HEIGHT, offscreen_, EGL_NONE};
+    surf_ = offscreen_ ? eglCreatePbufferSurface(dpy_, cfg_, size) : eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
     if (surf_ == EGL_NO_SURFACE) return fail("could not attach to the screen surface");
     win_ = window;
   }
@@ -107,19 +126,21 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
     glUniform1i(glGetUniformLocation(prog_, "tv"), 2);
   }
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  bool resize = w_ != f.width || h_ != f.height;
+  const bool deep = f.depth > 8;
+  const GLenum format = deep ? GL_RG : GL_RED;
+  bool resize = w_ != f.width || h_ != f.height || depth_ != f.depth;
   for (int i = 0; i < 3; i++) {
     int w = i ? (f.width + 1) / 2 : f.width, h = i ? (f.height + 1) / 2 : f.height;
     glActiveTexture(GL_TEXTURE0 + i);
     glBindTexture(GL_TEXTURE_2D, tex_[i]);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, f.stride[i]);
     if (resize) {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, f.plane[i]);
+      glTexImage2D(GL_TEXTURE_2D, 0, deep ? GL_RG8 : GL_R8, w, h, 0, format, GL_UNSIGNED_BYTE, f.plane[i]);
       for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
       for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
-    } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, f.plane[i]);
+    } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, GL_UNSIGNED_BYTE, f.plane[i]);
   }
-  w_ = f.width; h_ = f.height;
+  w_ = f.width; h_ = f.height; depth_ = f.depth;
   EGLint sw = 0, sh = 0;
   eglQuerySurface(dpy_, surf_, EGL_WIDTH, &sw);
   eglQuerySurface(dpy_, surf_, EGL_HEIGHT, &sh);
@@ -134,6 +155,9 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform4f(glGetUniformLocation(prog_, "matrix"), c.rv, c.gu, c.gv, c.bu);
   glUniform3f(glGetUniformLocation(prog_, "range"), r.offset, r.luma, r.chroma);
   glUniform4f(glGetUniformLocation(prog_, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
+  const float unit = 1.f / (1 << (f.depth - 8));
+  glUniform2f(glGetUniformLocation(prog_, "pick"), deep ? unit : 1.f, deep ? 256 * unit : 0.f);
+  glUniform1i(glGetUniformLocation(prog_, "curve"), f.transfer == 16 ? 1 : f.transfer == 18 ? 2 : 0);
   Correction x = look.automatic > 0 ? auto_.update(f) : Correction();
   glUniform4f(glGetUniformLocation(prog_, "fix"), x.black, x.white, x.u, x.v);
   glUniformMatrix3fv(glGetUniformLocation(prog_, "grade"), 1, GL_TRUE, look.grade);
@@ -155,7 +179,7 @@ void Gpu::release() {
     if (ctx_ != EGL_NO_CONTEXT) eglDestroyContext(dpy_, ctx_);
   }
   dpy_ = EGL_NO_DISPLAY; ctx_ = EGL_NO_CONTEXT; surf_ = EGL_NO_SURFACE; win_ = 0;
-  prog_ = vao_ = 0; w_ = h_ = 0;
+  prog_ = vao_ = 0; w_ = h_ = depth_ = 0;
 }
 
 }  // namespace aidx

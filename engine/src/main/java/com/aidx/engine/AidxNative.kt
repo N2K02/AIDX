@@ -9,6 +9,7 @@ internal object AidxNative {
 
     const val CODEC_H264 = 0
     const val CODEC_MJPEG = 1
+    const val CODEC_HEVC = 2
 
     external fun create(codec: Int, threads: Int, config: ByteArray?): Long
     external fun destroy(decoder: Long)
@@ -24,6 +25,7 @@ internal object AidxNative {
     external fun next(decoder: Long, info: LongArray): Long
     external fun freeFrame(frame: Long)
     external fun probeH264(config: ByteArray): String?
+    external fun probeHevc(config: ByteArray): String?
 
     external fun screenCreate(): Long
     external fun screenDestroy(screen: Long)

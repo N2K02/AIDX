@@ -19,7 +19,7 @@ jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str())
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_AidxNative_##name
 
 FN(jlong, create)(JNIEnv* e, jobject, jint codec, jint threads, jbyteArray config) {
-  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : Codec::kH264, threads);
+  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : Codec::kH264, threads);
   if (config) {
     jsize n = e->GetArrayLength(config);
     std::vector<uint8_t> c(n);
@@ -46,15 +46,22 @@ FN(void, work)(JNIEnv* e, jobject, jlong h, jlongArray out) {
 FN(void, drain)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->drain(); }
 FN(void, flush)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->flush(); }
 FN(jstring, error)(JNIEnv* e, jobject, jlong h) { return str(e, as<VideoDecoder>(h)->error()); }
-// out: width, height, pts, corrupt. Returns a frame handle, or 0 when nothing is ready.
+// out: width, height, pts, corrupt, bits per sample. Returns a frame handle, or 0 when nothing is ready.
 FN(jlong, next)(JNIEnv* e, jobject, jlong h, jlongArray out) {
   auto f = std::make_unique<Frame>();
   if (!as<VideoDecoder>(h)->next(f.get())) return 0;
-  jlong v[4] = {f->width, f->height, f->pts, f->corrupt};
-  e->SetLongArrayRegion(out, 0, 4, v);
+  jlong v[5] = {f->width, f->height, f->pts, f->corrupt, f->depth};
+  e->SetLongArrayRegion(out, 0, 5, v);
   return reinterpret_cast<jlong>(f.release());
 }
 FN(void, freeFrame)(JNIEnv*, jobject, jlong f) { delete as<Frame>(f); }
+FN(jstring, probeHevc)(JNIEnv* e, jobject, jbyteArray config) {
+  jsize n = e->GetArrayLength(config);
+  std::vector<uint8_t> c(n);
+  e->GetByteArrayRegion(config, 0, n, reinterpret_cast<jbyte*>(c.data()));
+  std::string s = probeHevc(c.data(), c.size());
+  return s.empty() ? nullptr : str(e, s);
+}
 // Null when the stream is covered, otherwise the reason.
 FN(jstring, probeH264)(JNIEnv* e, jobject, jbyteArray config) {
   jsize n = e->GetArrayLength(config);
@@ -98,7 +105,7 @@ FN(void, npuClose)(JNIEnv*, jobject, jlong h) { delete as<NpuStage>(h); }
 FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
   auto* s = as<NpuStage>(h);
   Frame& f = *as<Frame>(frame);
-  if (f.width != s->npu->width() || f.height != s->npu->height()) return -1;
+  if (f.depth > 8 || f.width != s->npu->width() || f.height != s->npu->height()) return -1;
   std::shared_ptr<std::vector<uint8_t>> out;
   for (auto& p : s->pool) if (p.use_count() == 1) { out = p; break; }
   if (!out) { out = std::make_shared<std::vector<uint8_t>>((size_t)f.width * f.height); s->pool.push_back(out); }

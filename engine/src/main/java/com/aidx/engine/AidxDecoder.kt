@@ -149,7 +149,7 @@ internal class AidxDecoder(
         }
         collect(mine)
         synchronized(lock) {
-            if (mine == epoch && end) { enhancing.addLast(Item(0L, LongArray(4), mine, takeSkipped())); lock.notifyAll() }
+            if (mine == epoch && end) { enhancing.addLast(Item(0L, LongArray(5), mine, takeSkipped())); lock.notifyAll() }
             freeInputs.addLast(buffer)
         }
         return true
@@ -159,7 +159,7 @@ internal class AidxDecoder(
     private fun takeSkipped() = skipped.also { skipped = 0 }
 
     private fun collect(mine: Int) {
-        val info = LongArray(4)
+        val info = LongArray(5)
         while (true) {
             val frame = AidxNative.next(handle, info)
             if (frame == 0L) return
@@ -217,7 +217,7 @@ internal class AidxDecoder(
                     item = enhancing.removeFirst()
                 }
                 val it = checkNotNull(item)
-                if (it.frame != 0L) enhance(it.frame, it.info[0].toInt(), it.info[1].toInt())
+                if (it.frame != 0L) enhance(it.frame, it.info[0].toInt(), it.info[1].toInt(), it.info[4] > 8)
                 synchronized(lock) { publish(it) }
             }
         } catch (e: Throwable) {
@@ -248,19 +248,21 @@ internal class AidxDecoder(
         EngineStats.ready = outputs.size
     }
 
-    private fun enhance(frame: Long, width: Int, height: Int) {
+    /** The NPU filter works on 8-bit samples; deeper pictures are sharpened by the GPU. */
+    private fun enhance(frame: Long, width: Int, height: Int, deep: Boolean) {
         val planned = tuning.planned
         val mode = StageScheduler.mode(tuning.enhance, tuning.saveBattery, planned)
         val now = SystemClock.elapsedRealtime()
-        if (mode == EnhanceMode.AUTO && !npuTried) {
+        if (mode == EnhanceMode.AUTO && !npuTried && !deep) {
             npuTried = true
             val why = arrayOfNulls<String>(1)
             npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, why)
             if (npu == 0L) EngineStats.npuUsable = false
             if (npu == 0L) EngineStats.event(now, "NPU: ${why[0] ?: "not offered to apps by this phone"}")
         }
+        if (deep) EngineStats.npuUsable = false
         val before = scheduler.switches
-        val stage = scheduler.decide(now, mode, npu != 0L, tuning.thermal, synchronized(lock) { outputs.size },
+        val stage = scheduler.decide(now, mode, npu != 0L && !deep, tuning.thermal, synchronized(lock) { outputs.size },
             if (tuning.saveBattery) "saving battery" else if (planned != null && tuning.enhance == EnhanceMode.AUTO) tuning.plannedWhy else "")
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
