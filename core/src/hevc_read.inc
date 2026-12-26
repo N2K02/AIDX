@@ -252,7 +252,7 @@ class Reader {
       fill(k_.mode, a, b, h, h, v);
     }
     static const uint8_t other[4] = {0, 26, 10, 1};
-    static const uint8_t flat[35] = {0,1,2,2,2,2,3,5,7,8,10,11,13,15,17,18,19,20,21,22,23,23,24,24,25,25,26,27,27,28,28,29,29,30,31};  // 4:2:2 samples are not square
+    static const uint8_t flat[35] = {0,1,2,2,2,2,3,5,7,8,10,12,13,15,17,18,19,20,21,22,23,23,24,24,25,25,26,27,27,28,28,29,29,30,31};  // 4:2:2 samples are not square
     if (s_.cf) for (int i = 0; i < (s_.cf == 3 ? parts : 1); i++) {
       int& m = chroma_[i];
       if (!c_.get(cChroma)) m = modes_[i];
