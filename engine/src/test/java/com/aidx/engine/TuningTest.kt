@@ -32,7 +32,8 @@ class TuningTest {
 
     @Test fun neutralGradeChangesNothing() {
         assertEquals(listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), ColourMatrix.grade(0f, 0f, ColourHelp.NONE).toList())
-        assertEquals(14, PictureLook().values().size) // the C++ side reads exactly this many
+        assertEquals(1f, PictureLook().values(true).last()); assertEquals(0f, PictureLook().values().last())
+        assertEquals(15, PictureLook().values().size) // the C++ side reads exactly this many
     }
 
     @Test fun warmMeansMoreRedThanBlueWithoutClipping() {

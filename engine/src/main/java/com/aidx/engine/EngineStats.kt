@@ -23,12 +23,19 @@ object EngineStats {
     @Volatile var npuMs = 0f
     @Volatile var reason = ""
     @Volatile var gpuNote = ""
+    @Volatile var npuTask = NpuTask.SHARPEN
+    /** Size of the picture on the screen, kept from video to video. */
+    @Volatile var screenWidth = 0
+    @Volatile var screenHeight = 0
+    /** What AI colour measured in the current scene. */
+    @Volatile var scene: FloatArray? = null
     /** False once the NPU refused or failed in this video. */
     @Volatile var npuUsable = true
 
     fun reset() {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
+        npuTask = NpuTask.SHARPEN; scene = null
     }
     fun damaged() { corrupt.incrementAndGet() }
     fun event(nowMs: Long, text: String) {

@@ -17,6 +17,9 @@ class Gpu {
   ~Gpu() { release(); }
   bool draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look);
   void release();  // also frees the surface for another decoder
+  int screenWidth() const { return sw_; }
+  int screenHeight() const { return sh_; }
+  const Features& seen() const { return auto_.seen(); }
   const std::string& error() const { return err_; }
 
  private:
@@ -27,9 +30,10 @@ class Gpu {
   EGLSurface surf_ = EGL_NO_SURFACE;
   EGLConfig cfg_ = nullptr;
   EGLNativeWindowType win_ = 0;
-  GLuint prog_ = 0, tex_[3] = {}, vao_ = 0;
+  GLuint prog_ = 0, tex_[4] = {}, vao_ = 0;
   const int offscreen_;
-  int w_ = 0, h_ = 0, depth_ = 0;
+  int w_ = 0, h_ = 0, depth_ = 0, dw_ = 0, dh_ = 0;
+  int sw_ = 0, sh_ = 0;
   AutoGrade auto_;
   std::string err_;
 };

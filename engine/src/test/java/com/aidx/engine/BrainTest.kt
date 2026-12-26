@@ -62,6 +62,15 @@ class BrainTest {
         assertTrue("a charger relaxes it", Brain().pick(hd.copy(battery = 0.1f, charging = true)).aidx)
     }
 
+    @Test fun theNpuWorksWhenItOffersSomethingTheGpuCannot() {
+        val small = hd.copy(width = 1280, height = 720)
+        val r = rules.copy(detail = true, decoderFixed = true)
+        assertEquals(Plan.CPU_DETAIL, Brain().pick(small, r, Plan.CPU_GPU))
+        assertEquals(Plan.CPU_DETAIL, Brain().pick(small.copy(charging = true), r, Plan.CPU_GPU))
+        assertTrue("but not to save battery", Brain().pick(small, r.copy(goal = Goal.BATTERY), Plan.CPU_GPU) != Plan.CPU_DETAIL)
+        assertTrue("nor on a hot phone", Brain().pick(small.copy(heat = 3), r, Plan.CPU_GPU) != Plan.CPU_DETAIL)
+    }
+
     @Test fun rulesAreNeverBroken() {
         val b = Brain()
         for (g in Goal.entries) for (heat in 0..6) {
@@ -69,7 +78,9 @@ class BrainTest {
             assertTrue("colour tools need AIDX", b.pick(s, Brain.Rules(g, needsColour = true)).aidx)
             assertEquals(Plan.CHIP, b.pick(s, Brain.Rules(g, aidxPossible = false, needsColour = true)))
             assertTrue(b.pick(s, Brain.Rules(g, chipPossible = false)).aidx)
-            assertTrue(b.pick(s, Brain.Rules(g, npuPossible = false)) != Plan.CPU_NPU)
+            assertTrue(b.pick(s, Brain.Rules(g, npuPossible = false, detail = true)).stage != EnhanceStage.NPU)
+            assertTrue(b.pick(s, Brain.Rules(g, detail = false)) != Plan.CPU_DETAIL)
+            assertTrue(b.pick(s, Brain.Rules(g, detail = true)) != Plan.CPU_NPU)
             assertEquals(EnhanceStage.NONE, b.pick(s, Brain.Rules(g, sharpen = false)).stage)
             assertTrue(b.pick(s, Brain.Rules(g, decoderFixed = true), Plan.CPU_GPU).aidx)
             assertEquals(Plan.CHIP, b.pick(s, Brain.Rules(g, decoderFixed = true), Plan.CHIP))

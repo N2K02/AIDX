@@ -82,9 +82,9 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
     companion object {
         const val MOVE_MS = 300_000L
         const val HOT_MOVE_MS = 30_000L
-        fun plan(aidx: Boolean, stage: EnhanceStage) = when {
+        fun plan(aidx: Boolean, stage: EnhanceStage, task: NpuTask = NpuTask.SHARPEN) = when {
             !aidx -> Plan.CHIP
-            stage == EnhanceStage.NPU -> Plan.CPU_NPU
+            stage == EnhanceStage.NPU -> if (task == NpuTask.DETAIL) Plan.CPU_DETAIL else Plan.CPU_NPU
             stage == EnhanceStage.GPU -> Plan.CPU_GPU
             else -> Plan.CPU_ONLY
         }

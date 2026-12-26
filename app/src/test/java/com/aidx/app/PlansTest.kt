@@ -146,6 +146,22 @@ class PlansTest {
         assertEquals(0xFF720000.toInt(), l); assertEquals(0xFF000072.toInt(), r)
     }
 
+    @Test fun ambientOnlyMovesWhenItShows() {
+        val a = 0xFF202020.toInt() to 0xFF202020.toInt()
+        assertEquals(false, AmbientRules.worthChanging(a, a))
+        assertEquals(false, AmbientRules.worthChanging(a, 0xFF242020.toInt() to 0xFF202024.toInt()))
+        assertEquals(true, AmbientRules.worthChanging(a, a.first to 0xFF202030.toInt()))
+        val black = 0xFF000000.toInt() to 0xFF000000.toInt()
+        assertEquals("the glow never stays behind", true, AmbientRules.worthChanging(0xFF010101.toInt() to 0xFF000000.toInt(), black))
+    }
+
+    @Test fun threadsAreCountedByName() {
+        fun line(id: Int, name: String, user: Int, system: Int) = "$id ($name) S 1 1 0 0 -1 0 0 0 0 0 $user $system 0 0 20 0 1 0"
+        val t = ThreadLoad()
+        assertEquals("", t.update(1_000, listOf(line(1, "main", 10, 0), line(2, "AIDX (x) y", 5, 5))))
+        assertEquals("all 80 %: AIDX (x) y 60, main 20", t.update(2_000, listOf(line(1, "main", 20, 10), line(2, "AIDX (x) y", 45, 5), line(3, "AIDX (x) y", 20, 0), "broken")))
+    }
+
     @Test fun trackNames() {
         assertEquals("French · 5.1", TrackText.audio("fr", null, 6, 0))
         assertEquals("Commentary · stereo", TrackText.audio("en", "Commentary", 2, 1))

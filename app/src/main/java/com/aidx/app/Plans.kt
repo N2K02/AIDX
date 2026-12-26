@@ -146,8 +146,46 @@ internal class SpokenTrack {
     }
 }
 
+/** Which threads of this app keep the processor busy. Fed with the lines Android keeps per thread. */
+internal class ThreadLoad {
+    private var before = emptyMap<Int, Long>()
+    private var beforeMs = 0L
+
+    /** [stats] are the contents of /proc/self/task/N/stat. Names with their share of one core, busiest first. */
+    fun update(nowMs: Long, stats: List<String>, ticksPerSecond: Long = 100): String {
+        val now = HashMap<Int, Pair<String, Long>>()
+        for (s in stats) {
+            val open = s.indexOf('('); val close = s.lastIndexOf(')')
+            if (open < 1 || close < open) continue
+            val f = s.substring(close + 1).trim().split(' ')
+            val id = s.substring(0, open).trim().toIntOrNull() ?: continue
+            val used = (f.getOrNull(11)?.toLongOrNull() ?: continue) + (f.getOrNull(12)?.toLongOrNull() ?: continue)
+            now[id] = s.substring(open + 1, close) to used
+        }
+        val span = (nowMs - beforeMs) * ticksPerSecond / 1000f
+        val old = before
+        before = now.mapValues { it.value.second }; beforeMs = nowMs
+        if (old.isEmpty() || span <= 0) return ""
+        val shares = HashMap<String, Float>()
+        now.forEach { (id, v) -> shares.merge(v.first, (v.second - (old[id] ?: 0)) * 100 / span, Float::plus) }
+        val top = shares.entries.sortedByDescending { it.value }.filter { it.value >= 1f }.take(8)
+        return "all %.0f %%: ".format(java.util.Locale.ROOT, shares.values.sum()) + top.joinToString { "%s %.0f".format(java.util.Locale.ROOT, it.key, it.value) }
+    }
+}
+
 /** Letterbox glow: average colours of two opposite picture edges, darkened. Pixels are ARGB. */
 internal object AmbientRules {
+    const val EVERY_MS = 3_000L
+    const val STEPS = 8
+
+    /** Small differences are invisible in the dark bars. Going to black always finishes. */
+    fun worthChanging(from: Pair<Int, Int>, to: Pair<Int, Int>): Boolean {
+        if (from == to) return false
+        if (to.first and 0xFFFFFF == 0 && to.second and 0xFFFFFF == 0) return true
+        fun far(a: Int, b: Int) = listOf(16, 8, 0).any { kotlin.math.abs((a shr it and 255) - (b shr it and 255)) >= 6 }
+        return far(from.first, to.first) || far(from.second, to.second)
+    }
+
     fun edges(px: IntArray, w: Int, h: Int, sides: Boolean): Pair<Int, Int> {
         fun mean(xs: IntRange, ys: IntRange): Int {
             var r = 0; var g = 0; var b = 0; var n = 0

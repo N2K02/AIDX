@@ -76,4 +76,20 @@ class EffortTest {
         play(e, 600, { if (e.ease != last) { changes++; last = e.ease }; 245f })
         assertTrue("$changes changes in ten minutes", changes < 40)
     }
+
+    /** What the Pixel 8 Pro did with build 6: each seek ended in seven threads and less smoothing. */
+    @Test fun aSeekIsNotAHeavyVideo() {
+        val e = Effort(3, 7, film)
+        repeat(20) { e.update(9, 10, 6, 38f, 1) }
+        assertEquals(2, e.threads)
+        assertTrue(e.catchUp())
+        assertEquals("everyone helps", 7, e.threads)
+        repeat(8) { e.catchUp(); e.update(0, 10, 6, 38f, 1) }
+        assertEquals(0, e.ease)
+        assertTrue(e.update(5, 10, 6, 67f, 1))
+        assertEquals(3, e.threads)
+        repeat(20) { e.update(9, 10, 6, 38f, 1) }
+        assertEquals(2, e.threads)
+        assertEquals(0, e.ease)
+    }
 }

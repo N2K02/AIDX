@@ -10,6 +10,8 @@ namespace aidx {
 enum class Codec { kH264, kMjpeg, kHevc, kVp9 };
 
 struct Frame {
+  // Optional, twice the width and height: what a network adds to the brightness when enlarging. 128 is nothing.
+  const uint8_t* detail = nullptr;
   int width = 0, height = 0;
   const uint8_t* plane[3] = {};  // 4:2:0, Y U V; two bytes per sample when depth > 8
   int stride[3] = {};            // in samples

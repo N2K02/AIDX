@@ -8,14 +8,15 @@ data class PictureLook(
     val automatic: Boolean = false, val temperature: Float = 0f, val tint: Float = 0f, val help: ColourHelp = ColourHelp.NONE,
 ) {
     val changed: Boolean get() = this != PictureLook()
-    internal fun values() = floatArrayOf(
+    /** [compare] leaves the left half of the screen as it was. */
+    internal fun values(compare: Boolean = false) = floatArrayOf(
         brightness.coerceIn(-0.5f, 0.5f), contrast.coerceIn(0f, 2f), saturation.coerceIn(0f, 3f), gamma.coerceIn(0.3f, 3f), if (automatic) 1f else 0f,
-    ) + ColourMatrix.grade(temperature, tint, help)
+    ) + ColourMatrix.grade(temperature, tint, help) + if (compare) 1f else 0f
 }
 
 enum class PicturePreset(val label: String, val look: PictureLook) {
     ORIGINAL("Original", PictureLook()),
-    AUTO("Auto", PictureLook(automatic = true)),
+    AUTO("AI colour", PictureLook(automatic = true)),
     VIVID("Vivid", PictureLook(contrast = 1.08f, saturation = 1.3f)),
     CINEMA("Cinema", PictureLook(contrast = 1.05f, saturation = 0.95f, gamma = 0.95f, temperature = 0.25f)),
     NIGHT("Night", PictureLook(brightness = -0.04f, contrast = 0.92f, gamma = 1.1f, temperature = 0.7f)),
@@ -53,6 +54,8 @@ object ColourMatrix {
 class Tuning {
     @Volatile var enhance = EnhanceMode.AUTO
     @Volatile var look = PictureLook()
+    /** Shows the untouched picture on the left half. */
+    @Volatile var compare = false
     /** Android's heat level, 0 (cool) to 6 (shutting down). */
     @Volatile var thermal = 0
     /** Set while saving battery: enhancement pauses without changing the user's choice. */

@@ -5,6 +5,7 @@ import kotlin.math.sqrt
 /** Every way AIDX can divide the work of one video. */
 enum class Plan(val label: String, val aidx: Boolean, val stage: EnhanceStage, internal val quality: Float) {
     CPU_NPU("CPU decodes, NPU sharpens", true, EnhanceStage.NPU, 1.0f),
+    CPU_DETAIL("CPU decodes, NPU adds detail", true, EnhanceStage.NPU, 1.3f),
     CPU_GPU("CPU decodes, GPU sharpens", true, EnhanceStage.GPU, 1.0f),
     CPU_ONLY("CPU decodes, no sharpening", true, EnhanceStage.NONE, 0.55f),
     CHIP("Video chip decodes", false, EnhanceStage.NONE, 0.35f),
@@ -79,6 +80,8 @@ class Brain {
         val aidxPossible: Boolean = true,
         val chipPossible: Boolean = true,
         val npuPossible: Boolean = true,
+        /** The picture is enlarged on the screen and the NPU can predict the missing detail. */
+        val detail: Boolean = false,
         val sharpen: Boolean = true,
         /** Colour tools only exist while AIDX decodes. */
         val needsColour: Boolean = false,
@@ -92,8 +95,8 @@ class Brain {
 
     /** Amperes for: always, per load, per heat, per brightness, load and heat together. */
     private fun firstGuess(p: Plan): FloatArray {
-        val perLoad = when (p) { Plan.CPU_NPU -> 0.47f; Plan.CPU_GPU -> 0.455f; Plan.CPU_ONLY -> 0.42f; Plan.CHIP -> 0.045f }
-        val always = when (p) { Plan.CPU_NPU -> 0.22f; Plan.CPU_GPU -> 0.205f; Plan.CPU_ONLY -> 0.18f; Plan.CHIP -> 0.20f }
+        val perLoad = when (p) { Plan.CPU_NPU -> 0.47f; Plan.CPU_DETAIL -> 0.53f; Plan.CPU_GPU -> 0.455f; Plan.CPU_ONLY -> 0.42f; Plan.CHIP -> 0.045f }
+        val always = when (p) { Plan.CPU_NPU -> 0.22f; Plan.CPU_DETAIL -> 0.23f; Plan.CPU_GPU -> 0.205f; Plan.CPU_ONLY -> 0.18f; Plan.CHIP -> 0.20f }
         return floatArrayOf(always, perLoad, 0.04f, 0.35f, if (p.aidx) 0.05f else 0f)
     }
 
@@ -112,7 +115,7 @@ class Brain {
     @Synchronized fun decide(current: Plan?, s: Situation, rules: Rules): Decision {
         val open = Plan.entries.filter { p ->
             (if (p.aidx) rules.aidxPossible else rules.chipPossible && !(rules.needsColour && rules.aidxPossible)) &&
-                (p.stage != EnhanceStage.NPU || rules.npuPossible) && (p.stage == EnhanceStage.NONE || rules.sharpen) &&
+                (p.stage != EnhanceStage.NPU || rules.npuPossible && (p == Plan.CPU_DETAIL) == rules.detail) && (p.stage == EnhanceStage.NONE || rules.sharpen) &&
                 (!rules.decoderFixed || current == null || p.aidx == current.aidx)
         }
         if (open.isEmpty()) return Decision(current ?: Plan.CHIP, "only one way is possible", false)

@@ -59,6 +59,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
+import com.aidx.engine.Taste
+import com.aidx.engine.NpuTask
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.BatteryReading
 import com.aidx.engine.Brain
@@ -119,6 +121,13 @@ class PlayerActivity : ComponentActivity() {
     private val memory = TrackMemory()
     private val brain = Brain()
     private val pilot = Pilot(brain)
+    private val taste = Taste()
+    /** The user chose colours in this video, so the learned preference stays out of the way. */
+    private var ownLook = false
+    private var toLearn: FloatArray? = null
+    /** AI colour was switched on by hand just now, not merely remembered. */
+    private var colourAsked = false
+    private val threads = ThreadLoad()
     private var charging = false
     private var charge = 1f
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
@@ -158,6 +167,7 @@ class PlayerActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
         brain.load(settings.brain)
+        taste.load(settings.taste)
         tuning.accepts = pilot::accepts
         models = SpeechModels(this)
         ui.preset = settings.preset
@@ -208,6 +218,7 @@ class PlayerActivity : ComponentActivity() {
         ui.bookmarks = marks.bookmarks(v.uri)
         ui.positionMs = positionMs
         ui.durationMs = 0
+        freshColours()
         preview?.close()
         preview = FramePreview(RoutingDataSource.Factory(this), v.uri) { ui.preview = it }
         restartSpeech()
@@ -226,6 +237,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         visible = false
         settings.brain = brain.save()
+        learnTaste()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
@@ -438,15 +450,39 @@ class PlayerActivity : ComponentActivity() {
         ui.aidx = decoder == "AIDX"
         ui.stage = EngineStats.stage
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
-            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames)
+            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask)
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
+        if (ticks % 40 == 0 && p.isPlaying) threads.update(now, threadStats()).takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", "threads $it") }
+        if (ui.panel == Panel.NONE) learnTaste()
+        if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
         steer(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
         if (ui.aidx && settings.order == DecoderOrder.AUTOMATIC && EngineStats.ease == 2 && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
+    }
+
+    private fun threadStats(): List<String> = runCatching {
+        java.io.File("/proc/self/task").listFiles().orEmpty().mapNotNull { runCatching { java.io.File(it, "stat").readText() }.getOrNull() }
+    }.getOrDefault(emptyList())
+
+    // ---- Colours
+    /** Every video starts with AI colour (unless switched off) and what was learned; other changes belong to one video. */
+    private fun freshColours() {
+        learnTaste()
+        ownLook = false; colourAsked = false
+        EngineStats.scene = null
+        ui.compare = false; tuning.compare = false
+        setLook(PictureLook(automatic = settings.aiColour, help = ui.look.help))
+    }
+    private fun setLook(value: PictureLook) { ui.look = value; tuning.look = value }
+    private fun learnTaste() {
+        val scene = toLearn ?: return
+        toLearn = null
+        taste.learn(scene, ui.look)
+        settings.taste = taste.save()
     }
 
     // ---- The brain: which processor does what
@@ -461,7 +497,7 @@ class PlayerActivity : ComponentActivity() {
         pilot.phone(
             Situation(0, 0, 0f, tuning.thermal, light.coerceIn(0f, 1f), charge, charging),
             Brain.Rules(settings.goal, npuPossible = settings.enhance == EnhanceMode.AUTO && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
-                sharpen = settings.enhance != EnhanceMode.OFF, needsColour = ui.look.changed),
+                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = settings.enhance != EnhanceMode.OFF, needsColour = colourAsked),
         )
     }
 
@@ -470,7 +506,7 @@ class PlayerActivity : ComponentActivity() {
         if (!visible || !p.isPlaying || decoder.isEmpty() || shown < 5) return
         val steady = p.playbackParameters.speed == 1f && !ui.speechOn && !ui.pip && !tuning.saveBattery && ui.panel == Panel.NONE
         val amps = BatteryReading.amps(getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage), f.width, f.height, f.frameRate, steady, amps, shown, dropped)
+        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask), f.width, f.height, f.frameRate, steady, amps, shown, dropped)
         tuning.plannedWhy = step.why
         tuning.planned = step.stage
         ui.brain = step.why
@@ -733,10 +769,17 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun look(value: PictureLook) {
-            val first = value.changed && !ui.look.changed
-            ui.look = value; tuning.look = value
+            val old = ui.look
+            ownLook = true
+            setLook(value)
+            if (value.automatic != old.automatic) settings.aiColour = value.automatic
+            // Only a change on top of AI colour is a lesson.
+            toLearn = if (value.automatic && old.automatic) EngineStats.scene else null
+            val first = value.changed && !colourAsked
+            colourAsked = value.changed
             if (first) { readPhone(); pilot.hurry() } // colour needs AIDX, so bring it back now
         }
+        override fun compare(on: Boolean) { ui.compare = on; tuning.compare = on }
         override fun screenshot() = savePicture()
         override fun findDevices() {
             if (LocalNetwork.needed(this@PlayerActivity)) {

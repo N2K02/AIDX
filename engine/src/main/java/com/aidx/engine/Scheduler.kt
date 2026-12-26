@@ -42,10 +42,10 @@ class StageScheduler(private val frameMs: Float) {
         return to(next, nowMs, cause)
     }
 
-    /** Reports one NPU run; negative means it failed. */
-    fun npuTook(ms: Float, nowMs: Long) {
-        if (ms < 0f) { dead = "the NPU stopped responding"; to(EnhanceStage.GPU, nowMs, dead); return }
-        if (++runs <= WARM_UP) return // includes the chip waking up
+    /** Reports one NPU run; negative means it failed. True when the NPU turned out to be too slow for its job. */
+    fun npuTook(ms: Float, nowMs: Long): Boolean {
+        if (ms < 0f) { dead = "the NPU stopped responding"; to(EnhanceStage.GPU, nowMs, dead); return false }
+        if (++runs <= WARM_UP) return false // includes the chip waking up
         recent.addLast(ms)
         if (recent.size > WINDOW) recent.removeFirst()
         npuAverageMs = recent.sum() / recent.size
@@ -53,8 +53,13 @@ class StageScheduler(private val frameMs: Float) {
             val text = "NPU needs %.0f ms, a frame lasts %.0f ms".format(java.util.Locale.ROOT, npuAverageMs, frameMs)
             rest(nowMs)
             to(EnhanceStage.GPU, nowMs, text)
+            return true
         }
+        return false
     }
+
+    /** The NPU got a lighter job, so it may start again without the pause. */
+    fun newJob() { restUntil = Long.MIN_VALUE; restMs = FIRST_REST_MS; recent.clear(); runs = 0; starving = 0 }
 
     private fun rest(nowMs: Long) { restUntil = nowMs + restMs; restMs = (restMs * 2).coerceAtMost(LONGEST_REST_MS) }
 
@@ -104,6 +109,20 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
     private var easy = 0
     private var patience = CALM_EASE
     private var sinceReturn = Int.MAX_VALUE
+    private var catching = false
+
+    /**
+     * After a seek everything since the last full picture has to be decoded before the first one can be shown.
+     * All threads help with that, but it says nothing about whether the video is too heavy.
+     */
+    fun catchUp(): Boolean {
+        late = 0; full = 0; easy = 0
+        catching = true
+        if (threads == max) return false
+        threads = max
+        reason = "catching up after a seek"
+        return true
+    }
 
     /**
      * [ready] of [capacity] pictures wait for the screen, [waiting] pieces of video wait for the decoder,
@@ -114,8 +133,12 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
         val beforeEase = ease
         if (sinceReturn < Int.MAX_VALUE) sinceReturn++
         // Without waiting input the file or network is slow, not the decoder.
-        val behind = ready <= 1 && waiting >= 2
+        val behind = ready <= 1 && waiting >= 2 && !(catching && ready == 0 && late == 0)
         val need = if (workMs > 0f) kotlin.math.ceil(workMs * SPARE / frameMs).toInt().coerceIn(1, max) else threads
+        if (catching && ready >= 3) {  // done: back to what the video needs, at once
+            catching = false
+            if (need < threads) { threads = need; easy = 0; reason = "caught up"; return true }
+        }
         if (behind) {
             late++; easy = 0
             if (threads < max && thermal < 5) {
@@ -134,7 +157,7 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
             if (ease > 0) {
                 if (easy >= patience) { ease--; easy = 0; sinceReturn = 0; reason = "there is time to spare" }
             } else if (easy >= CALM_THREADS && need < threads) {
-                threads--; easy = 0; reason = "there is time to spare"
+                threads = need; easy = 0; reason = "there is time to spare"
             }
         }
         return threads != beforeThreads || ease != beforeEase

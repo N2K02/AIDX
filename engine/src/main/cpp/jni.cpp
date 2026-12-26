@@ -80,8 +80,8 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
 }
 FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look, jint space, jint transfer) {
   Look k;
-  static_assert(sizeof(Look) == 14 * sizeof(float));
-  e->GetFloatArrayRegion(look, 0, 14, &k.brightness);
+  static_assert(sizeof(Look) == 15 * sizeof(float));
+  e->GetFloatArrayRegion(look, 0, 15, &k.brightness);
   auto* s = as<Screen>(h);
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
@@ -94,28 +94,38 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
   return ok ? nullptr : str(e, s->gpu.error());
 }
 
+// Fills size with the screen's pixels and scene with what AI colour measured. False before the first picture.
+FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArray scene) {
+  const Gpu& g = as<Screen>(h)->gpu;
+  const jint s[2] = {g.screenWidth(), g.screenHeight()};
+  e->SetIntArrayRegion(size, 0, 2, s);
+  e->SetFloatArrayRegion(scene, 0, 11, g.seen().v);
+  return g.seen().ok;
+}
+
 FN(jstring, npuName)(JNIEnv* e, jobject) { return str(e, Npu::find()); }
-FN(jlong, npuOpen)(JNIEnv* e, jobject, jint w, jint h, jobjectArray why) {
+FN(jlong, npuOpen)(JNIEnv* e, jobject, jint w, jint h, jboolean upscale, jobjectArray why) {
   std::string r;
-  auto n = Npu::open(w, h, &r);
+  auto n = Npu::open(w, h, upscale ? Npu::kUpscalePicture : Npu::kSharpenPicture, &r);
   if (!n) { e->SetObjectArrayElement(why, 0, str(e, r)); return 0; }
   auto* s = new NpuStage;
   s->npu = std::move(n);
   return reinterpret_cast<jlong>(s);
 }
 FN(void, npuClose)(JNIEnv*, jobject, jlong h) { delete as<NpuStage>(h); }
-// Filters the brightness plane in place of the original. Returns milliseconds, or -1 on failure.
+// Filters the brightness plane in place of the original, or adds the detail for enlarging. Returns milliseconds, or -1 on failure.
 FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
   auto* s = as<NpuStage>(h);
   Frame& f = *as<Frame>(frame);
   if (f.depth > 8 || f.width != s->npu->width() || f.height != s->npu->height()) return -1;
   std::shared_ptr<std::vector<uint8_t>> out;
   for (auto& p : s->pool) if (p.use_count() == 1) { out = p; break; }
-  if (!out) { out = std::make_shared<std::vector<uint8_t>>((size_t)f.width * f.height); s->pool.push_back(out); }
+  if (!out) { out = std::make_shared<std::vector<uint8_t>>(s->npu->outSize()); s->pool.push_back(out); }
   auto t = std::chrono::steady_clock::now();
   if (!s->npu->run(f.plane[0], f.stride[0], out->data())) return -1;
   float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
-  f.plane[0] = out->data(); f.stride[0] = f.width;
+  if (s->npu->kind() == Npu::kUpscalePicture) f.detail = out->data();
+  else { f.plane[0] = out->data(); f.stride[0] = f.width; }
   f.owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(f.owner, out);
   return ms;
 }

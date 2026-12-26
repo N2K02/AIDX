@@ -143,7 +143,8 @@ private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
     if (!ui.aidx) Text("The video chip is decoding. Colours need AIDX's decoder; in automatic mode it takes over when you change one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
     Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
-    Switcher("Automatic correction", "Fixes washed-out pictures and colour casts scene by scene", look.automatic) { actions.look(look.copy(automatic = it)) }
+    Switcher("AI colour", "Repairs pale pictures, dull colours and colour casts scene by scene, and learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }
+    Switcher("Compare", "Left half original, right half corrected", ui.compare, actions::compare)
     LookSlider("Warmth", look.temperature, -1f..1f) { actions.look(look.copy(temperature = it)) }
     LookSlider("Tint", look.tint, -1f..1f) { actions.look(look.copy(tint = it)) }
     LookSlider("Brightness", look.brightness, -0.5f..0.5f) { actions.look(look.copy(brightness = it)) }

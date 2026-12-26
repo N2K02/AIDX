@@ -247,9 +247,9 @@ private fun ProcessorsPage(settings: AppSettings) {
     val cores = Runtime.getRuntime().availableProcessors()
     val events = remember { EngineStats.history() }
     Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. It reads several pictures at the same time, learns what a picture costs from its size and uses only as many cores as the next ones need.", Color(0xFF4FC3F7))
-    Node("GPU", "Converts colours, scales, corrects the picture, and sharpens whenever the NPU rests.", Color(0xFF81C784))
-    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Sharpens beside the decoder while it keeps up. When it slows down or the phone is hot the GPU takes over, and the NPU is tried again later. (${Processors.npuName})", Color(0xFFFFB74D))
-    Text("Picture sharpening", style = MaterialTheme.typography.titleMedium)
+    Node("GPU", "Converts colours, scales, applies AI colour, and sharpens whenever the NPU does not.", Color(0xFF81C784))
+    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Adds the detail a small video lacks on this screen, and can sharpen others. When it is too slow or the phone is hot the GPU takes over. (${Processors.npuName})", Color(0xFFFFB74D))
+    Text("Picture enhancement", style = MaterialTheme.typography.titleMedium)
     Choice("Automatic", "The brain moves it between NPU and GPU while a video plays", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
     Choice("GPU only", "Never use the NPU", mode == EnhanceMode.GPU) { mode = EnhanceMode.GPU; settings.enhance = mode }
     Choice("Off", "Show the picture as decoded", mode == EnhanceMode.OFF) { mode = EnhanceMode.OFF; settings.enhance = mode }

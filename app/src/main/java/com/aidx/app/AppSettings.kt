@@ -23,6 +23,11 @@ internal class AppSettings(context: Context) {
     var brain: String
         get() = prefs.getString("brain", null).orEmpty()
         set(v) = prefs.edit().putString("brain", v).apply()
+    /** How the user likes colours, learned from corrections made on top of AI colour. */
+    var taste: String
+        get() = prefs.getString("taste", null).orEmpty()
+        set(v) = prefs.edit().putString("taste", v).apply()
+    var aiColour by flag("aiColour", true)
     var enhance: EnhanceMode
         get() = parseEnum(prefs.getString("enhance", null), EnhanceMode.AUTO)
         set(v) = prefs.edit().putString("enhance", v.name).apply()

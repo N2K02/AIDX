@@ -1,6 +1,7 @@
 #include "npu.h"
 #include <dlfcn.h>
 #include <cstring>
+#include "upscale_model.h"
 
 namespace aidx {
 namespace {
@@ -8,7 +9,7 @@ namespace {
 // Minimal NNAPI declarations (stable C ABI, API 29+). Loaded at run time, so the app still starts
 // on a phone or a future Android version without it.
 struct OperandType { int32_t type; uint32_t dimCount; const uint32_t* dims; float scale; int32_t zero; };
-enum { kInt32 = 1, kTensorInt32 = 4, kTensorQuant8 = 5, kConv2d = 3, kAccelerator = 4, kSustainedSpeed = 2 };
+enum { kInt32 = 1, kTensorInt32 = 4, kTensorQuant8 = 5, kConv2d = 3, kDepthToSpace = 5, kRelu = 1, kAccelerator = 4, kSustainedSpeed = 2 };
 
 struct Api {
   int (*deviceCount)(uint32_t*) = nullptr;
@@ -104,31 +105,56 @@ std::string Npu::find() {
   return accelerator(&n) ? n : std::string();
 }
 
-std::unique_ptr<Npu> Npu::open(int w, int h, std::string* why) {
+namespace {
+// Collects operands and operations in the order NNAPI wants them.
+struct Builder {
+  const Api& a; void* m; int e = 0; uint32_t next = 0;
+  uint32_t operand(int32_t type, std::vector<uint32_t> d, float scale, int32_t zero) {
+    const OperandType t{type, (uint32_t)d.size(), d.empty() ? nullptr : d.data(), scale, zero};
+    e |= a.addOperand(m, &t);
+    return next++;
+  }
+  uint32_t number(int32_t v) { const uint32_t i = operand(kInt32, {}, 0, 0); e |= a.setValue(m, i, &v, 4); return i; }
+  uint32_t image(int w, int h, int c, float scale, int zero) { return operand(kTensorQuant8, {1, (uint32_t)h, (uint32_t)w, (uint32_t)c}, scale, zero); }
+  void conv(uint32_t in, uint32_t out, const Layer& l, bool relu) {
+    const uint32_t w = operand(kTensorQuant8, {(uint32_t)l.out, 3, 3, (uint32_t)l.in}, l.weightScale, 128), b = operand(kTensorInt32, {(uint32_t)l.out}, l.weightScale * l.inScale, 0);
+    e |= a.setValue(m, w, l.weights, (size_t)l.out * 9 * l.in) | a.setValue(m, b, l.bias, (size_t)l.out * 4);
+    const uint32_t i[7] = {in, w, b, number(1), number(1), number(1), number(relu ? kRelu : 0)};
+    e |= a.addOperation(m, kConv2d, 7, i, 1, &out);
+  }
+};
+const int32_t kNoBias[1] = {0};
+const Layer kSharpenLayer = {1, 1, kSharpen, kNoBias, 1.0f / kKernelScale, 1.0f, 1.0f};
+}  // namespace
+
+std::unique_ptr<Npu> Npu::open(int w, int h, Kind kind, std::string* why) {
   const Api& a = api();
   void* dev = accelerator(nullptr);
   if (!dev) { *why = "no neural processor reported by Android"; return nullptr; }
-  if (w < 3 || h < 3) { *why = "picture too small"; return nullptr; }
+  if (w < 16 || h < 16) { *why = "picture too small"; return nullptr; }
   std::unique_ptr<Npu> n(new Npu);
-  n->w_ = w; n->h_ = h;
+  n->w_ = w; n->h_ = h; n->kind_ = kind;
   if (a.modelCreate(&n->model_)) { *why = "could not create the network"; return nullptr; }
   void* m = n->model_;
-  const uint32_t image[4] = {1, (uint32_t)h, (uint32_t)w, 1}, filter[4] = {1, 3, 3, 1}, one[1] = {1};
-  const OperandType pixels{kTensorQuant8, 4, image, 1.0f, 0}, weights{kTensorQuant8, 4, filter, 1.0f / kKernelScale, 128},
-      bias{kTensorInt32, 1, one, 1.0f / kKernelScale, 0}, scalar{kInt32, 0, nullptr, 0, 0};
-  static const int32_t zero = 0, same = 1, stride = 1, none = 0;
-  // Operands: 0 input, 1 weights, 2 bias, 3 padding, 4-5 strides, 6 activation, 7 output
-  int e = a.addOperand(m, &pixels) | a.addOperand(m, &weights) | a.addOperand(m, &bias);
-  for (int i = 0; i < 4; i++) e |= a.addOperand(m, &scalar);
-  e |= a.addOperand(m, &pixels);
-  e |= a.setValue(m, 1, kSharpen, 9) | a.setValue(m, 2, &zero, 4) | a.setValue(m, 3, &same, 4) | a.setValue(m, 4, &stride, 4) |
-       a.setValue(m, 5, &stride, 4) | a.setValue(m, 6, &none, 4);
-  const uint32_t in[7] = {0, 1, 2, 3, 4, 5, 6}, out[1] = {7};
-  e |= a.addOperation(m, kConv2d, 7, in, 1, out) | a.setIo(m, 1, in, 1, out) | a.modelFinish(m);
+  Builder g{a, m};
+  uint32_t in, out, steps = 1;
+  if (kind == kSharpenPicture) {
+    in = g.image(w, h, 1, 1.0f, 0); out = g.image(w, h, 1, 1.0f, 0);
+    g.conv(in, out, kSharpenLayer, false);
+  } else {
+    uint32_t x = in = g.image(w, h, 1, kUpscale[0].inScale, 0);
+    for (int k = 0; k < 4; k++) { const uint32_t y = g.image(w, h, kUpscale[k].out, kUpscale[k].outScale, k == 3 ? 128 : 0); g.conv(x, y, kUpscale[k], k < 3); x = y; }
+    out = g.image(w * 2, h * 2, 1, kUpscale[3].outScale, 128);
+    const uint32_t i[2] = {x, g.number(2)};
+    g.e |= a.addOperation(m, kDepthToSpace, 2, i, 1, &out);
+    steps = 5;
+  }
+  const int e = g.e | a.setIo(m, 1, &in, 1, &out) | a.modelFinish(m);
   if (e) { *why = "Android rejected the network"; return nullptr; }
   const void* devs[1] = {dev};
-  bool can = false;
-  if (a.supported(m, devs, 1, &can) || !can) { *why = "the NPU does not accept this picture size"; return nullptr; }
+  bool can[5] = {};
+  if (a.supported(m, devs, 1, can)) { *why = "the NPU did not answer"; return nullptr; }
+  for (uint32_t i = 0; i < steps; i++) if (!can[i]) { *why = "the NPU does not accept this picture size"; return nullptr; }
   // createForDevices with one device never falls back to the CPU silently.
   if (a.compCreate(m, devs, 1, &n->comp_) || a.compPrefer(n->comp_, kSustainedSpeed) || a.compFinish(n->comp_)) {
     *why = "the NPU could not compile the filter";
@@ -148,9 +174,14 @@ bool Npu::run(const uint8_t* src, int stride, uint8_t* out) {
   for (int y = 0; y < h_; y++) memcpy(&in_[(size_t)y * w_], src + (size_t)y * stride, w_);
   void* e = nullptr;
   if (a.execCreate(comp_, &e)) return false;
-  bool ok = !a.execInput(e, 0, nullptr, in_.data(), in_.size()) && !a.execOutput(e, 0, nullptr, out, in_.size()) && !a.execCompute(e);
+  bool ok = !a.execInput(e, 0, nullptr, in_.data(), in_.size()) && !a.execOutput(e, 0, nullptr, out, outSize()) && !a.execCompute(e);
   a.execFree(e);
-  if (ok) restoreBorder(src, stride, w_, h_, out);
+  if (!ok) return false;
+  if (kind_ == kSharpenPicture) { restoreBorder(src, stride, w_, h_, out); return true; }
+  // The network sees black beyond the edge, so its opinion there does not count.
+  const int W = w_ * 2, H = h_ * 2, r = 8;
+  memset(out, 128, (size_t)W * r); memset(out + (size_t)W * (H - r), 128, (size_t)W * r);
+  for (int y = r; y < H - r; y++) { memset(out + (size_t)y * W, 128, r); memset(out + (size_t)y * W + W - r, 128, r); }
   return ok;
 }
 

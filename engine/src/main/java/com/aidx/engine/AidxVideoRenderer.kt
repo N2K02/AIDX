@@ -70,13 +70,23 @@ class AidxVideoRenderer(
             if (screen == 0L) screen = AidxNative.screenCreate()
             val sharpen = if (EngineStats.stage == EnhanceStage.GPU) SHARPEN else 0f
             val degrees = outputBuffer.format?.rotationDegrees ?: 0
-            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(),
+            val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare),
                 FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
             EngineStats.gpuNote = note
+            if (pictures++ % 12 == 0) lookAtScreen()
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
         } finally {
             outputBuffer.release()
         }
+    }
+
+    private var pictures = 0L
+    private val size = IntArray(2)
+    private fun lookAtScreen() {
+        val scene = FloatArray(11)
+        val seen = AidxNative.screenSeen(screen, size, scene)
+        EngineStats.screenWidth = size[0]; EngineStats.screenHeight = size[1]
+        if (seen) EngineStats.scene = scene
     }
 
     override fun onDisabled() {

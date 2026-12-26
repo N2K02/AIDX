@@ -13,6 +13,7 @@ class PlaybackTextTest {
 
     @Test fun npuIsOnlyClaimedWhenItRan() {
         assertTrue(text(true, EnhanceStage.NPU).contains("NPU: sharpening"))
+        assertTrue(PlaybackText.stats(true, "", 2, 4f, 0, EnhanceStage.NPU, 6f, "", 3, 5, "", 10, 1, 0, com.aidx.engine.NpuTask.DETAIL).contains("NPU: adding detail 6.0 ms"))
         assertTrue(text(true, EnhanceStage.GPU, "the phone is hot").contains("NPU: resting (the phone is hot)"))
         assertTrue(text(true).contains("Processor switches 3"))
     }

@@ -106,6 +106,7 @@ internal class PlayerUi {
     var found by mutableStateOf(emptyList<SpokenLine>())
 
     var look by mutableStateOf(PictureLook())
+    var compare by mutableStateOf(false)
     var castDevices by mutableStateOf(emptyList<CastDevice>())
     var castNote by mutableStateOf("")
     var casting by mutableStateOf(false)
@@ -152,6 +153,7 @@ internal interface PlayerActions {
     fun findSpoken(words: String)
     fun recall()
     fun look(value: PictureLook)
+    fun compare(on: Boolean)
     fun screenshot()
     fun findDevices()
     fun cast(device: CastDevice)

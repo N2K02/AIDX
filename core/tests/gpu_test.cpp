@@ -47,6 +47,17 @@ int main() {
   expect(g, "HDR10 black", Picture(10, 64, 512, 512, 3, 16), 0, 0, 0, 1);
   expect(g, "HDR10 highlight", Picture(10, 800, 512, 512, 3, 16), 255, 255, 255, 3);
   expect(g, "back to 8-bit", Picture(8, 126, 128, 128, 2, 1), 128, 128, 128, 1);
+  // Detail from the enlarging network is added; the comparison leaves the left half alone.
+  Picture grey(8, 126, 128, 128, 2, 1);
+  std::vector<uint8_t> detail(128 * 128, 138);
+  grey.f.detail = detail.data();
+  expect(g, "detail added", grey, 140, 140, 140, 1);
+  Look bright; bright.brightness = .2f; bright.compare = 1;
+  uint8_t l[4] = {}, r[4] = {};
+  if (g.draw(Picture(8, 126, 128, 128, 2, 1).f, 0, 0, 0, bright)) { glReadPixels(8, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, l); glReadPixels(56, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, r); }
+  const bool half = std::abs(l[0] - 128) <= 1 && std::abs(r[0] - 179) <= 2;
+  printf("%s comparison: %d and %d, wanted 128 and 179\n", half ? "ok  " : "FAIL", l[0], r[0]);
+  bad += !half;
   printf(bad ? "gpu test FAILED\n" : "gpu test passed\n");
   return bad > 0;
 }

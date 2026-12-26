@@ -38,6 +38,7 @@ internal class AidxDecoder(
     private var flushPending = false
     private var released = false
     private var skipped = 0
+    private var dropping = false // pictures before the seek position are being thrown away
     private var framesOut = 0
     private var failure: DecoderException? = null
 
@@ -48,6 +49,7 @@ internal class AidxDecoder(
     // Used by the enhancement thread only.
     private var npu = 0L
     private var npuTried = false
+    private var npuTask = NpuTask.SHARPEN
     private var nextCheckMs = 0L
 
     init { repeat(INPUTS) { freeInputs.add(DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)) } }
@@ -137,7 +139,7 @@ internal class AidxDecoder(
             if (!flushNow) input = inputs.removeFirst()
         }
         // After a seek nothing is ready yet; that is not the decoder being slow.
-        if (flushNow) { AidxNative.flush(handle); forecast.forget(); nextBalanceMs = SystemClock.elapsedRealtime() + 700; return true }
+        if (flushNow) { AidxNative.flush(handle); forecast.forget(); nextBalanceMs = SystemClock.elapsedRealtime() + 150; if (effort.catchUp()) tell(SystemClock.elapsedRealtime()); return true }
         balance()
         val buffer = checkNotNull(input)
         val end = buffer.isEndOfStream
@@ -168,7 +170,7 @@ internal class AidxDecoder(
             val early = synchronized(lock) { mine != epoch || released || (startUs != C.TIME_UNSET && info[2] < startUs) }
             if (early) {
                 AidxNative.freeFrame(frame)
-                synchronized(lock) { if (mine == epoch) skipped++ }
+                synchronized(lock) { if (mine == epoch) { skipped++; dropping = true } }
                 continue
             }
             if (info[3] != 0L) EngineStats.damaged()
@@ -194,12 +196,17 @@ internal class AidxDecoder(
             seenNanos = spent[0]; seenPictures = spent[1]
         }
         if (first) return
+        val early = synchronized(lock) { dropping.also { dropping = false } }
+        if (early) { if (effort.catchUp()) tell(now); return }
         var ready = 0
         var coming = emptyList<Int>()
         synchronized(lock) { ready = outputs.size + enhancing.size; coming = inputs.mapNotNull { if (it.isEndOfStream) null else it.data?.remaining() } }
         val expected = forecast.next(coming, EngineStats.workMs)
         EngineStats.expectedMs = expected
         if (!effort.update(ready, MAX_FRAMES, coming.size, expected, tuning.thermal)) return
+        tell(now)
+    }
+    private fun tell(now: Long) {
         AidxNative.setThreads(handle, effort.threads)
         AidxNative.setEase(handle, effort.ease)
         EngineStats.threads = effort.threads
@@ -258,12 +265,23 @@ internal class AidxDecoder(
         val planned = tuning.planned
         val mode = StageScheduler.mode(tuning.enhance, tuning.saveBattery, planned)
         val now = SystemClock.elapsedRealtime()
+        // The right job depends on how much the screen enlarges the picture, known after the first ones.
+        if (EngineStats.screenWidth == 0) return
+        val task = JOBS.pick(width, height, deep, EngineStats.screenWidth, EngineStats.screenHeight, npuTask)
+        if (task != npuTask) {
+            npuTask = task
+            if (npu != 0L) AidxNative.npuClose(npu)
+            npu = 0L; npuTried = false
+            scheduler.newJob()
+        }
+        EngineStats.npuTask = npuTask
         if (mode == EnhanceMode.AUTO && !npuTried && !deep) {
             npuTried = true
             val why = arrayOfNulls<String>(1)
-            npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, why)
+            npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, npuTask == NpuTask.DETAIL, why)
+            if (npu == 0L) EngineStats.event(now, "NPU, ${npuTask.label}: ${why[0] ?: "not offered to apps by this phone"}")
+            if (npu == 0L && npuTask == NpuTask.DETAIL) { JOBS.tooSlow(width, height); return } // the next picture asks for sharpening
             if (npu == 0L) EngineStats.npuUsable = false
-            if (npu == 0L) EngineStats.event(now, "NPU: ${why[0] ?: "not offered to apps by this phone"}")
         }
         if (deep) EngineStats.npuUsable = false
         val before = scheduler.switches
@@ -272,7 +290,10 @@ internal class AidxDecoder(
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
             if (ms < 0f) EngineStats.npuUsable = false
-            scheduler.npuTook(ms, SystemClock.elapsedRealtime())
+            if (scheduler.npuTook(ms, SystemClock.elapsedRealtime()) && npuTask == NpuTask.DETAIL) {
+                JOBS.tooSlow(width, height)
+                EngineStats.event(now, "NPU: adding detail is too slow for this size, %.0f ms".format(java.util.Locale.ROOT, ms))
+            }
             EngineStats.npuMs = scheduler.npuAverageMs
         }
         EngineStats.stage = scheduler.stage
@@ -280,12 +301,13 @@ internal class AidxDecoder(
         EngineStats.switches = scheduler.switches
         if (scheduler.switches != before || nextCheckMs == 0L) {
             nextCheckMs = now
-            val name = if (scheduler.stage == EnhanceStage.NONE) "Sharpening off" else "Sharpening on ${scheduler.stage}"
+            val name = if (scheduler.stage == EnhanceStage.NONE) "Sharpening off" else if (scheduler.stage == EnhanceStage.NPU) "NPU ${npuTask.label}" else "Sharpening on ${scheduler.stage}"
             EngineStats.event(now, "$name: ${scheduler.reason}")
         }
     }
 
     private companion object {
+        val JOBS = NpuJobs()
         const val INPUTS = 8
         const val MAX_FRAMES = 10
     }

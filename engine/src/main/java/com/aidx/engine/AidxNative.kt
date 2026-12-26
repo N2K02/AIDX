@@ -32,8 +32,11 @@ internal object AidxNative {
     external fun screenDestroy(screen: Long)
     external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int): String?
 
+    /** The picture's size on the screen, and what AI colour measured in the scene (false: nothing yet). */
+    external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray): Boolean
+
     external fun npuName(): String
-    external fun npuOpen(width: Int, height: Int, why: Array<String?>): Long
+    external fun npuOpen(width: Int, height: Int, upscale: Boolean, why: Array<String?>): Long
     external fun npuClose(npu: Long)
     external fun npuRun(npu: Long, frame: Long): Float
 }

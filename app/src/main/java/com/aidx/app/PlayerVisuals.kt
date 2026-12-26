@@ -65,13 +65,17 @@ internal class Ambient(private val view: androidx.media3.ui.PlayerView) {
     private var busy = false
     private var animator: ValueAnimator? = null
     private var on = false
+    private var nextMs = 0L
+    private var shown = GradientDrawable()
 
     fun update(enabled: Boolean, video: VideoSize) {
         val sides = AmbientRules.bars(view.width, view.height, video.width, video.height)
         if (!enabled || sides == null) { if (on) { on = false; glow(Color.BLACK to Color.BLACK, sides ?: true) }; return }
         on = true
         val surface = view.videoSurfaceView as? SurfaceView ?: return
-        if (busy || !surface.holder.surface.isValid) return
+        val time = android.os.SystemClock.elapsedRealtime()
+        if (busy || time < nextMs || !surface.holder.surface.isValid) return
+        nextMs = time + AmbientRules.EVERY_MS
         busy = true
         runCatching {
             PixelCopy.request(surface, small, { result ->
@@ -87,15 +91,22 @@ internal class Ambient(private val view: androidx.media3.ui.PlayerView) {
 
     private fun glow(next: Pair<Int, Int>, sides: Boolean) {
         val from = now
+        if (!AmbientRules.worthChanging(from, next)) return // every redraw wakes the whole screen pipeline
         animator?.cancel()
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        // A few whole steps instead of sixty or more redraws a second.
+        animator = ValueAnimator.ofInt(1, AmbientRules.STEPS).apply {
             duration = 900
             val mix = ArgbEvaluator()
+            var last = 0
             addUpdateListener {
-                val a = mix.evaluate(it.animatedFraction, from.first, next.first) as Int
-                val b = mix.evaluate(it.animatedFraction, from.second, next.second) as Int
-                now = a to b
-                view.background = GradientDrawable(if (sides) GradientDrawable.Orientation.LEFT_RIGHT else GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(a, b))
+                val step = it.animatedValue as Int
+                if (step == last) return@addUpdateListener
+                last = step
+                val part = step / AmbientRules.STEPS.toFloat()
+                now = (mix.evaluate(part, from.first, next.first) as Int) to (mix.evaluate(part, from.second, next.second) as Int)
+                shown.orientation = if (sides) GradientDrawable.Orientation.LEFT_RIGHT else GradientDrawable.Orientation.TOP_BOTTOM
+                shown.colors = intArrayOf(now.first, now.second)
+                if (view.background !== shown) view.background = shown
             }
             start()
         }
