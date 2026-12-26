@@ -2,6 +2,7 @@
 """Encode clips with many H.264 tools, decode with AIDX, compare byte for byte with FFmpeg."""
 import hashlib, os, subprocess, sys, tempfile
 CLI = sys.argv[1]
+ONLY = sys.argv[2:]
 SRC = ["-f", "lavfi", "-i", "testsrc2=s={s}:r=25:d={d},noise=alls=12:allf=t,rotate=0.05*t"]
 C = {  # name: (size, seconds, x264 params, extra ffmpeg args)
  "intra_cavlc": ("176x144", .4, "keyint=1:cabac=0:8x8dct=0", ["-profile:v", "baseline"]),
@@ -45,14 +46,60 @@ C = {  # name: (size, seconds, x264 params, extra ffmpeg args)
  "grey": ("352x288", 1, "bframes=2", ["-pix_fmt", "gray"]),  # these are full range
  "grey_cavlc": ("352x288", 1, "bframes=2:cabac=0", ["-pix_fmt", "gray"]),
  "grey_ten_bit": ("352x288", 1, "bframes=2", ["-pix_fmt", "gray10le"]),
+ "c422": ("352x288", 1, "bframes=3:weightb=1:ref=4:partitions=all", ["-pix_fmt", "yuv422p"]),
+ "c422_cavlc": ("352x288", 1, "bframes=2:cabac=0:partitions=all:direct=temporal", ["-pix_fmt", "yuv422p"]),
+ "c422_intra": ("176x144", .4, "keyint=1:partitions=all:qp=18", ["-pix_fmt", "yuv422p"]),
+ "c422_4x4": ("176x144", .4, "8x8dct=0:bframes=1:qp=20", ["-pix_fmt", "yuv422p"]),
+ "c422_mixed": ("352x288", 1, "interlaced=1:tff=1:bframes=3:weightb=1:ref=4", ["-pix_fmt", "yuv422p"]),
+ "c422_mixed_cavlc": ("352x288", .6, "interlaced=1:tff=1:bframes=1:cabac=0", ["-pix_fmt", "yuv422p"]),
+ "c422_strong": ("352x288", .6, "qp=36:bframes=2:deblock=3,3:chroma-qp-offset=6", ["-pix_fmt", "yuv422p"]),
+ "c444": ("352x288", 1, "bframes=3:weightb=1:ref=4:partitions=all", ["-pix_fmt", "yuv444p"]),
+ "c444_cavlc": ("352x288", 1, "bframes=2:cabac=0:partitions=all:direct=temporal", ["-pix_fmt", "yuv444p"]),
+ "c444_intra": ("176x144", .4, "keyint=1:partitions=all:qp=18", ["-pix_fmt", "yuv444p"]),
+ "c444_4x4": ("176x144", .4, "8x8dct=0:bframes=1:qp=20", ["-pix_fmt", "yuv444p"]),
+ "c444_mixed": ("352x288", 1, "interlaced=1:tff=1:bframes=3:weightb=1:ref=4", ["-pix_fmt", "yuv444p"]),
+ "c444_mixed_cavlc": ("352x288", .6, "interlaced=1:tff=1:bframes=1:cabac=0", ["-pix_fmt", "yuv444p"]),
+ "c444_strong": ("352x288", .6, "qp=36:bframes=2:deblock=3,3:chroma-qp-offset=6", ["-pix_fmt", "yuv444p"]),
+ "c422_10": ("352x288", 1, "bframes=3:weightb=1:ref=4:partitions=all", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_cavlc": ("352x288", 1, "bframes=2:cabac=0:partitions=all:direct=temporal", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_intra": ("176x144", .4, "keyint=1:partitions=all:qp=18", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_4x4": ("176x144", .4, "8x8dct=0:bframes=1:qp=20", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_mixed": ("352x288", 1, "interlaced=1:tff=1:bframes=3:weightb=1:ref=4", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_mixed_cavlc": ("352x288", .6, "interlaced=1:tff=1:bframes=1:cabac=0", ["-pix_fmt", "yuv422p10le"]),
+ "c422_10_strong": ("352x288", .6, "qp=36:bframes=2:deblock=3,3:chroma-qp-offset=6", ["-pix_fmt", "yuv422p10le"]),
+ "c444_10": ("352x288", 1, "bframes=3:weightb=1:ref=4:partitions=all", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_cavlc": ("352x288", 1, "bframes=2:cabac=0:partitions=all:direct=temporal", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_intra": ("176x144", .4, "keyint=1:partitions=all:qp=18", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_4x4": ("176x144", .4, "8x8dct=0:bframes=1:qp=20", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_mixed": ("352x288", 1, "interlaced=1:tff=1:bframes=3:weightb=1:ref=4", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_mixed_cavlc": ("352x288", .6, "interlaced=1:tff=1:bframes=1:cabac=0", ["-pix_fmt", "yuv444p10le"]),
+ "c444_10_strong": ("352x288", .6, "qp=36:bframes=2:deblock=3,3:chroma-qp-offset=6", ["-pix_fmt", "yuv444p10le"]),
+ "c422_pcm": ("176x144", .4, "qp=1:bframes=1", ["-vf", "geq=lum='random(1)*255':cb='random(1)*255':cr='random(1)*255'", "-pix_fmt", "yuv422p"]),
+ "c444_pcm": ("176x144", .4, "qp=1:bframes=1", ["-vf", "geq=lum='random(1)*255':cb='random(1)*255':cr='random(1)*255'", "-pix_fmt", "yuv444p"]),
+ "c422_matrix": ("352x288", .6, "cqm=jvt:bframes=2", ["-pix_fmt", "yuv422p"]),
+ "c444_matrix": ("352x288", .6, "cqm=jvt:bframes=2", ["-pix_fmt", "yuv444p"]),
+ "c422_odd": ("350x271", .6, "bframes=2", ["-pix_fmt", "yuv422p"]),
+ "c444_odd": ("351x271", .6, "bframes=2", ["-pix_fmt", "yuv444p"]),
+ "c422_fade": ("352x288", 1, "bframes=2:weightp=2", ["-vf", "fade=in:0:20", "-pix_fmt", "yuv422p10le"]),
+ "c444_slices": ("352x288", .6, "slices=4:constrained-intra=1:bframes=2", ["-pix_fmt", "yuv444p"]),
+ "lossless_420p": ("176x144", .5, "qp=0:bframes=2:cabac=1", ["-pix_fmt", "yuv420p"]),
+ "lossless_420p_cavlc": ("176x144", .5, "qp=0:bframes=2:cabac=0", ["-pix_fmt", "yuv420p"]),
+ "lossless_422p": ("176x144", .5, "qp=0:bframes=2:cabac=1", ["-pix_fmt", "yuv422p"]),
+ "lossless_422p_cavlc": ("176x144", .5, "qp=0:bframes=2:cabac=0", ["-pix_fmt", "yuv422p"]),
+ "lossless_444p": ("176x144", .5, "qp=0:bframes=2:cabac=1", ["-pix_fmt", "yuv444p"]),
+ "lossless_444p_cavlc": ("176x144", .5, "qp=0:bframes=2:cabac=0", ["-pix_fmt", "yuv444p"]),
+ "lossless_444p10": ("176x144", .5, "qp=0:bframes=2:cabac=1", ["-pix_fmt", "yuv444p10le"]),
+ "lossless_444p10_cavlc": ("176x144", .5, "qp=0:bframes=2:cabac=0", ["-pix_fmt", "yuv444p10le"]),
  "hd": ("1280x720", 1, "", ["-preset", "medium"]),
 }
 bad = 0
 with tempfile.TemporaryDirectory() as t:
     for name, (size, dur, params, extra) in C.items():
+        if ONLY and not any(o in name for o in ONLY): continue
         f = f"{t}/{name}.h264"
         src = [a.format(s=size, d=dur) for a in SRC]
-        deep = any("10le" in a for a in extra); fmt = "yuv420p10le" if deep else "yuvj420p" if "gray" in extra else "yuv420p"
+        pix = extra[extra.index("-pix_fmt") + 1] if "-pix_fmt" in extra else "yuv420p"
+        deep = "10le" in pix; fmt = ("yuv420p10le" if deep else "yuvj420p") if "gray" in pix else pix
         subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-pix_fmt", "yuv420p", "-c:v", "libx264", *extra, "-x264-params", "log=-1" + (":" + params if params else ""), f], check=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", fmt, f"{t}/ref"], check=True)
         res = {}
@@ -62,7 +109,7 @@ with tempfile.TemporaryDirectory() as t:
             if r.returncode: res[th] = f"crash {r.returncode}"
             elif a == b: res[th] = "exact"
             else:
-                w, h = map(int, size.split("x")); fs = w * h * 3 // 2 * (1 + deep)
+                w, h = map(int, size.split("x")); sx, sy = "444" not in fmt, "420" in fmt; fs = (w * h + 2 * ((w + sx) >> sx) * ((h + sy) >> sy)) * (1 + deep)
                 k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
                 res[th] = f"DIFF frame {k // fs} byte {k % fs} (row {k % fs // w} col {k % fs % w}) len {len(a)//fs}/{len(b)//fs}"
         ok = all(v == "exact" for v in res.values()); bad += not ok

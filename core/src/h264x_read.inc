@@ -51,7 +51,7 @@ struct Around {
 
 class Reader {
  public:
-  Reader(Picture& p, int w, int h, const Sps& s) : p_(p), st_(*p.store), w_(w), h_(h), depth_(s.depth), off_(6 * (s.depth - 8)), mono_(s.mono), direct8_(s.direct8), mbaff_(p.mbaff), fieldPic_(p.par > 0) {}
+  Reader(Picture& p, int w, int h, const Sps& s) : p_(p), st_(*p.store), w_(w), h_(h), depth_(s.depth), off_(6 * (s.depth - 8)), cf_(s.cf), size_(s.cf == 3 ? 768 : s.cf == 2 ? 512 : 384), plain_(s.cf == 0 || s.cf == 3), lossless_(s.lossless), direct8_(s.direct8), mbaff_(p.mbaff), fieldPic_(p.par > 0) {}
   void picture() {
     p_.coef.clear();
     const int rows = fieldPic_ ? h_ / 2 : h_;
@@ -61,7 +61,10 @@ class Reader {
       try {
         if (pps_->cabac) {
           c_.init(b_.data(), b_.size() / 8, (b_.pos() + 7) / 8);
-          for (int i = 0; i < 460; i++) { const int8_t* t = kCtxInit + i * 8 + (d.cabacIdc + 1) * 2; c_.set(i, dsp::clip3(1, 126, ((t[0] * std::max(0, d.qp)) >> 4) + t[1])); }
+          for (int i = 0; i < 460; i++) { const int8_t* t = kCtxInit + i * 8 + (d.cabacIdc + 1) * 2; const int v = dsp::clip3(1, 126, ((t[0] * std::max(0, d.qp)) >> 4) + t[1]); c_.set(i, v);
+            // Full-size colour is coded like brightness, with its own copy of the statistics.
+            if (cf_ == 3) { c_.set(460 + i, v); c_.set(920 + i, v); if (i >= 93 && i < 97) for (int k = 0; k < 3; k++) c_.set(1380 + k * 4 + i - 93, v); }
+          }
           slice<true>(d.first);
         } else slice<false>(d.first);
       } catch (const Bad&) {
@@ -437,7 +440,7 @@ class Reader {
       if (abs(lev_[i]) > 3 << (sl - 1) && sl < 6) sl++;
     }
     const Vlcs& V = vlcs();
-    int zeros = n < max ? (max == 4 ? V.tzDc[n - 1] : V.tz[n - 1]).read(b) : 0, p = zeros + n - 1;
+    int zeros = n < max ? (max == 4 ? V.tzDc[n - 1] : max == 8 ? V.tzDc2[n - 1] : V.tz[n - 1]).read(b) : 0, p = zeros + n - 1;
     if (p >= max) throw Bad{"zero run"};
     for (int i = 0; i < n; i++) {
       pos_[i] = p;
@@ -447,17 +450,19 @@ class Reader {
     }
     return n;
   }
-  int blockCabac(int cat, int max, int cbfInc) {
+  int blockCabac(int cat, int max, int cbfInc, int comp = 0) {
     static const int sig[2][6] = {{105, 120, 134, 149, 152, 402}, {277, 292, 306, 321, 324, 436}}, last[2][6] = {{166, 181, 195, 210, 213, 417}, {338, 353, 367, 382, 385, 451}}, lev[6] = {227, 237, 247, 257, 266, 426};
-    if (cbfInc >= 0 && !c_.get(85 + cat * 4 + cbfInc)) return 0;
+    const int own = cf_ == 3 ? 460 * comp : 0;
+    if (cbfInc >= 0 && !c_.get(cat == 5 ? 1380 + comp * 4 + cbfInc : own + 85 + cat * 4 + cbfInc)) return 0;
     const int f = m_->field; const uint8_t* s8 = f ? kSig8Field : kSig8;
     Cabac::Fast c_(this->c_);
     int n = 0, i = 0;
-    for (; i < max - 1; i++) if (c_.get(sig[f][cat] + (cat == 5 ? s8[i] : i))) { scan_[n++] = i; if (c_.get(last[f][cat] + (cat == 5 ? kLast8[i] : i))) break; }
+    const bool two = cat == 3 && max == 8;  // averages of 4:2:2 colour
+    for (; i < max - 1; i++) if (c_.get(own + sig[f][cat] + (cat == 5 ? s8[i] : two ? std::min(i / 2, 2) : i))) { scan_[n++] = i; if (c_.get(own + last[f][cat] + (cat == 5 ? kLast8[i] : two ? std::min(i / 2, 2) : i))) break; }
     if (i == max - 1) scan_[n++] = i;
     int one = 0, gt = 0;
     for (int k = 0; k < n; k++) {
-      int v = 1; const int base = lev[cat];
+      int v = 1; const int base = own + lev[cat];
       if (c_.get(base + (gt ? 0 : std::min(4, 1 + one)))) {
         const int c = base + 5 + std::min(4 - (cat == 3), gt);
         v = 2;
@@ -471,32 +476,41 @@ class Reader {
     return n;
   }
   const Vlc& token(int na, int nb) const { const int n = na >= 0 && nb >= 0 ? (na + nb + 1) >> 1 : na >= 0 ? na : nb >= 0 ? nb : 0; return vlcs().tok[n < 2 ? 0 : n < 4 ? 1 : n < 8 ? 2 : 3]; }
-  template <bool CB> int lumaBlock(int x, int y, int cat, int max) {
+  template <bool CB> int lumaBlock(int x, int y, int cat, int max, int comp) {
     int na = -1, nb = -1;
-    if (x) na = m_->nnz[y * 4 + x - 1]; else { int q; const Mb* a = n_.left(y * 4, 16, &q); if (a) na = a->nnz[(q >> 2) * 4 + 3]; }
-    if (y) nb = m_->nnz[y * 4 - 4 + x]; else if (B_) nb = B_->nnz[12 + x];
-    if (CB) { const int d = m_->intra(); return blockCabac(cat, max, (na < 0 ? d : !!na) + 2 * (nb < 0 ? d : !!nb)); }
+    // A whole 8x8 block only looks at neighbours that are whole too.
+    auto count = [&](const Mb* n, int b) { return cat == 5 && !n->t8 && n->kind != kPcm ? 0 : n->nnz[comp][b]; };
+    if (x) na = m_->nnz[comp][y * 4 + x - 1]; else { int q; const Mb* a = n_.left(y * 4, 16, &q); if (a) na = count(a, (q >> 2) * 4 + 3); }
+    if (y) nb = m_->nnz[comp][y * 4 - 4 + x]; else if (B_) nb = count(B_, 12 + x);
+    if (CB) { const int d = m_->intra(); return blockCabac(cat, max, (na < 0 ? d : !!na) + 2 * (nb < 0 ? d : !!nb), comp); }
     return blockCavlc(token(na, nb), max);
   }
   template <bool CB> int dcBlock(int bit, int cat, int max) {
     if (CB) {
       auto f = [&](const Mb* m) { return m ? m->dcFlags >> bit & 1 : (int)m_->intra(); };
-      const int n = blockCabac(cat, max, f(A_) + 2 * f(B_));
+      const int n = blockCabac(cat, max, f(A_) + 2 * f(B_), cat ? 0 : bit);
       if (n) m_->dcFlags |= 1 << bit;
       return n;
     }
-    if (cat == 3) return blockCavlc(vlcs().tokDc, 4);
+    if (cat == 3) return blockCavlc(max == 8 ? vlcs().tokDc2 : vlcs().tokDc, max);
     int q; const Mb* a = n_.left(0, 16, &q);
-    return blockCavlc(token(a ? a->nnz[(q >> 2) * 4 + 3] : -1, B_ ? B_->nnz[12] : -1), 16);
+    return blockCavlc(token(a ? a->nnz[bit][(q >> 2) * 4 + 3] : -1, B_ ? B_->nnz[bit][12] : -1), 16);
   }
   template <bool CB> void residual() {
-    Mb& m = *m_; const int inter = !m.intra(), qp = m.qp + off_;
+    room();
+    m_->raw = lossless_ && m_->qp + off_ == 0;
+    for (int c = 0; c < (cf_ == 3 ? 3 : 1); c++) fullPlane<CB>(c);
+    if (m_->cbp >> 4) colour<CB>();
+  }
+  template <bool CB> void fullPlane(int comp) {
+    Mb& m = *m_; const int inter = !m.intra(), qp = (comp ? chromaQp(*pps_, m.qp, comp - 1, off_) : m.qp) + off_; const bool raw = m.raw;
     const uint8_t *z4 = m.field ? kField4 : kZig4, *z8 = m.field ? kField8 : kZig8;
-    int32_t* const o0 = room();
+    int32_t* const o0 = &p_.coef[(size_t)(m.coef - 1) * size_ + comp * 256]; uint8_t* const nnz = m.nnz[comp]; uint16_t& nz = m.nz[comp];
     if (m.kind == kI16) {
-      const int n = dcBlock<CB>(0, 0, 16); int c[16] = {}, t[16];
-      const int32_t* L = pps_->l4[0][qp];
-      if (n) {
+      const int n = dcBlock<CB>(comp, 0, 16); int c[16] = {}, t[16];
+      const int32_t* L = pps_->l4[comp][qp];
+      if (n && raw) for (int i = 0; i < n; i++) { const int r = z4[pos_[i]]; o0[blkOf(r & 3, r >> 2) * 16] = lev_[i]; }
+      else if (n) {
         for (int i = 0; i < n; i++) c[z4[pos_[i]]] = lev_[i];
         for (int i = 0; i < 4; i++) { const int *r = c + i * 4, a = r[0] + r[1], b = r[0] - r[1], d = r[2] + r[3], e = r[2] - r[3]; t[i * 4] = a + d; t[i * 4 + 1] = a - d; t[i * 4 + 2] = b - e; t[i * 4 + 3] = b + e; }
         for (int i = 0; i < 4; i++) { const int a = t[i] + t[4 + i], b = t[i] - t[4 + i], d = t[8 + i] + t[12 + i], e = t[8 + i] - t[12 + i]; c[i] = a + d; c[4 + i] = a - d; c[8 + i] = b - e; c[12 + i] = b + e; }
@@ -507,51 +521,68 @@ class Reader {
       if (!(m.cbp >> q & 1)) continue;
       const int x0 = (q & 1) * 2, y0 = (q >> 1) * 2;
       if (m.t8 && CB) {
-        const int32_t* L = pps_->l8[inter][qp];
-        const int n = blockCabac(5, 64, -1);
-        for (int i = 0; i < n; i++) { const int r = z8[pos_[i]]; o0[q * 64 + r] = sat(((int64_t)lev_[i] * L[r] + 32) >> 6); }
-        for (int k = 0; k < 4; k++) m.nnz[(y0 + (k >> 1)) * 4 + x0 + (k & 1)] = std::min(n, 16);
-        if (n) m.nz |= 0x33 << (y0 * 4 + x0);
+        const int32_t* L = pps_->l8[comp * 2 + inter][qp];
+        const int n = cf_ == 3 ? lumaBlock<CB>(x0, y0, 5, 64, comp) : blockCabac(5, 64, -1);
+        for (int i = 0; i < n; i++) { const int r = z8[pos_[i]]; o0[q * 64 + r] = raw ? lev_[i] : sat(((int64_t)lev_[i] * L[r] + 32) >> 6); }
+        for (int k = 0; k < 4; k++) nnz[(y0 + (k >> 1)) * 4 + x0 + (k & 1)] = std::min(n, 16);
+        if (n) nz |= 0x33 << (y0 * 4 + x0);
         continue;
       }
       for (int k = 0; k < 4; k++) {
         const int x = x0 + (k & 1), y = y0 + (k >> 1), r4 = y * 4 + x; int n;
         if (m.t8) {
-          const int32_t* L = pps_->l8[inter][qp];
-          n = lumaBlock<CB>(x, y, 2, 16);
-          for (int i = 0; i < n; i++) { const int r = z8[pos_[i] * 4 + k]; o0[q * 64 + r] = sat(((int64_t)lev_[i] * L[r] + 32) >> 6); }
-          if (n) m.nz |= 0x33 << (y0 * 4 + x0);
+          const int32_t* L = pps_->l8[comp * 2 + inter][qp];
+          n = lumaBlock<CB>(x, y, 2, 16, comp);
+          for (int i = 0; i < n; i++) { const int r = z8[pos_[i] * 4 + k]; o0[q * 64 + r] = raw ? lev_[i] : sat(((int64_t)lev_[i] * L[r] + 32) >> 6); }
+          if (n) nz |= 0x33 << (y0 * 4 + x0);
         } else {
-          const int ac = m.kind == kI16; const int32_t* L = pps_->l4[inter * 3][qp]; int32_t* o = o0 + (q * 4 + k) * 16;
-          n = lumaBlock<CB>(x, y, ac ? 1 : 2, 16 - ac);
-          for (int i = 0; i < n; i++) { const int r = z4[pos_[i] + ac]; o[r] = sat(((int64_t)lev_[i] * L[r] + 8) >> 4); }
-          if (n) m.nz |= 1 << r4;
+          const int ac = m.kind == kI16; const int32_t* L = pps_->l4[inter * 3 + comp][qp]; int32_t* o = o0 + (q * 4 + k) * 16;
+          n = lumaBlock<CB>(x, y, ac ? 1 : 2, 16 - ac, comp);
+          for (int i = 0; i < n; i++) { const int r = z4[pos_[i] + ac]; o[r] = raw ? lev_[i] : sat(((int64_t)lev_[i] * L[r] + 8) >> 4); }
+          if (n) nz |= 1 << r4;
         }
-        m.nnz[r4] = n;
+        nnz[r4] = n;
       }
     }
-    if (!(m.cbp >> 4)) return;
+  }
+  static int blkOf(int x, int y) { return (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2; }
+  template <bool CB> void colour() {
+    Mb& m = *m_; const int inter = !m.intra(), blocks = cf_ == 2 ? 8 : 4, lines = blocks * 2; const bool raw = m.raw;
+    const uint8_t* z4 = m.field ? kField4 : kZig4;
+    int32_t* const o0 = &p_.coef[(size_t)(m.coef - 1) * size_];
     for (int c = 0; c < 2; c++) {
-      const int n = dcBlock<CB>(1 + c, 3, 4); int v[4] = {};
+      const int n = dcBlock<CB>(1 + c, 3, blocks); int v[8] = {};
       if (!n) continue;
-      for (int i = 0; i < n; i++) v[pos_[i]] = lev_[i];
+      static const uint8_t tall[8] = {0, 2, 1, 4, 6, 3, 5, 7};  // order of the eight averages, as rows of two
+      for (int i = 0; i < n; i++) v[blocks == 8 ? tall[pos_[i]] : pos_[i]] = lev_[i];
+      if (raw) { for (int k = 0; k < blocks; k++) o0[256 + (c * blocks + k) * 16] = v[k]; continue; }
+      if (blocks == 8) {
+        const int L = pps_->l4[inter * 3 + 1 + c][chromaQp(*pps_, m.qp, c, off_) + off_ + 3][0];
+        int t[8];
+        for (int k = 0; k < 2; k++) {
+          const int a = v[k], b = v[2 + k], d = v[4 + k], e = v[6 + k];
+          t[k] = a + b + d + e; t[2 + k] = a + b - d - e; t[4 + k] = a - b - d + e; t[6 + k] = a - b + d - e;
+        }
+        for (int k = 0; k < 8; k++) { const int a = t[k & ~1], b = t[k | 1]; o0[256 + (c * 8 + k) * 16] = sat(((int64_t)(k & 1 ? a - b : a + b) * L + 32) >> 6); }
+        continue;
+      }
       const int L = pps_->l4[inter * 3 + 1 + c][chromaQp(*pps_, m.qp, c, off_) + off_][0];
       const int f[4] = {v[0] + v[1] + v[2] + v[3], v[0] - v[1] + v[2] - v[3], v[0] + v[1] - v[2] - v[3], v[0] - v[1] - v[2] + v[3]};
       for (int k = 0; k < 4; k++) o0[256 + c * 64 + k * 16] = sat((int64_t)f[k] * L >> 5);
     }
     if (m.cbp >> 4 < 2) return;
-    for (int c = 0; c < 2; c++) for (int k = 0; k < 4; k++) {
+    for (int c = 0; c < 2; c++) for (int k = 0; k < blocks; k++) {
       int na = -1, nb = -1; const int d = m.intra(); int n;
-      if (k & 1) na = m.cnz[c][k ^ 1]; else { int q; const Mb* a = n_.left((k >> 1) * 4, 8, &q); if (a) na = a->cnz[c][(q >> 2) * 2 + 1]; }
-      if (k & 2) nb = m.cnz[c][k ^ 2]; else if (B_) nb = B_->cnz[c][k ^ 2];
+      if (k & 1) na = m.cnz[c][k ^ 1]; else { int q; const Mb* a = n_.left((k >> 1) * 4, lines, &q); if (a) na = a->cnz[c][(q >> 2) * 2 + 1]; }
+      if (k > 1) nb = m.cnz[c][k - 2]; else if (B_) nb = B_->cnz[c][blocks - 2 + k];
       if (CB) n = blockCabac(4, 15, (na < 0 ? d : !!na) + 2 * (nb < 0 ? d : !!nb)); else n = blockCavlc(token(na, nb), 15);
-      const int32_t* L = pps_->l4[inter * 3 + 1 + c][chromaQp(*pps_, m.qp, c, off_) + off_]; int32_t* o = o0 + 256 + c * 64 + k * 16;
-      for (int i = 0; i < n; i++) { const int r = z4[pos_[i] + 1]; o[r] = sat(((int64_t)lev_[i] * L[r] + 8) >> 4); }
+      const int32_t* L = pps_->l4[inter * 3 + 1 + c][chromaQp(*pps_, m.qp, c, off_) + off_]; int32_t* o = o0 + 256 + (c * blocks + k) * 16;
+      for (int i = 0; i < n; i++) { const int r = z4[pos_[i] + 1]; o[r] = raw ? lev_[i] : sat(((int64_t)lev_[i] * L[r] + 8) >> 4); }
       m.cnz[c][k] = n;
     }
   }
   int32_t sat(int64_t v) const { const int64_t l = 1ll << (depth_ + 14); return (int32_t)(v < -l ? -l : v > l - 1 ? l - 1 : v); }
-  int32_t* room() { const size_t at = p_.coef.size(); p_.coef.resize(at + 384); m_->coef = (uint32_t)(at / 384) + 1; return &p_.coef[at]; }
+  int32_t* room() { const size_t at = p_.coef.size(); p_.coef.resize(at + size_); m_->coef = (uint32_t)(at / size_) + 1; return &p_.coef[at]; }
 
   template <bool CB> void macroblock() {
     Mb& m = *m_;
@@ -562,7 +593,7 @@ class Reader {
       if (t == 25) { pcm<CB>(); return; }
       if (t) { m.kind = kI16; m.i16 = (t - 1) & 3; m.cbp = ((t - 1) / 4 % 3) << 4 | (t >= 13 ? 15 : 0); }
       else { m.kind = kI4; if (pps_->t8 && transform8<CB>()) { m.kind = kI8; m.t8 = true; } intraModes<CB>(); }
-      if (!mono_) m.chroma = chromaMode<CB>();
+      if (!plain_) m.chroma = chromaMode<CB>();
     } else interMotion<CB>(t, &t8ok);
     if (m.kind != kI16) {
       if (CB) {
@@ -574,12 +605,12 @@ class Reader {
           b = q & 2 ? !(c >> (q ^ 2) & 1) : z(B_, q ^ 2);
           c |= c_.get(73 + a + 2 * b) << q;
         }
-        if (!mono_) { const int a = A_ ? A_->cbp >> 4 : 0, b = B_ ? B_->cbp >> 4 : 0; if (c_.get(77 + !!a + 2 * !!b)) c |= (1 + c_.get(81 + (a == 2) + 2 * (b == 2))) << 4; }
+        if (!plain_) { const int a = A_ ? A_->cbp >> 4 : 0, b = B_ ? B_->cbp >> 4 : 0; if (c_.get(77 + !!a + 2 * !!b)) c |= (1 + c_.get(81 + (a == 2) + 2 * (b == 2))) << 4; }
         m.cbp = c;
       } else {
         const unsigned v = b_.ue();
-        if (v > (mono_ ? 15u : 47u)) throw Bad{"coded_block_pattern"};
-        m.cbp = mono_ ? (m.intra() ? kCbpIntraMono[v] : kCbpInterMono[v]) : m.intra() ? kCbpIntra[v] : kCbpInter[v];
+        if (v > (plain_ ? 15u : 47u)) throw Bad{"coded_block_pattern"};
+        m.cbp = plain_ ? (m.intra() ? kCbpIntraMono[v] : kCbpInterMono[v]) : m.intra() ? kCbpIntra[v] : kCbpInter[v];
       }
       if (!m.intra() && (m.cbp & 15) && pps_->t8 && t8ok) m.t8 = transform8<CB>();
     }
@@ -613,20 +644,20 @@ class Reader {
     }
   }
   template <bool CB> void pcm() {
-    Mb& m = *m_; const int n = mono_ ? 256 : 384;
+    Mb& m = *m_; const int n = cf_ ? size_ : 256;
     Bits b(b_.data(), b_.size() / 8);
     b.skip((CB ? c_.rawPos() : (b_.pos() + 7) / 8) * 8);
     int32_t* o = room();
     for (int i = 0; i < n; i++) o[i] = b.get(depth_);
     if (b.overrun()) throw Bad{"PCM data"};
     if (CB) c_.init(b_.data(), b_.size() / 8, (b.pos() + 7) / 8); else b_ = b;
-    m.kind = kPcm; m.qp = 0; m.cbp = mono_ ? 15 : 0x2f; m.dcFlags = 7;
-    memset(m.nnz, 16, 16); memset(m.cnz, 16, 8);
+    m.kind = kPcm; m.qp = 0; m.cbp = plain_ ? 15 : 0x2f; m.dcFlags = 7;
+    memset(m.nnz, 16, sizeof m.nnz); memset(m.cnz, 16, sizeof m.cnz);
     lastDqp_ = false;
   }
 
   Picture& p_; Store& st_;
-  const int w_, h_, depth_, off_; const bool mono_, direct8_, mbaff_, fieldPic_;
+  const int w_, h_, depth_, off_; const int cf_, size_; const bool plain_, lossless_, direct8_, mbaff_, fieldPic_;
   Slice* sl_ = nullptr; const Pps* pps_ = nullptr; Bits b_; Cabac c_;
   int x_ = 0, y_ = 0, sid_ = 0, qp_ = 0; bool lastDqp_ = false;
   Mb* m_ = nullptr; const Mb *A_ = nullptr, *B_ = nullptr; Around n_;

@@ -1,5 +1,5 @@
 // AIDX H.264 decoder for special formats: interlaced video (field pictures and mixed pairs), 10 bits per
-// sample and black-and-white, High and High 10 profile. Ordinary video uses the faster decoder in h264.cpp.
+// sample, black-and-white, 4:2:2 and 4:4:4 colour and lossless. Ordinary video uses the faster decoder in h264.cpp.
 //
 // Everything is stored as frames. The macroblocks of the two fields lie in alternating rows, exactly like the
 // two halves of a mixed pair, so neighbours, motion and pixels are found the same way in all cases.
@@ -24,22 +24,22 @@ namespace {
 enum Kind : uint8_t { kI4, kI8, kI16, kPcm, kInter };
 struct Mb {
   int32_t slice = -1; uint32_t coef = 0;
-  Kind kind = kInter; bool skip = false, direct = false, t8 = false, field = false, bad = false;
+  Kind kind = kInter; bool skip = false, direct = false, t8 = false, field = false, bad = false, raw = false;  // raw: lossless
   int8_t qp = 0; uint8_t cbp = 0, i16 = 0, chroma = 0, dcFlags = 0, part = 0;
-  uint8_t sub[4] = {}, refGt0[2] = {}, refGt1[2] = {}, ipred[16] = {}, nnz[16] = {}, cnz[2][4] = {};
-  uint16_t nz = 0;
+  uint8_t sub[4] = {}, refGt0[2] = {}, refGt1[2] = {}, ipred[16] = {}, nnz[3][16] = {}, cnz[2][8] = {};
+  uint16_t nz[3] = {};  // blocks with coefficients; colour planes only when they have full size
   int8_t ref[2][4]; int32_t refId[2][4]; int16_t mv[2][16][2];
   uint8_t mvd[2][16][2] = {};
   bool intra() const { return kind != kInter; }
 };
 struct Planes {
   std::vector<uint8_t> mem; uint8_t* p[3]; int stride[3];
-  Planes(int w, int h, int bytes, int grey) {
-    const size_t a = (size_t)w * h * bytes;
-    stride[0] = w; stride[1] = stride[2] = w / 2;
-    mem.assign(a + a / 2, grey);
+  Planes(int w, int h, int bytes, int grey, int sx, int sy) {
+    const size_t a = (size_t)w * h * bytes, b = a >> (sx + sy);
+    stride[0] = w; stride[1] = stride[2] = w >> sx;
+    mem.assign(a + 2 * b, grey);
     if (bytes == 2) std::fill_n((uint16_t*)mem.data(), mem.size() / 2, (uint16_t)grey);
-    p[0] = mem.data(); p[1] = p[0] + a; p[2] = p[1] + a / 4;
+    p[0] = mem.data(); p[1] = p[0] + a; p[2] = p[1] + b;
   }
 };
 struct Store;
@@ -124,9 +124,9 @@ class Decoder final : public VideoDecoder {
     if (p->job) { if (!draining_ && !pipe_.done(*p->job)) return false; pipe_.wait(*p->job); }
     out_.pop_front();
     *f = Frame();
-    f->width = cropW_; f->height = cropH_; f->depth = active_->depth; f->interlaced = p->fields || p->mbaff;
+    f->width = cropW_; f->height = cropH_; f->depth = active_->depth; f->ssx = active_->sx; f->ssy = active_->sy; f->interlaced = p->fields || p->mbaff;
     const int bytes = f->depth > 8 ? 2 : 1;
-    for (int i = 0; i < 3; i++) { f->stride[i] = p->px->stride[i]; f->plane[i] = p->px->p[i] + ((size_t)(cropY_ >> (i > 0)) * f->stride[i] + (cropX_ >> (i > 0))) * bytes; }
+    for (int i = 0; i < 3; i++) { f->stride[i] = p->px->stride[i]; f->plane[i] = p->px->p[i] + ((size_t)(cropY_ >> (i ? active_->sy : 0)) * f->stride[i] + (cropX_ >> (i ? active_->sx : 0))) * bytes; }
     f->pts = p->pts; f->corrupt = p->corrupt; f->colorspace = active_->colorspace; f->fullRange = active_->fullRange; f->owner = p->px;
     return true;
   }
@@ -255,12 +255,12 @@ class Decoder final : public VideoDecoder {
   std::shared_ptr<Planes> takePlanes() {
     std::lock_guard<std::mutex> l(shelf_->m);
     for (auto& q : shelf_->px) if (q.use_count() == 1) return q;
-    shelf_->px.push_back(std::make_shared<Planes>(w_ * 16, h_ * 16, active_->depth > 8 ? 2 : 1, 128 << (active_->depth - 8)));
+    shelf_->px.push_back(std::make_shared<Planes>(w_ * 16, h_ * 16, active_->depth > 8 ? 2 : 1, 128 << (active_->depth - 8), active_->sx, active_->sy));
     return shelf_->px.back();
   }
   StoreP blank() {
     auto p = std::make_shared<Store>();
-    p->px = std::make_shared<Planes>(w_ * 16, h_ * 16, active_->depth > 8 ? 2 : 1, 128 << (active_->depth - 8));
+    p->px = std::make_shared<Planes>(w_ * 16, h_ * 16, active_->depth > 8 ? 2 : 1, 128 << (active_->depth - 8), active_->sx, active_->sy);
     p->mb.resize((size_t)w_ * h_);
     for (Mb& m : p->mb) { m.kind = kI16; memset(m.ref, -1, sizeof m.ref); memset(m.refId, -1, sizeof m.refId); memset(m.mv, 0, sizeof m.mv); }
     p->id = nextId_++; p->missing = true; p->poc[0] = p->poc[1] = 0; p->have = 3;

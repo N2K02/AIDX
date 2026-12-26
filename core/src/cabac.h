@@ -17,8 +17,8 @@ class Cabac {
   // Bernoulli model for one context: `v` is 1 to 126, larger means ones are likelier.
   void set(int ctx, int v) { st_[ctx] = v <= 63 ? (63 - v) << 1 : (v - 64) << 1 | 1; }
   struct Saved { uint8_t st[460]; };
-  void save(Saved* s) const { memcpy(s->st, st_, sizeof st_); }
-  void load(const Saved& s) { memcpy(st_, s.st, sizeof st_); }
+  void save(Saved* s) const { memcpy(s->st, st_, sizeof s->st); }
+  void load(const Saved& s) { memcpy(st_, s.st, sizeof s.st); }
   int get(int ctx) { return step(st_[ctx], range_, val_, bits_); }
   int bypass() {
     if (--bits_ < 0) fill();
@@ -120,7 +120,7 @@ class Cabac {
   uint64_t val_ = 0;
   uint32_t range_ = 0;
   int bits_ = 0, over_ = 0;
-  uint8_t st_[460];
+  uint8_t st_[1392];  // the first 460 for ordinary video
 };
 
 
