@@ -121,16 +121,19 @@ internal class SmbDataSource(context: Context) : BaseDataSource(true) {
     }
 }
 
-/** Sends smb addresses to [SmbDataSource] and everything else to Media3's standard source. */
-internal class RoutingDataSource(private val context: Context) : DataSource {
-    class Factory(private val context: Context) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext) }
+/** Sends smb addresses to [SmbDataSource], web files to [SwiftSource] when a [meter] is given, and everything else to Media3's standard source. */
+internal class RoutingDataSource(private val context: Context, private val meter: NetMeter? = null) : DataSource {
+    /** No [meter] for adaptive streams: they come in small pieces and measure the network themselves. */
+    class Factory(private val context: Context, private val meter: NetMeter? = null) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext, meter) }
 
     private val listeners = ArrayList<TransferListener>()
     private var active: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) { listeners += transferListener }
     override fun open(dataSpec: DataSpec): Long {
-        val source: DataSource = if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context) else DefaultDataSource.Factory(context).createDataSource()
+        val source: DataSource = if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context)
+            else if (meter != null && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(meter)
+            else DefaultDataSource.Factory(context).createDataSource()
         listeners.forEach(source::addTransferListener)
         active = source
         return source.open(dataSpec)

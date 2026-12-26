@@ -2,7 +2,7 @@
 # Decode damaged files under address, undefined-behaviour and thread checkers. Usage: fuzz.sh [seeds]
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-build() { g++ -std=c++17 -g -O1 -fwrapv -Wno-psabi -Wno-tsan "$@" -I"$here/src" "$here"/src/*.cpp "$here/tests/aidx_cli.cpp" -pthread; }
+build() { g++ -DAIDX_NO_DAV1D -std=c++17 -g -O1 -fwrapv -Wno-psabi -Wno-tsan "$@" -I"$here/src" "$here"/src/*.cpp "$here/tests/aidx_cli.cpp" -pthread; }
 build -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$t/asan"
 build -fsanitize=thread -o "$t/tsan"
 clip() { ffmpeg -v error -y -f lavfi -i testsrc2=s=176x144:r=25:d=1.6 "${@:2}" "$t/$1"; }

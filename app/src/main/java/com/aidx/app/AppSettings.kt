@@ -20,8 +20,8 @@ internal class AppSettings(context: Context) {
         set(v) = prefs.edit().putString("order2", v.name).apply()
     /** Which kinds of video AIDX can keep up with on this phone. */
     var mix: String
-        get() = prefs.getString("mix", null).orEmpty()
-        set(v) = prefs.edit().putString("mix", v).apply()
+        get() = prefs.getString("mix2", null).orEmpty()
+        set(v) = prefs.edit().putString("mix2", v).apply()
     /** Figures of the last few playbacks for finding problems. No names, no addresses. */
     var plays: String
         get() = prefs.getString("plays", null).orEmpty()
@@ -29,10 +29,10 @@ internal class AppSettings(context: Context) {
     var goal: Goal
         get() = parseEnum(prefs.getString("goal", null), Goal.BALANCED)
         set(v) = prefs.edit().putString("goal", v.name).apply()
-    /** What a picture of each format costs on this phone. */
+    /** What a picture of each format costs on this phone. The 2: measured since AV1 runs on dav1d. */
     var costs: String
-        get() = prefs.getString("costs", null).orEmpty()
-        set(v) = prefs.edit().putString("costs", v).apply()
+        get() = prefs.getString("costs2", null).orEmpty()
+        set(v) = prefs.edit().putString("costs2", v).apply()
     /** What the brain learned on this phone. Empty means nothing yet. */
     var brain: String
         get() = prefs.getString("brain", null).orEmpty()

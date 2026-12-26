@@ -1,4 +1,4 @@
-// AIDX: an independent video decoder core. No FFmpeg, no libavcodec.
+// AIDX: a video decoder core of its own. AV1 runs on dav1d; everything else is written for AIDX.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -7,7 +7,7 @@
 
 namespace aidx {
 
-enum class Codec { kH264, kMjpeg, kHevc, kVp9, kAv1, kMpeg2, kMpeg4 };
+enum class Codec { kH264, kMjpeg, kHevc, kVp9, kAv1, kMpeg2, kMpeg4, kAv1Own };
 
 struct Frame {
   // Optional, twice the width and height: what a network adds to the brightness when enlarging. 128 is nothing.

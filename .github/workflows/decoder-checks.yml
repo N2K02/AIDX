@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build python3-numpy
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build python3-numpy nasm
       - name: Build core
         run: cmake -S core -B build/core -G Ninja && cmake --build build/core
       - name: NPU runtime against a simulated device, and the choice of cores
@@ -30,8 +30,11 @@ jobs:
           KVAZAAR=$(find "$PWD/build/kvz" "$PWD/build/kvazaar" -type f -name kvazaar -perm -u+x | head -1) python3 core/tests/hevc.py build/core/aidx_cli
       - name: Byte-for-byte comparison of VP9
         run: python3 core/tests/vp9.py build/core/aidx_cli
-      - name: Byte-for-byte comparison of AV1
-        run: python3 core/tests/av1.py build/core/aidx_cli
+      - name: Byte-for-byte comparison of AV1, with dav1d and with AIDX's own decoder
+        run: |
+          python3 core/tests/av1.py build/core/aidx_cli && AV1=av1own python3 core/tests/av1.py build/core/aidx_cli
+          ffmpeg -v error -f lavfi -i testsrc2=s=176x144:r=25:d=1.6 -vf noise=alls=8:allf=t -c:v libaom-av1 -cpu-used 6 -crf 40 -g 15 -f ivf build/z.ivf
+          for s in $(seq 1 60); do timeout 20 build/core/aidx_cli av1 build/z.ivf -t 3 -fuzz $s >/dev/null || { echo "damaged file $s"; exit 1; }; done
       - name: Comparison of MPEG-1, MPEG-2 and MPEG-4
         run: python3 core/tests/mpeg2.py build/core/aidx_cli && python3 core/tests/mpeg4.py build/core/aidx_cli
       - name: Public clips in every format, exact and faster than they play
@@ -41,6 +44,15 @@ jobs:
           git fetch -q --depth 1 origin 47a3ed9925878a4bd116ff21e98b4fee11b021b6 && git worktree add -q build/base 47a3ed9925878a4bd116ff21e98b4fee11b021b6
           cmake -S build/base/core -B build/old -G Ninja -DCMAKE_CXX_COMPILER=clang++ && cmake --build build/old
           BASELINE=build/old/aidx_cli python3 core/tests/links.py build/clang/aidx_cli
+      - name: How fast 4K at 60 pictures a second is, for information
+        continue-on-error: true
+        run: |
+          B=https://repo.jellyfin.org/test-videos/SDR
+          t() { ffmpeg -v error -i "$B/$2" -c copy -frames:v 120 -bsf:v "$3" -f "$4" "build/4k.$1"; for n in 1 4; do echo "4K $1, $n threads: $(build/clang/aidx_cli "$1" "build/4k.$1" -t $n)"; done; }
+          t av1 "AV1/Test%20Jellyfin%204K%20AV1%2010bit%2040M.mp4" null ivf
+          t hevc "HEVC%2010bit/Test%20Jellyfin%204K%20HEVC%2010bit%2040M.mp4" hevc_mp4toannexb hevc
+          t h264 "AVC/Test%20Jellyfin%204K%20AVC%2040M.mp4" h264_mp4toannexb h264
+          build/old/aidx_cli hevc build/4k.hevc -t 1; build/old/aidx_cli av1 build/4k.av1 -t 1
       - name: Screen shader on a software GPU
         run: |
           sudo apt-get install -y -qq libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libgles-dev libegl-dev

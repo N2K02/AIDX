@@ -222,10 +222,14 @@ class PlayerActivity : ComponentActivity() {
         forceAndroid = false
         memory.forget()
         readPhone()
-        pilot.newVideo(settings.order, queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER })
+        pilot.newVideo(settings.order, adaptive())
+        meter.reset()
         showItem(queue[index])
         ui.touch()
     }
+
+    private fun adaptive() = queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER }
+    private val meter = NetMeter()
 
     private fun showItem(v: RecentVideo) {
         ui.title = v.title
@@ -235,7 +239,7 @@ class PlayerActivity : ComponentActivity() {
         ui.durationMs = 0
         report()
         freshColours()
-        playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; lag.reset()
+        playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; toldNet = false; lag.reset()
         autopilot.newVideo()
         obey(Autopilot.Orders())
         ownSubtitles = false
@@ -292,7 +296,8 @@ class PlayerActivity : ComponentActivity() {
         policy.reset()
         decoder = ""
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, usingAidx, tuning))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(this)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(this, meter.takeUnless { adaptive() })))
+            .setLoadControl(PatientLoadControl(meter))
             .setSeekBackIncrementMs(SEEK_MS).setSeekForwardIncrementMs(SEEK_MS).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         p.setHandleAudioBecomingNoisy(true)
@@ -487,7 +492,12 @@ class PlayerActivity : ComponentActivity() {
         if (ui.panel == Panel.NONE) learnTaste()
         if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
-        if (ticks % 40 == 0 && p.isPlaying) report(p, shown, dropped)
+        if (ticks % 40 == 12 && p.isPlaying) report(p, shown, dropped)
+        if (ui.buffering && !toldNet && WaitPlan.bufferMs(meter.speed(), if (p.duration > 0) meter.fileBytes * 8 / p.duration else 0, p.duration - at, true) > 4_000) {
+            toldNet = true
+            autopilot.tell(now, "Loading ahead, the connection is slower than this video")
+            ui.decisions = autopilot.notes()
+        }
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
@@ -513,20 +523,21 @@ class PlayerActivity : ComponentActivity() {
             toldMix = true
             autopilot.tell(now, "Video chip took over, too heavy for the processor")
             EngineStats.event(now, "Mix: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
-            playId++ // the chip's figures get their own line
+            playId++; lastPlay = "" // the chip's figures get their own line
             p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
             lag.reset(); policy.reset()
         } else if (lag.smooth) pilot.runsWell(f.width, f.height, f.frameRate)
     }
     private val lag = LagWatch()
     private var toldMix = false
+    private var toldNet = false
 
     /** One line of figures per playback, kept so that a problem can still be examined later. */
     private fun report(p: ExoPlayer? = null, shown: Int = 0, dropped: Int = 0) {
         val f = p?.videoFormat
-        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms".format(
-            java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, EngineStats.workMs, EngineStats.threads,
-            EngineStats.ease, EngineStats.ready, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration)
+        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms, network %d kbit/s".format(
+            java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, if (ui.aidx) EngineStats.workMs else 0f, if (ui.aidx) EngineStats.threads else 0,
+            if (ui.aidx) EngineStats.ease else 0, if (ui.aidx) EngineStats.ready else 0, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration, meter.speed())
         if (lastPlay.isEmpty()) return
         settings.plays = PlayBook.add(settings.plays, playId, lastPlay)
         if (p == null) lastPlay = ""

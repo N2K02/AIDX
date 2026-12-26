@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Encode clips with many AV1 tools, decode with AIDX, compare byte for byte with FFmpeg (dav1d). Usage: av1.py aidx_cli [name]"""
-import subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 CLI = sys.argv[1]
 ONLY = sys.argv[2:]
 A = ["-c:v", "libaom-av1", "-strict", "-2"]
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as t:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-c:v", "libdav1d", "-i", f, "-fps_mode", "passthrough", "-noautoscale", "-f", "rawvideo", "-pix_fmt", pix, f"{t}/ref"], check=True)
         res = {}
         for th in (1, 6, -4):
-            r = subprocess.run([CLI, "av1", f, "-o", f"{t}/out", "-t", str(abs(th)), "-vary", str(int(th < 0))], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([CLI, os.environ.get("AV1", "av1"), f, "-o", f"{t}/out", "-t", str(abs(th)), "-vary", str(int(th < 0))], capture_output=True, text=True, timeout=300)
             a, b = open(f"{t}/ref", "rb").read(), open(f"{t}/out", "rb").read()
             w, h = map(int, size.split("x")); bps = 2 if "le" in pix else 1; ys = w * h; sx, sy = "444" not in pix, "420" in pix or pix == "gray"; cw = (w + sx) >> sx; fs = (ys + 2 * cw * ((h + sy) >> sy)) * bps
             if pix == "gray": b = b"".join(b[i:i + ys] for i in range(0, len(b), fs)); fs = ys

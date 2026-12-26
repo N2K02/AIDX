@@ -61,8 +61,8 @@ class UiContractTest {
 
     @Test fun playbackFiguresKeepTheLastFewAndNoAddresses() {
         var book = ""
-        for (i in 1L..9L) { book = PlayBook.add(book, i, "first\nline"); book = PlayBook.add(book, i, "play $i") }
-        assertTrue(book.lines().size == 6 && book.lines().last() == "9 play 9" && book.lines().first() == "4 play 4")
+        for (i in 1L..15L) { book = PlayBook.add(book, i, "first\nline"); book = PlayBook.add(book, i, "play $i") }
+        assertTrue(book.lines().size == 12 && book.lines().last() == "15 play 15" && book.lines().first() == "4 play 4")
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         val report = player.substringAfter("private fun report(").substringBefore("private var lastPlay")
         assertTrue("no names", !report.contains("title") && !report.contains("uri"))

@@ -65,6 +65,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 `core/src/av1_tables.h` holds constant tables defined by the AV1 bitstream specification, Copyright 2018, The Alliance for Open Media. Licensing information: <http://aomedia.org/license/>. The materials are provided "as is", without warranties of any kind.
 
+**dav1d** 1.5.5 by VideoLAN and the dav1d authors decodes AV1. It is downloaded at build time from a fixed commit. BSD 2-clause licence: [licenses/dav1d-COPYING.txt](licenses/dav1d-COPYING.txt).
+
 `core/src/mpeg4_tables.h` holds the coefficient codes defined by the MPEG-4 part 2 standard, with values as published in the Android Open Source Project's m4v_h263 decoder, Copyright 1998-2009 PacketVideo, Apache License 2.0. Notice and licence: [licenses/m4v_h263-NOTICE.txt](licenses/m4v_h263-NOTICE.txt).
 
 The two small picture models were trained by the scripts in `training/`, whose README lists the free photos they used.

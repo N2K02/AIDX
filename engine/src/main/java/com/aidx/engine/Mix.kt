@@ -42,9 +42,9 @@ class Mix {
 
     private fun key(codec: Int, w: Int, h: Int, fps: Float) = "$codec:$w:$h:${Math.round(1000f / Processors.frameMs(fps))}"
 
-    /** Milliseconds of processor time per million pixels on a Pixel 8 Pro, estimated from its measured VP9 speed. */
+    /** Milliseconds of processor time per million pixels on a Pixel 8 Pro, VP9 was measured there, 32 ms for 1080p; the others follow from their ratio to it. */
     private fun perMegapixel(codec: Int) = when (codec) {
-        AidxNative.CODEC_AV1 -> 26f
+        AidxNative.CODEC_AV1 -> 10f
         AidxNative.CODEC_HEVC, AidxNative.CODEC_VP9 -> 15f
         AidxNative.CODEC_H264 -> 6f
         else -> 5f

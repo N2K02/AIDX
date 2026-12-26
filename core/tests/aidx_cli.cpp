@@ -1,4 +1,4 @@
-// Test tool: aidx_cli h264|hevc|vp9|av1|mpeg2|mpeg4|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
+// Test tool: aidx_cli h264|hevc|vp9|av1|av1own|mpeg2|mpeg4|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@ using namespace aidx;
 
 int main(int n, char** v) {
   if (n < 3) return 2;
-  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc"), av1 = !strcmp(v[1], "av1"), ivf = av1 || !strcmp(v[1], "vp9"), m2 = !strcmp(v[1], "mpeg2"), m4 = !strcmp(v[1], "mpeg4");
+  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc"), own = !strcmp(v[1], "av1own"), av1 = own || !strcmp(v[1], "av1"), ivf = av1 || !strcmp(v[1], "vp9"), m2 = !strcmp(v[1], "mpeg2"), m4 = !strcmp(v[1], "mpeg4");
   std::ifstream in(v[2], std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
   FILE* out = nullptr;
@@ -23,7 +23,7 @@ int main(int n, char** v) {
     if (!strcmp(v[i], "-fuzz")) seed = atoi(v[i + 1]);
   }
   if (seed) { srand(seed); for (size_t i = 0; i < d.size() / 2000 + 3; i++) d[(size_t)rand() * 7919u % d.size()] = rand(); }
-  auto dec = createDecoder(m2 ? Codec::kMpeg2 : m4 ? Codec::kMpeg4 : jpeg ? Codec::kMjpeg : av1 ? Codec::kAv1 : ivf ? Codec::kVp9 : hevc ? Codec::kHevc : Codec::kH264, threads);
+  auto dec = createDecoder(m2 ? Codec::kMpeg2 : m4 ? Codec::kMpeg4 : jpeg ? Codec::kMjpeg : own ? Codec::kAv1Own : av1 ? Codec::kAv1 : ivf ? Codec::kVp9 : hevc ? Codec::kHevc : Codec::kH264, threads);
   dec->setEase(ease);
   // Split into access units: JPEG by SOI, H.264 before AUD/SPS/first slice.
   std::vector<size_t> cut, len;

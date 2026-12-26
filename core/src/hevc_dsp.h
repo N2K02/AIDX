@@ -186,13 +186,31 @@ void intra(P* d, int s, int n, int mode, uint64_t have, int unit, bool luma, boo
 // ---- Motion compensation: 14-bit intermediate samples, 64 per row.
 static const int8_t kLuma[4][8] = {{0,0,0,64,0,0,0,0}, {-1,4,-10,58,17,-5,1,0}, {-1,4,-11,40,40,-11,4,-1}, {0,1,-5,17,58,-10,4,-1}};
 static const int8_t kChroma[8][4] = {{0,64,0,0}, {-2,58,10,-2}, {-4,54,16,-2}, {-6,46,28,-4}, {-4,36,36,-4}, {-4,28,46,-6}, {-2,16,54,-4}, {-2,10,58,-2}};
+// Every sample and coefficient fits 16 signed bits. Multiplying them as such, eight at a time, lets the compiler use
+// the widening multiply-add that both ARM and x86 have.
+typedef int16_t Short8 __attribute__((vector_size(16)));
+typedef int Int8 __attribute__((vector_size(32)));
+typedef uint8_t Byte8 __attribute__((vector_size(8)));
+inline Short8 eight(const uint8_t* p) { Byte8 b; memcpy(&b, p, 8); return __builtin_convertvector(b, Short8); }
+inline Short8 eight(const uint16_t* p) { Short8 b; memcpy(&b, p, 16); return b; }
+inline Short8 eight(const int16_t* p) { Short8 b; memcpy(&b, p, 16); return b; }
 template <int T, class S>
 inline void fir(int16_t* o, int os, const S* r, int rs, int step, int w, int h, const int8_t* f, int shift) {
-  for (int y = 0; y < h; y++, o += os, r += rs) for (int x = 0; x < w; x++) {
-    const S* q = r + x - (T / 2 - 1) * step;
-    int v = 0;
-    for (int k = 0; k < T; k++) v += f[k] * q[k * step];
-    o[x] = v >> shift;
+  for (int y = 0; y < h; y++, o += os, r += rs) {
+    int x = 0;
+    for (; x + 8 <= w; x += 8) {
+      const S* q = r + x - (T / 2 - 1) * step;
+      Int8 v = {};
+      for (int k = 0; k < T; k++) v += __builtin_convertvector(eight(q + k * step), Int8) * (int)f[k];
+      const Short8 n = __builtin_convertvector(v >> shift, Short8);
+      memcpy(o + x, &n, 16);
+    }
+    for (; x < w; x++) {
+      const S* q = r + x - (T / 2 - 1) * step;
+      int v = 0;
+      for (int k = 0; k < T; k++) v += f[k] * q[k * step];
+      o[x] = v >> shift;
+    }
   }
 }
 template <int T, class P>

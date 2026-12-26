@@ -4,7 +4,7 @@ import android.util.Log
 
 /** The last playbacks, one line of figures each, newest last. */
 internal object PlayBook {
-    private const val MOST = 6
+    private const val MOST = 12
     fun add(book: String, id: Long, line: String): String =
         (book.lines().filter { it.isNotEmpty() && !it.startsWith("$id ") } + "$id ${line.replace('\n', ' ')}").takeLast(MOST).joinToString("\n")
 }

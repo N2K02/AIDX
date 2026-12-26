@@ -237,10 +237,12 @@ internal class AidxDecoder(
     private fun tell(now: Long) {
         applyThreads()
         AidxNative.setEase(handle, effort.ease)
-        EngineStats.threads = effort.threads
+        // The AV1 engine shares its work among a fixed team, whose members sleep when there is nothing to do.
+        val threads = if (codec == AidxNative.CODEC_AV1) maxThreads else effort.threads
+        EngineStats.threads = threads
         EngineStats.ease = effort.ease
         val saving = arrayOf("", ", no smoothing on side pictures", ", side pictures left out")[effort.ease]
-        EngineStats.event(now, "CPU: ${effort.threads} threads$saving: ${effort.reason}")
+        EngineStats.event(now, "CPU: $threads threads$saving: ${effort.reason}")
     }
     /** On fast cores only, more threads than cores would just take turns. */
     private fun applyThreads() {

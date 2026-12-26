@@ -35,7 +35,7 @@ What the user changes by hand stays that way for the rest of the video.
 - **H.264**: Baseline (without FMO/ASO), Main, High, High 10, High 4:2:2 and High 4:4:4 up to 10 bits, lossless; progressive, interlaced (field pictures and mixed pairs) and black-and-white
 - **H.265 / HEVC**: 4:2:0, 4:2:2 and 4:4:4 with 8 to 12 bits, tiles, including HDR10 and HLG, which are converted for an ordinary screen
 - **VP9**: profiles 0 and 2
-- **AV1**: 4:2:0, 4:2:2 and 4:4:4 with 8, 10 and 12 bits, with film grain, scaled references and super-resolution
+- **AV1**, on [dav1d](https://github.com/videolan/dav1d) by VideoLAN, whose hand-written ARM code needs about a third of the time of AIDX's own AV1 decoder: 4:2:0, 4:2:2 and 4:4:4 with 8, 10 and 12 bits, with film grain, scaled references and super-resolution
 - **MPEG-4 part 2** (DivX, Xvid): Simple and Advanced Simple, with B pictures, quarter samples, global motion, interlacing, data partitioning and packed files
 - **MPEG-2 and MPEG-1**: 4:2:0 and 4:2:2, field and frame pictures
 - **Motion JPEG**: baseline, 4:2:0, 4:2:2 and 4:4:4
@@ -44,9 +44,13 @@ Interlaced video is repaired on the GPU, only where something moved between the 
 
 Protected video (DRM) and rare studio formats (H.265 range-extension and screen-content tools, VP9 with 4:2:2 or 4:4:4 colour, separate colour planes) play through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. 
 
+### Loading from the network
+
+Web files are loaded over up to four connections at once, because one connection to a far server is often slower than the line. If the connection is still slower than the video, AIDX waits once and long enough instead of stopping again and again. Servers that allow only one connection get one.
+
 ### Sharing with the video chip
 
-**AIDX + video chip** is the default. AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy, such as AV1 in 4K at 60 pictures a second. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it. Sharpening, colours and cutting off black bars only work while AIDX decodes.
+**AIDX + video chip** is the default. AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it. Sharpening, colours and cutting off black bars only work while AIDX decodes.
  The live figures over the video always name the decoder and processors really in use.
 
 AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX + video chip (the default), AIDX only, Save power, and Video chip only.

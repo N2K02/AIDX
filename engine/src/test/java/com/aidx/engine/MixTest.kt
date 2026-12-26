@@ -23,7 +23,8 @@ class MixTest {
 
     @Test fun aidxKeepsWhatItCanDecodeInTime() {
         val p = pilot()
-        assertTrue(p.accepts(ask(av1, 1920, 1080, 30f, 10_000_000)))
+        assertTrue(p.accepts(ask(av1, 1920, 1080, 60f, 25_000_000)))
+        assertTrue(p.accepts(ask(av1, 3840, 2160, 30f, 20_000_000)))
         assertTrue(p.accepts(ask(hevc, 1920, 1080, 60f, 20_000_000)))
         assertTrue(p.accepts(ask(h264, 3840, 2160, 30f, 50_000_000)))
         assertTrue(p.accepts(ask(AidxNative.CODEC_MPEG4, 1280, 720, 24f)))
