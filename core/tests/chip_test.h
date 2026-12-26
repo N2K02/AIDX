@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 #include "../../engine/src/main/cpp/gpu.h"
 
@@ -81,6 +82,22 @@ static int chip() {
   show(.5f, automatic, 3, false);
   check("portrait without extras", at(.8f, .5f, 2) > 200);
   return wrong;
+}
+
+// The shader for the phone's own texture type must at least compile and draw; here nothing is in the texture.
+static int realTexture() {
+  using namespace aidx;
+  Gpu g(64);
+  if (!g.open()) return 1;
+  const auto* e = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+  if (!e || !std::strstr(e, "GL_OES_EGL_image_external_essl3")) { printf("skip chip: this GPU driver has no external textures\n"); return 0; }
+  ChipPicture p;
+  p.width = 640; p.height = 360; p.texture = g.chipTexture();
+  Look automatic; automatic.automatic = 1;
+  bool ok = true;
+  for (int i = 0; i < 30 && ok; i++) ok = g.draw(p, 0, .5f, automatic, true);
+  printf("%s chip: shaders for the phone's texture type %s\n", ok ? "ok  " : "FAIL", g.error().c_str());
+  return !ok;
 }
 
 // Dull colours get more life, strong ones and greys stay; dark pictures are not pushed.
