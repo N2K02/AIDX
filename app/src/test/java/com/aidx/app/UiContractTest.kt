@@ -58,4 +58,19 @@ class UiContractTest {
         assertTrue("switching it off undoes its changes", player.contains("if (!on) obey(Autopilot.Orders())"))
         assertTrue(main.contains("SettingsLink(Screen.AUTOPILOT"))
     }
+
+    @Test fun playbackFiguresKeepTheLastFewAndNoAddresses() {
+        var book = ""
+        for (i in 1L..9L) { book = PlayBook.add(book, i, "first\nline"); book = PlayBook.add(book, i, "play $i") }
+        assertTrue(book.lines().size == 6 && book.lines().last() == "9 play 9" && book.lines().first() == "4 play 4")
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        val report = player.substringAfter("private fun report(").substringBefore("private var lastPlay")
+        assertTrue("no names", !report.contains("title") && !report.contains("uri"))
+    }
+
+    @Test fun aidxSharesHeavyVideosByDefault() {
+        val s = src("app/src/main/java/com/aidx/app/AppSettings.kt")
+        assertTrue(s.contains("prefs.getString(\"order\", null), DecoderOrder.MIX"))
+        assertTrue(main.contains("AIDX + video chip"))
+    }
 }

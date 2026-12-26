@@ -13,7 +13,7 @@ object BatteryReading {
  * Lets the [Brain] steer real playback: answers which decoder takes a video, feeds measurements back and
  * says when to move. Sharpening may move at any time. The decoder moves rarely, because that is visible.
  */
-class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerSampler()) {
+class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerSampler(), private val mix: Mix = Mix(), private val costs: CostBook = CostBook(), private val threads: Int = 7) {
     private data class Video(val width: Int, val height: Int, val fps: Int)
     data class Step(val stage: EnhanceStage?, val moveDecoder: Boolean, val text: String?, val why: String)
 
@@ -30,7 +30,7 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
     /** [adaptive] streams offer one picture in many sizes, so all sizes must go to the same decoder. */
     @Synchronized fun newVideo(order: DecoderOrder, adaptive: Boolean) {
         this.order = order; this.adaptive = adaptive
-        aidx.clear(); chipOnly = false; movedAt = null; urgent = false; lastText = ""
+        mix.newVideo(); asked.clear(); noChip.clear(); aidx.clear(); chipOnly = false; movedAt = null; urgent = false; lastText = ""
     }
 
     /** The latest state of the phone and the user's limits. Size and speed of the picture are ignored here. */
@@ -42,10 +42,45 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
     /** The user changed something that depends on the decoder; do not wait for the next regular moment. */
     @Synchronized fun hurry() { urgent = true }
 
+    private val asked = HashMap<Video, Tuning.Ask>()
+    private val noChip = HashSet<Video>()
+
+    /** Like the other [accepts], with everything the renderer knows. Without a chip for it, AIDX keeps the video. */
+    @Synchronized fun accepts(a: Tuning.Ask): Boolean {
+        if (order == DecoderOrder.AIDX_FIRST || order == DecoderOrder.ANDROID_FIRST) return accepts(a.width, a.height, a.fps)
+        val k = key(a.width, a.height, a.fps)
+        if (!a.chip) { noChip += k; return true }
+        if (order == DecoderOrder.AUTOMATIC || chipOnly) return accepts(a.width, a.height, a.fps)
+        asked[k] = a
+        // All sizes of an adaptive stream stay together: AIDX starts, and the chip takes over if it lags.
+        return aidx.getOrPut(k) {
+            val frameMs = Processors.frameMs(a.fps)
+            val bytes = if (a.bitrate > 0) a.bitrate / 8000f * frameMs else a.width * a.height * 0.0125f
+            adaptive || mix.aidxCan(a.codec, a.width, a.height, a.fps, a.bitrate, costs.expect(a.codec, a.width, a.height, bytes), threads)
+        }
+    }
+
+    /** AIDX lags in this video. True when the chip can and should take over now; remembered for the next video of this kind. */
+    @Synchronized fun lags(width: Int, height: Int, fps: Float): Boolean {
+        val k = key(width, height, fps)
+        val a = asked[k] ?: return false
+        if (order != DecoderOrder.MIX || chipOnly || k in noChip || aidx[k] == false) return false
+        // Heat passes, so it is no reason to avoid AIDX next time.
+        if (now.heat < 3 && !adaptive) mix.learn(a.codec, a.width, a.height, a.fps, false)
+        aidx[k] = false
+        return true
+    }
+    /** The chip has this video because of the mix, not because AIDX cannot decode it. */
+    @Synchronized fun gaveToChip(width: Int, height: Int, fps: Float) = order == DecoderOrder.MIX && aidx[key(width, height, fps)] == false
+    @Synchronized fun runsWell(width: Int, height: Int, fps: Float) {
+        val a = asked[key(width, height, fps)] ?: return
+        if (order == DecoderOrder.MIX && !adaptive) mix.learn(a.codec, a.width, a.height, a.fps, true)
+    }
+
     /** Called for every track of a video AIDX could decode. The answer stays the same until [step] says otherwise. */
     @Synchronized fun accepts(width: Int, height: Int, fps: Float): Boolean = when {
         chipOnly || order == DecoderOrder.ANDROID_FIRST -> false
-        order == DecoderOrder.AIDX_FIRST -> true
+        order == DecoderOrder.AIDX_FIRST || order == DecoderOrder.MIX -> true
         else -> aidx.getOrPut(key(width, height, fps)) {
             val s = if (adaptive) now.copy(width = 0, height = 0, fps = 30f) else now.copy(width = width, height = height, fps = fps)
             brain.decide(null, s, rules).plan.aidx
@@ -64,10 +99,10 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
 
         val since = nowMs - (movedAt ?: nowMs.also { movedAt = it })
         val covered = actual.aidx || k in aidx
-        val free = order == DecoderOrder.AUTOMATIC && !chipOnly && covered
+        val free = order == DecoderOrder.AUTOMATIC && !chipOnly && covered && k !in noChip
         val mayMove = free && (urgent || since >= MOVE_MS || (actual.aidx && s.heat >= 3 && since >= HOT_MOVE_MS))
         urgent = false
-        val d = brain.decide(actual, s, rules.copy(aidxPossible = covered && !chipOnly, chipPossible = free, decoderFixed = !mayMove))
+        val d = brain.decide(actual, s, rules.copy(aidxPossible = covered && !chipOnly, chipPossible = free || order == DecoderOrder.MIX && !actual.aidx, decoderFixed = !mayMove))
         val move = mayMove && d.plan.aidx != actual.aidx
         if (move) { aidx[k] = d.plan.aidx; movedAt = nowMs }
         val text = "Brain: ${d.plan.label}, ${d.reason}"

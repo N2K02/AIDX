@@ -142,7 +142,7 @@ private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
 
 @Composable
 private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
-    if (!ui.aidx) Text("The video chip is decoding. Colours need AIDX's decoder; in automatic mode it takes over when you change one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!ui.aidx) Text("The video chip is decoding. Colours need AIDX's decoder, which is too slow for the heaviest videos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
     Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
     Switcher("AI colour", "Repairs pale pictures, dull colours and colour casts scene by scene, and learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }

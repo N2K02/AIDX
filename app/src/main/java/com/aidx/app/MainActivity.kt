@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppLog.repeat(AppSettings(this).plays)
         recent.value = RecentVideos(this).load()
         LiveUpdater.onResume(this)
     }
@@ -249,13 +250,16 @@ private fun PlaybackPage(settings: AppSettings) {
 private fun DecoderPage(settings: AppSettings) {
     var order by remember { mutableStateOf(settings.order) }
     var goal by remember { mutableStateOf(settings.goal) }
-    Choice("AIDX first", "AIDX decodes every video it can, however heavy, and shares the work between CPU, GPU and NPU", order == DecoderOrder.AIDX_FIRST) {
+    Choice("AIDX + video chip", "AIDX decodes everything this phone can keep up with. The video chip helps with videos that are too heavy.", order == DecoderOrder.MIX) {
+        order = DecoderOrder.MIX; settings.order = order
+    }
+    Choice("AIDX only", "AIDX decodes every video it can, however heavy, and shares the work between CPU, GPU and NPU", order == DecoderOrder.AIDX_FIRST) {
         order = DecoderOrder.AIDX_FIRST; settings.order = order
     }
-    Choice("AIDX or video chip", "Measures what each costs on this phone and picks the better one, before and during a video", order == DecoderOrder.AUTOMATIC) {
+    Choice("Save power", "Measures what AIDX and the video chip cost on this phone and picks the better one, before and during a video", order == DecoderOrder.AUTOMATIC) {
         order = DecoderOrder.AUTOMATIC; settings.order = order
     }
-    Choice("Android first", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
+    Choice("Video chip only", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
         order = DecoderOrder.ANDROID_FIRST; settings.order = order
     }
     HorizontalDivider()

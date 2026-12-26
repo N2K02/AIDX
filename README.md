@@ -12,7 +12,7 @@ A scheduler decides again at every frame. The NPU hands over to the GPU when it 
 
 The decoder has its own controller. It measures the processor time each picture costs and gives the video that many threads. If pictures still run late it uses every allowed core, and only then saves work: first the smoothing of pictures nothing else refers to, then those pictures themselves. Full quality returns when there is time to spare. A small model learns, video by video, how much work a picture is from its compressed size. The next pictures are already in memory, so a heavy scene gets its cores before it arrives.
 
-Above it sits the **brain**, which learns on the phone. It knows five plans: CPU with NPU detail, CPU with NPU sharpening, CPU with GPU sharpening, CPU alone, and the video chip. For each it keeps a small regression model (a weight vector and an uncertainty matrix) of battery current and late pictures against resolution, frame rate, heat and screen brightness. Every steady 20 seconds of playback off the charger corrects the model. The plan with the best mix of power, smoothness and picture wins, with a margin so near-equal plans do not flicker. With **AIDX or video chip** selected it also picks the decoder before the first picture and may move it later without rebuilding the player, at most every five minutes, sooner when the phone is hot. The decoding step itself can only run on the CPU (AIDX) or the video chip; the GPU and NPU do the picture work around it. Nothing it learns leaves the phone.
+Above it sits the **brain**, which learns on the phone. It knows five plans: CPU with NPU detail, CPU with NPU sharpening, CPU with GPU sharpening, CPU alone, and the video chip. For each it keeps a small regression model (a weight vector and an uncertainty matrix) of battery current and late pictures against resolution, frame rate, heat and screen brightness. Every steady 20 seconds of playback off the charger corrects the model. The plan with the best mix of power, smoothness and picture wins, with a margin so near-equal plans do not flicker. With **Save power** selected it also picks the decoder before the first picture and may move it later without rebuilding the player, at most every five minutes, sooner when the phone is hot. The decoding step itself can only run on the CPU (AIDX) or the video chip; the GPU and NPU do the picture work around it. Nothing it learns leaves the phone.
 
 ## Autopilot
 
@@ -42,9 +42,14 @@ What the user changes by hand stays that way for the rest of the video.
 
 Interlaced video is repaired on the GPU, only where something moved between the two fields.
 
-Protected video (DRM) and rare studio formats (H.265 range-extension and screen-content tools, VP9 with 4:2:2 or 4:4:4 colour, separate colour planes) play through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. A video is never handed over for being heavy, unless **AIDX or video chip** is selected. The live figures over the video always name the decoder and processors really in use.
+Protected video (DRM) and rare studio formats (H.265 range-extension and screen-content tools, VP9 with 4:2:2 or 4:4:4 colour, separate colour planes) play through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. 
 
-AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX first (the default), AIDX or video chip, and Android first.
+### Sharing with the video chip
+
+**AIDX + video chip** is the default. AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy, such as AV1 in 4K at 60 pictures a second. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it. Sharpening, colours and cutting off black bars only work while AIDX decodes.
+ The live figures over the video always name the decoder and processors really in use.
+
+AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX + video chip (the default), AIDX only, Save power, and Video chip only.
 
 ## What makes it different
 

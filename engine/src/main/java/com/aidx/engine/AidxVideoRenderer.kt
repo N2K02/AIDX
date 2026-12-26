@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.DecoderVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -51,7 +52,7 @@ class AidxVideoRenderer(
                 format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null -> C.FORMAT_UNSUPPORTED_DRM
                 uncovered(codec, format) != null -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 // Android's renderer is next in line, so refusing here hands the video to the video chip.
-                !tuning.accepts(format.width, format.height, format.frameRate) -> C.FORMAT_UNSUPPORTED_SUBTYPE
+                !tuning.accepts(Tuning.Ask(codec, format.width, format.height, format.frameRate, format.bitrate) { chipCan(format) }) -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 else -> return RendererCapabilities.create(C.FORMAT_HANDLED, ADAPTIVE_NOT_SEAMLESS, TUNNELING_NOT_SUPPORTED)
             },
         )
@@ -125,6 +126,11 @@ class AidxVideoRenderer(
     }
 
     companion object {
+        /** The phone has a video chip for this format, size and speed. Software decoders would not help. */
+        private fun chipCan(format: Format): Boolean = runCatching {
+            MediaCodecUtil.getDecoderInfos(checkNotNull(format.sampleMimeType), false, false).any { it.hardwareAccelerated && it.isFormatSupported(format) }
+        }.getOrDefault(false)
+
         internal fun codecOf(mime: String?): Int? = when (mime) {
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
             MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC

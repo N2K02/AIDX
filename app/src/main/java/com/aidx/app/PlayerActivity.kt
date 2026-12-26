@@ -64,6 +64,9 @@ import com.aidx.engine.Experience
 import com.aidx.engine.Taste
 import com.aidx.engine.NpuTask
 import com.aidx.engine.DecoderOrder
+import com.aidx.engine.Effort
+import com.aidx.engine.LagWatch
+import com.aidx.engine.Mix
 import com.aidx.engine.BatteryReading
 import com.aidx.engine.Brain
 import com.aidx.engine.EngineStats
@@ -123,7 +126,8 @@ class PlayerActivity : ComponentActivity() {
     private var visible = false
     private val memory = TrackMemory()
     private val brain = Brain()
-    private val pilot = Pilot(brain)
+    private val mix = Mix()
+    private val pilot = Pilot(brain, mix = mix, costs = tuning.costs, threads = Processors.maxThreads(Runtime.getRuntime().availableProcessors()))
     private val taste = Taste()
     private val experience = Experience()
     private val autopilot = Autopilot(experience)
@@ -178,7 +182,8 @@ class PlayerActivity : ComponentActivity() {
         taste.load(settings.taste)
         experience.load(settings.experience)
         ui.autopilot = settings.autopilot
-        tuning.accepts = pilot::accepts
+        mix.load(settings.mix)
+        tuning.accepts = { pilot.accepts(it) }
         models = SpeechModels(this)
         ui.preset = settings.preset
         ui.showStats = settings.showStats
@@ -228,7 +233,9 @@ class PlayerActivity : ComponentActivity() {
         ui.bookmarks = marks.bookmarks(v.uri)
         ui.positionMs = positionMs
         ui.durationMs = 0
+        report()
         freshColours()
+        playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; lag.reset()
         autopilot.newVideo()
         obey(Autopilot.Orders())
         ownSubtitles = false
@@ -252,6 +259,8 @@ class PlayerActivity : ComponentActivity() {
         settings.brain = brain.save()
         settings.costs = tuning.costs.save()
         settings.experience = experience.save()
+        settings.mix = mix.save()
+        report()
         learnTaste()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
@@ -343,6 +352,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            lag.reset()
             if (old.mediaItemIndex == new.mediaItemIndex) return
             save(old.mediaItemIndex, old.positionMs, lengthMs)
             index = new.mediaItemIndex
@@ -357,6 +367,9 @@ class PlayerActivity : ComponentActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; updatePip() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             ui.buffering = playbackState == Player.STATE_BUFFERING
+            val now = SystemClock.elapsedRealtime()
+            if (playbackState == Player.STATE_BUFFERING) { stallAt = now; lag.reset() }
+            else if (stallAt > 0) { stalls++; stalledMs += now - stallAt; stallAt = 0 }
             if (playbackState == Player.STATE_ENDED) ui.touch()
         }
         override fun onTracksChanged(tracks: Tracks) {
@@ -474,13 +487,55 @@ class PlayerActivity : ComponentActivity() {
         if (ui.panel == Panel.NONE) learnTaste()
         if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
+        if (ticks % 40 == 0 && p.isPlaying) report(p, shown, dropped)
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
-        if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
+        if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); lag.reset(); return }
+        share(p, now, shown.toLong(), dropped.toLong())
         if (ui.aidx && settings.order == DecoderOrder.AUTOMATIC && EngineStats.ease == 2 && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
     }
+
+    // ---- AIDX and the video chip share the videos
+    /** Hands the video to the chip without a word as soon as AIDX cannot keep up. */
+    private fun share(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
+        val f = p.videoFormat ?: return
+        if (settings.order != DecoderOrder.MIX || decoder.isEmpty()) return
+        if (!ui.aidx) {
+            if (!toldMix && pilot.gaveToChip(f.width, f.height, f.frameRate)) { toldMix = true; autopilot.tell(now, "Video chip decodes this heavy video") }
+            return
+        }
+        val need = EngineStats.workMs * Effort.SPARE / Processors.frameMs(realFps(f.frameRate))
+        if (lag.lagging(now, need, Processors.maxThreads(Runtime.getRuntime().availableProcessors()), EngineStats.ease, EngineStats.ready, shown, dropped)) {
+            report(p, shown.toInt(), dropped.toInt()) // keeps what AIDX managed
+            if (!pilot.lags(f.width, f.height, f.frameRate)) { lag.reset(); return }
+            toldMix = true
+            autopilot.tell(now, "Video chip took over, too heavy for the processor")
+            EngineStats.event(now, "Mix: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
+            playId++ // the chip's figures get their own line
+            p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
+            lag.reset(); policy.reset()
+        } else if (lag.smooth) pilot.runsWell(f.width, f.height, f.frameRate)
+    }
+    private val lag = LagWatch()
+    private var toldMix = false
+
+    /** One line of figures per playback, kept so that a problem can still be examined later. */
+    private fun report(p: ExoPlayer? = null, shown: Int = 0, dropped: Int = 0) {
+        val f = p?.videoFormat
+        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms".format(
+            java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, EngineStats.workMs, EngineStats.threads,
+            EngineStats.ease, EngineStats.ready, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration)
+        if (lastPlay.isEmpty()) return
+        settings.plays = PlayBook.add(settings.plays, playId, lastPlay)
+        if (p == null) lastPlay = ""
+    }
+    private var lastPlay = ""
+    private var playId = 0L
+    private var stalls = 0
+    private var stalledMs = 0L
+    private var stallAt = 0L
 
     private fun threadStats(): List<String> = runCatching {
         java.io.File("/proc/self/task").listFiles().orEmpty().mapNotNull { runCatching { java.io.File(it, "stat").readText() }.getOrNull() }
@@ -606,7 +661,7 @@ class PlayerActivity : ComponentActivity() {
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
         if (changed) {
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx && settings.order == DecoderOrder.AUTOMATIC) moveToChip(R.string.switched_battery)
+            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx && settings.order in listOf(DecoderOrder.AUTOMATIC, DecoderOrder.MIX)) moveToChip(R.string.switched_battery)
         }
     }
 

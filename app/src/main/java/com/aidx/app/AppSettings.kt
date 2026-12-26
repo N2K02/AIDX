@@ -14,8 +14,18 @@ internal class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aidx_settings", Context.MODE_PRIVATE)
 
     var order: DecoderOrder
-        get() = parseEnum(prefs.getString("order", null), DecoderOrder.AIDX_FIRST)
-        set(v) = prefs.edit().putString("order", v.name).apply()
+        get() = prefs.getString("order2", null)?.let { parseEnum(it, DecoderOrder.MIX) }
+            // Before the mix existed "AIDX first" was the default, so it was not always a choice.
+            ?: parseEnum(prefs.getString("order", null), DecoderOrder.MIX).let { if (it == DecoderOrder.AIDX_FIRST) DecoderOrder.MIX else it }
+        set(v) = prefs.edit().putString("order2", v.name).apply()
+    /** Which kinds of video AIDX can keep up with on this phone. */
+    var mix: String
+        get() = prefs.getString("mix", null).orEmpty()
+        set(v) = prefs.edit().putString("mix", v).apply()
+    /** Figures of the last few playbacks for finding problems. No names, no addresses. */
+    var plays: String
+        get() = prefs.getString("plays", null).orEmpty()
+        set(v) = prefs.edit().putString("plays", v).apply()
     var goal: Goal
         get() = parseEnum(prefs.getString("goal", null), Goal.BALANCED)
         set(v) = prefs.edit().putString("goal", v.name).apply()

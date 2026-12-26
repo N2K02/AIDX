@@ -149,6 +149,9 @@ class Autopilot(private val experience: Experience = Experience()) {
     /** Newest first. */
     @Synchronized fun notes(): List<Note> = notes.toList()
 
+    /** Something another part of AIDX decided. */
+    @Synchronized fun tell(nowMs: Long, text: String) = note(nowMs, text, Outcome.DONE)
+
     @Synchronized fun newVideo() {
         if (subtitled) experience.learn(SUBTITLES, true) // nobody switched them off
         subtitled = false

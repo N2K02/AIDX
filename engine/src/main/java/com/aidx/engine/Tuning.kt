@@ -75,7 +75,9 @@ class Tuning {
     @Volatile var planned: EnhanceStage? = null
     @Volatile var plannedWhy = ""
     /** Asked before AIDX takes a video it could decode. Called on the playback thread. */
-    @Volatile var accepts: (width: Int, height: Int, fps: Float) -> Boolean = { _, _, _ -> true }
+    @Volatile var accepts: (Ask) -> Boolean = { true }
+    /** A video track AIDX could decode. [chip]: the phone's video chip can decode it as well. */
+    class Ask(val codec: Int, val width: Int, val height: Int, val fps: Float, val bitrate: Int, chipCan: () -> Boolean) { val chip by lazy(chipCan) }
     /** Positive: sound is heard later. */
     @Volatile var audioDelayMs = 0
     /** Positive: subtitles appear later. */
