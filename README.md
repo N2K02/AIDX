@@ -1,0 +1,47 @@
+# AIDX
+
+An Android video player with its **own video decoders**, written from scratch in C++, and a pipeline that spreads the work over the phone's processors.
+
+| Processor | Work |
+| --- | --- |
+| CPU | Reads the bitstream while a second stage rebuilds the previous picture, with its rows spread over several cores |
+| GPU | Colour conversion, high-quality scaling, sharpening (OpenGL ES 3) |
+| NPU | Sharpening through AIDX's own small NNAPI runtime, used only while it keeps up with the video |
+
+## What AIDX decodes itself
+
+- **H.264**: Baseline (without FMO/ASO), Main and High, 8-bit 4:2:0, progressive
+- **Motion JPEG**: baseline, 4:2:0, 4:2:2 and 4:4:4
+
+Everything else (HEVC, VP9, AV1, interlaced, 10-bit, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, or drops too many frames, playback moves to Android's decoder at the same position. The live figures over the video always name the decoder and processors really in use.
+
+AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. Choose **Settings > Decoder > Android first** for long viewing.
+
+## Layout
+
+- `core/`: the decoders, plain C++17, no dependencies
+- `engine/`: Android library with the native bridge, GPU stage, NPU runtime and Media3 renderer
+- `app/`: the player, using the shared N2K02 theme and updater
+
+## Checks
+
+```
+cmake -S core -B build/core -G Ninja && cmake --build build/core
+ctest --test-dir build/core                                  # NPU runtime, simulated device
+python3 core/tests/conformance.py build/core/aidx_cli        # byte-for-byte against FFmpeg
+core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
+./gradlew :engine:testDebugUnitTest                          # no secrets needed
+```
+
+FFmpeg is used only by the tests, never by the app.
+
+## Releases
+
+Pull requests publish `AIDX <version>-experimental.<n>`; pushes to `main` publish the stable version, starting at 1.0. The repository needs two Actions secrets, `SIGNING_PASSPHRASE` and `N2K02_PACKAGES_TOKEN`.
+
+## Limits
+
+- The NPU path uses NNAPI, which Android has deprecated. When it is missing or refuses the filter, the GPU does the work.
+- H.264 may be covered by patents in some countries; no patent review was done.
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for the source of the CABAC constant tables.
