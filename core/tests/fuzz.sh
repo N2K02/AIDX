@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Decode damaged files under address, undefined-behaviour and thread checkers. Usage: fuzz.sh [seeds]
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+build() { g++ -std=c++17 -g -O1 "$@" -I"$here/src" "$here"/src/*.cpp "$here/tests/aidx_cli.cpp" -pthread; }
+build -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$t/asan"
+build -fsanitize=thread -o "$t/tsan"
+clip() { ffmpeg -v error -y -f lavfi -i testsrc2=s=176x144:r=25:d=1.6 "${@:2}" "$t/$1"; }
+clip a -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx264 -x264-params log=-1:bframes=3:ref=4:slices=2:keyint=15 -f h264
+clip b -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx264 -x264-params log=-1:bframes=2:cabac=0:keyint=15:direct=temporal -f h264
+clip c -pix_fmt yuvj422p -c:v mjpeg -f mjpeg
+for s in $(seq 1 "${1:-60}"); do
+  for x in "h264 a" "h264 b" "mjpeg c"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
+done
+"$t/tsan" h264 "$t/a" -t 4
+echo "fuzz passed"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three processing lanes merging into a play symbol. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+<path android:fillColor="#4FC3F7" android:pathData="M28,36h16v6h-16z"/>
+<path android:fillColor="#81C784" android:pathData="M24,51h20v6h-20z"/>
+<path android:fillColor="#FFB74D" android:pathData="M28,66h16v6h-16z"/>
+<path android:fillColor="#FFFFFF" android:pathData="M50,32 L84,54 L50,76 Z"/>
+</vector>

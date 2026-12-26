@@ -1,0 +1,39 @@
+package com.aidx.app
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Source-level guard for the shared N2K02 layout: header, navigation, Quit, Settings order, no Logs page. */
+class UiContractTest {
+    private fun src(p: String) = listOf(File(p), File("../$p")).first { it.isFile }.readText()
+    private val main = src("app/src/main/java/com/aidx/app/MainActivity.kt")
+
+    @Test fun headerHasPageOnTheLeftAndAppOnTheRight() {
+        val header = main.substringAfter("topBar = {").substringBefore("bottomBar = {")
+        assertTrue(header.indexOf("Text(page.title") in 0 until header.indexOf("Text(\"AIDX\""))
+        assertTrue(header.contains("N2K02AppIcon"))
+        assertFalse("No double title", header.contains("N2K02UpdateTitle("))
+        assertEquals(2, header.split("Text(").size - 1)
+    }
+
+    @Test fun quitFollowsSettingsAndStopsOwnWork() {
+        val home = main.indexOf("label = { Text(\"Home\") }")
+        val settings = main.indexOf("label = { Text(\"Settings\") }")
+        val quit = main.indexOf("label = { Text(\"Quit\") }")
+        assertTrue(home in 0 until settings && settings < quit)
+        assertTrue(main.contains("LiveUpdater.controller.cancel()") && main.contains("finishAndRemoveTask()"))
+    }
+
+    @Test fun updatesComeLastAfterADivider() {
+        val menu = main.substringAfter("Screen.SETTINGS -> {").substringBefore("Screen.DECODER -> DecoderPage")
+        assertTrue(menu.indexOf("HorizontalDivider(") in 0 until menu.indexOf("\"About & updates\""))
+    }
+
+    @Test fun noLogsPageAndNoStoredLogs() {
+        assertFalse(main.contains("LOGS"))
+        assertFalse(src("app/src/main/java/com/aidx/app/AppLog.kt").contains("appendText("))
+    }
+}

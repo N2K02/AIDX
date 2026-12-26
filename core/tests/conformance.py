@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Encode clips with many H.264 tools, decode with AIDX, compare byte for byte with FFmpeg."""
+import hashlib, os, subprocess, sys, tempfile
+CLI = sys.argv[1]
+SRC = ["-f", "lavfi", "-i", "testsrc2=s={s}:r=25:d={d},noise=alls=12:allf=t,rotate=0.05*t"]
+C = {  # name: (size, seconds, x264 params, extra ffmpeg args)
+ "intra_cavlc": ("176x144", .4, "keyint=1:cabac=0:8x8dct=0", ["-profile:v", "baseline"]),
+ "intra_cabac": ("176x144", .4, "keyint=1:8x8dct=0", ["-profile:v", "main"]),
+ "intra_8x8": ("176x144", .4, "keyint=1:8x8dct=1:partitions=all", []),
+ "intra_8x8_cavlc": ("176x144", .4, "keyint=1:8x8dct=1:cabac=0:partitions=all", []),
+ "baseline_p": ("176x144", 2, "bframes=0:ref=4:partitions=all", ["-profile:v", "baseline"]),
+ "main_p": ("352x288", 2, "bframes=0:ref=3:partitions=all:8x8dct=0:weightp=0", ["-profile:v", "main"]),
+ "weightp": ("352x288", 2, "bframes=0:ref=5:weightp=2", ["-vf", "fade=in:0:40"]),
+ "b_spatial": ("352x288", 2, "bframes=3:direct=spatial:weightb=0:partitions=all", []),
+ "b_temporal": ("352x288", 2, "bframes=3:direct=temporal:weightb=0:partitions=all", []),
+ "b_weighted": ("352x288", 2, "bframes=5:b-adapt=0:direct=auto:weightb=1:ref=6:b-pyramid=normal", []),
+ "b_cavlc": ("352x288", 2, "bframes=3:cabac=0:weightb=1:partitions=all", []),
+ "slices": ("352x288", 2, "slices=5:bframes=2", []),
+ "slice_maxsize": ("352x288", 1, "slice-max-size=600:bframes=2", []),
+ "constrained_intra": ("352x288", 2, "constrained-intra=1:bframes=2", []),
+ "jvt_matrix": ("352x288", 1, "cqm=jvt:bframes=2", []),
+ "low_qp": ("176x144", 1, "qp=1:bframes=2", []),
+ "high_qp": ("352x288", 1, "qp=48:bframes=2", []),
+ "chroma_offset": ("352x288", 1, "chroma-qp-offset=-8:bframes=2", []),
+ "deblock_offset": ("352x288", 1, "deblock=3,-3:bframes=2", []),
+ "no_deblock": ("352x288", 1, "no-deblock=1:bframes=2", []),
+ "cropped": ("350x270", 1, "bframes=2", []),
+ "intra_refresh": ("352x288", 2, "intra-refresh=1:keyint=20:bframes=0", []),
+ "slow_everything": ("640x360", 2, "ref=16:bframes=8:me=umh:subme=10:trellis=2:partitions=all:b-pyramid=strict", ["-preset", "veryslow"]),
+ "hd": ("1280x720", 1, "", ["-preset", "medium"]),
+}
+bad = 0
+with tempfile.TemporaryDirectory() as t:
+    for name, (size, dur, params, extra) in C.items():
+        f = f"{t}/{name}.h264"
+        src = [a.format(s=size, d=dur) for a in SRC]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-pix_fmt", "yuv420p", "-c:v", "libx264", *extra, "-x264-params", "log=-1" + (":" + params if params else ""), f], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", f"{t}/ref"], check=True)
+        res = {}
+        for th in (1, 4):
+            r = subprocess.run([CLI, "h264", f, "-o", f"{t}/out", "-t", str(th)], capture_output=True, text=True)
+            a, b = open(f"{t}/ref", "rb").read(), open(f"{t}/out", "rb").read()
+            if r.returncode: res[th] = f"crash {r.returncode}"
+            elif a == b: res[th] = "exact"
+            else:
+                w, h = map(int, size.split("x")); fs = w * h * 3 // 2
+                k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+                res[th] = f"DIFF frame {k // fs} byte {k % fs} (row {k % fs // w} col {k % fs % w}) len {len(a)//fs}/{len(b)//fs}"
+        ok = all(v == "exact" for v in res.values()); bad += not ok
+        print(("ok   " if ok else "FAIL ") + name, "" if ok else res, r.stdout.strip())
+    # Motion JPEG: transforms may round differently, so require very high similarity instead.
+    for fmt in ("yuvj420p", "yuvj422p", "yuvj444p"):
+        f = f"{t}/{fmt}.mjpeg"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=322x242:r=25:d=0.4", "-pix_fmt", fmt, "-c:v", "mjpeg", "-q:v", "3", f], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-vf", "scale=out_range=tv:flags=area", "-f", "rawvideo", "-pix_fmt", "yuv420p", f"{t}/ref"], check=True)
+        r = subprocess.run([CLI, "mjpeg", f, "-o", f"{t}/out"], capture_output=True, text=True)
+        a, b = open(f"{t}/ref", "rb").read(), open(f"{t}/out", "rb").read()
+        mean = sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+        ok = len(a) == len(b) and len(a) > 0 and mean < 1.0; bad += not ok
+        print("ok   " if ok else "FAIL ", "mjpeg", fmt, f"mean error {mean:.3f}", r.stdout.strip(), len(a), len(b))
+print("failures:", bad)
+sys.exit(bad > 0)

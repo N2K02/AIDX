@@ -1,0 +1,31 @@
+// AIDX GPU stage: uploads decoded planes and does colour conversion, scaling and sharpening in a shader.
+#pragma once
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <string>
+#include "aidx.h"
+
+namespace aidx {
+
+// All calls must come from the playback thread.
+class Gpu {
+ public:
+  ~Gpu() { release(); }
+  bool draw(const Frame& f, EGLNativeWindowType window, float sharpen);
+  void release();  // also frees the surface for another decoder
+  const std::string& error() const { return err_; }
+
+ private:
+  bool fail(const char* w) { err_ = w; release(); return false; }
+  bool setup();
+  EGLDisplay dpy_ = EGL_NO_DISPLAY;
+  EGLContext ctx_ = EGL_NO_CONTEXT;
+  EGLSurface surf_ = EGL_NO_SURFACE;
+  EGLConfig cfg_ = nullptr;
+  EGLNativeWindowType win_ = 0;
+  GLuint prog_ = 0, tex_[3] = {}, vao_ = 0;
+  int w_ = 0, h_ = 0;
+  std::string err_;
+};
+
+}  // namespace aidx

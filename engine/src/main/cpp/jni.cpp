@@ -1,0 +1,100 @@
+// Bridge between com.aidx.engine.AidxNative and the C++ core.
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <chrono>
+#include <mutex>
+#include "aidx.h"
+#include "gpu.h"
+#include "npu.h"
+
+using namespace aidx;
+
+namespace {
+struct Screen { Gpu gpu; ANativeWindow* win = nullptr; };
+struct NpuStage { std::unique_ptr<Npu> npu; std::vector<std::shared_ptr<std::vector<uint8_t>>> pool; };
+template <class T> T* as(jlong h) { return reinterpret_cast<T*>(h); }
+jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str()); }
+}  // namespace
+
+#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_AidxNative_##name
+
+FN(jlong, create)(JNIEnv* e, jobject, jint codec, jint threads, jbyteArray config) {
+  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : Codec::kH264, threads);
+  if (config) {
+    jsize n = e->GetArrayLength(config);
+    std::vector<uint8_t> c(n);
+    e->GetByteArrayRegion(config, 0, n, reinterpret_cast<jbyte*>(c.data()));
+    d->configure(c.data(), c.size());
+  }
+  return reinterpret_cast<jlong>(d.release());
+}
+FN(void, destroy)(JNIEnv*, jobject, jlong h) { delete as<VideoDecoder>(h); }
+FN(jboolean, decode)(JNIEnv* e, jobject, jlong h, jobject buf, jint offset, jint size, jlong pts) {
+  auto* p = static_cast<uint8_t*>(e->GetDirectBufferAddress(buf));
+  jlong cap = e->GetDirectBufferCapacity(buf);
+  if (!p || offset < 0 || size < 0 || (jlong)offset + size > cap) return JNI_FALSE;
+  return as<VideoDecoder>(h)->decode(p + offset, size, pts);
+}
+FN(void, drain)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->drain(); }
+FN(void, flush)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->flush(); }
+FN(jstring, error)(JNIEnv* e, jobject, jlong h) { return str(e, as<VideoDecoder>(h)->error()); }
+// out: width, height, pts, corrupt. Returns a frame handle, or 0 when nothing is ready.
+FN(jlong, next)(JNIEnv* e, jobject, jlong h, jlongArray out) {
+  auto f = std::make_unique<Frame>();
+  if (!as<VideoDecoder>(h)->next(f.get())) return 0;
+  jlong v[4] = {f->width, f->height, f->pts, f->corrupt};
+  e->SetLongArrayRegion(out, 0, 4, v);
+  return reinterpret_cast<jlong>(f.release());
+}
+FN(void, freeFrame)(JNIEnv*, jobject, jlong f) { delete as<Frame>(f); }
+// Null when the stream is covered, otherwise the reason.
+FN(jstring, probeH264)(JNIEnv* e, jobject, jbyteArray config) {
+  jsize n = e->GetArrayLength(config);
+  std::vector<uint8_t> c(n);
+  e->GetByteArrayRegion(config, 0, n, reinterpret_cast<jbyte*>(c.data()));
+  Support s = probeH264(c.data(), c.size());
+  return s.ok ? nullptr : str(e, s.reason);
+}
+
+FN(jlong, screenCreate)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new Screen); }
+FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
+  auto* s = as<Screen>(h);
+  s->gpu.release();
+  if (s->win) ANativeWindow_release(s->win);
+  delete s;
+}
+FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen) {
+  auto* s = as<Screen>(h);
+  ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
+  if (!w) return str(e, "no screen surface");
+  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen);
+  if (s->win) ANativeWindow_release(s->win);  // kept until the next frame so its address stays unique
+  s->win = w;
+  return ok ? nullptr : str(e, s->gpu.error());
+}
+
+FN(jstring, npuName)(JNIEnv* e, jobject) { return str(e, Npu::find()); }
+FN(jlong, npuOpen)(JNIEnv* e, jobject, jint w, jint h, jobjectArray why) {
+  std::string r;
+  auto n = Npu::open(w, h, &r);
+  if (!n) { e->SetObjectArrayElement(why, 0, str(e, r)); return 0; }
+  auto* s = new NpuStage;
+  s->npu = std::move(n);
+  return reinterpret_cast<jlong>(s);
+}
+FN(void, npuClose)(JNIEnv*, jobject, jlong h) { delete as<NpuStage>(h); }
+// Filters the brightness plane in place of the original. Returns milliseconds, or -1 on failure.
+FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
+  auto* s = as<NpuStage>(h);
+  Frame& f = *as<Frame>(frame);
+  if (f.width != s->npu->width() || f.height != s->npu->height()) return -1;
+  std::shared_ptr<std::vector<uint8_t>> out;
+  for (auto& p : s->pool) if (p.use_count() == 1) { out = p; break; }
+  if (!out) { out = std::make_shared<std::vector<uint8_t>>((size_t)f.width * f.height); s->pool.push_back(out); }
+  auto t = std::chrono::steady_clock::now();
+  if (!s->npu->run(f.plane[0], f.stride[0], out->data())) return -1;
+  float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
+  f.plane[0] = out->data(); f.stride[0] = f.width;
+  f.owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(f.owner, out);
+  return ms;
+}
