@@ -15,7 +15,7 @@ import androidx.media3.decoder.VideoDecoderOutputBuffer
  * timestamps, which Media3's SimpleDecoder (one output per input) cannot express.
  */
 internal class AidxDecoder(
-    codec: Int,
+    private val codec: Int,
     private val format: Format,
     config: ByteArray?,
     threads: Int,
@@ -32,6 +32,9 @@ internal class AidxDecoder(
     private val scheduler = StageScheduler(frameMs)
     private val effort = Effort(threads, maxThreads, frameMs)
     private val forecast = Forecast(frameMs)
+    private val chooser = CoreChooser(if (AidxNative.available) AidxNative.fastCores() else 0)
+    private val store = Pace.store(format.width, format.height, (format.colorInfo?.lumaBitdepth ?: 8) > 8)
+    private val boost = AidxNative.boostCreate()
     private var handle = AidxNative.create(codec, maxThreads, config).also { AidxNative.setThreads(it, threads) }
     private var startUs = C.TIME_UNSET
     private var epoch = 0
@@ -52,10 +55,11 @@ internal class AidxDecoder(
     private var npuTask = NpuTask.SHARPEN
     private var nextCheckMs = 0L
 
+    init { EngineStats.video = "${format.sampleMimeType?.substringAfter('/')} ${format.width}x${format.height} at ${Math.round(1000f / frameMs)}" }
     init { repeat(INPUTS) { freeInputs.add(DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)) } }
 
-    private val worker = Thread(::work, "AIDX decoder").apply { priority = Thread.MAX_PRIORITY - 1; start() }
-    private val enhancer = Thread(::enhanceLoop, "AIDX enhance").apply { priority = Thread.MAX_PRIORITY - 1; start() }
+    private val worker = Thread(::work, "AIDX decoder").apply { priority = Thread.MAX_PRIORITY - 1 }
+    private val enhancer = Thread(::enhanceLoop, "AIDX enhance").apply { priority = Thread.MAX_PRIORITY - 1 }
 
     override fun getName() = "AIDX"
 
@@ -121,6 +125,7 @@ internal class AidxDecoder(
         } catch (e: Throwable) {
             synchronized(lock) { failure = e as? DecoderException ?: DecoderException("AIDX decoder stopped", e) }
         } finally {
+            AidxNative.boostDestroy(boost)
             AidxNative.destroy(handle)
             handle = 0L
         }
@@ -131,7 +136,7 @@ internal class AidxDecoder(
         var mine = 0
         var flushNow = false
         synchronized(lock) {
-            while (!released && !flushPending && (inputs.isEmpty() || framesOut >= MAX_FRAMES)) lock.wait()
+            while (!released && !flushPending && (inputs.isEmpty() || framesOut >= store)) lock.wait()
             if (released) return false
             mine = epoch
             flushNow = flushPending
@@ -148,9 +153,11 @@ internal class AidxDecoder(
         } else {
             val data = checkNotNull(buffer.data)
             forecast.fed(data.remaining())
+            fedBytes += data.remaining(); fedPictures++
             val ok = AidxNative.decode(handle, data, data.position(), data.remaining(), buffer.timeUs)
             if (!ok) throw DecoderException("Not covered by AIDX: " + AidxNative.error(handle))
         }
+        hurry()
         collect(mine)
         synchronized(lock) {
             if (mine == epoch && end) { enhancing.addLast(Item(0L, LongArray(5), mine, takeSkipped())); lock.notifyAll() }
@@ -194,6 +201,20 @@ internal class AidxDecoder(
             forecast.measured(pictures.toInt(), ms)
             EngineStats.workMs = if (EngineStats.workMs == 0f) ms else EngineStats.workMs * 0.8f + ms * 0.2f
             seenNanos = spent[0]; seenPictures = spent[1]
+            AidxNative.pace(handle, stages)
+            EngineStats.readMs = (stages[0] - seenRead) / 1e6f / pictures
+            EngineStats.drawMs = (stages[1] - seenDraw) / 1e6f / pictures
+            seenRead = stages[0]; seenDraw = stages[1]
+            // Pictures handed in lately are about the ones that were just finished.
+            val lately = if (fedPictures == 0) 0f else fedBytes.toFloat() / fedPictures
+            usual = if (usual == 0f) lately else usual * 0.9f + lately * 0.1f
+            fedBytes = 0; fedPictures = 0
+            if (chooser.update(effort.threads >= CoreChooser.HEAVY && !effort.catching, maxOf(EngineStats.readMs, EngineStats.drawMs), if (usual > 0f) 0.5f + 0.5f * lately / usual else 1f, tuning.thermal)) {
+                EngineStats.placement = chooser.placement
+                applyThreads()
+                EngineStats.event(now, "Cores: ${chooser.placement.label}: ${chooser.reason}")
+            }
+            if (++measured % 8 == 0 && tuning.thermal < 3 && effort.ease == 0) tuning.costs.learn(codec, format.width, format.height, usual, EngineStats.workMs)
         }
         if (first) return
         val early = synchronized(lock) { dropping.also { dropping = false } }
@@ -203,18 +224,46 @@ internal class AidxDecoder(
         synchronized(lock) { ready = outputs.size + enhancing.size; coming = inputs.mapNotNull { if (it.isEndOfStream) null else it.data?.remaining() } }
         val expected = forecast.next(coming, EngineStats.workMs)
         EngineStats.expectedMs = expected
-        if (!effort.update(ready, MAX_FRAMES, coming.size, expected, tuning.thermal)) return
+        if (!effort.update(ready, store, coming.size, expected, tuning.thermal, EngineStats.readMs > frameMs * 0.95f)) return
         tell(now)
     }
     private fun tell(now: Long) {
-        AidxNative.setThreads(handle, effort.threads)
+        applyThreads()
         AidxNative.setEase(handle, effort.ease)
         EngineStats.threads = effort.threads
         EngineStats.ease = effort.ease
         val saving = arrayOf("", ", no smoothing on side pictures", ", side pictures left out")[effort.ease]
         EngineStats.event(now, "CPU: ${effort.threads} threads$saving: ${effort.reason}")
     }
+    /** On fast cores only, more threads than cores would just take turns. */
+    private fun applyThreads() {
+        val few = chooser.placement == Placement.ALL_FAST
+        AidxNative.setThreads(handle, if (few) effort.threads.coerceAtMost(AidxNative.fastCores() + 1) else effort.threads)
+    }
+
+    /** After every piece of video: lets Android choose the clock speed before pictures run late. */
+    private fun hurry() {
+        AidxNative.work(handle, spent)
+        val pictures = spent[1] - hintPictures
+        if (pictures <= 0) return
+        AidxNative.pace(handle, stages)
+        val actual = maxOf(stages[0] - hintRead, stages[1] - hintDraw) / pictures
+        hintPictures = spent[1]; hintRead = stages[0]; hintDraw = stages[1]
+        val ready = synchronized(lock) { outputs.size + enhancing.size }
+        val target = Pace.targetMs(frameMs, ready, store, tuning.thermal)
+        AidxNative.boost(boost, handle, chooser.placement.ordinal, (target * 1e6f).toLong(), actual)
+    }
     private val spent = LongArray(2)
+    private val stages = LongArray(2)
+    private var seenRead = 0L
+    private var seenDraw = 0L
+    private var hintPictures = 0L
+    private var hintRead = 0L
+    private var hintDraw = 0L
+    private var fedBytes = 0
+    private var fedPictures = 0
+    private var usual = 0f
+    private var measured = 0
     private var seenNanos = 0L
     private var seenPictures = 0L
     private var nextBalanceMs = 0L
@@ -306,9 +355,11 @@ internal class AidxDecoder(
         }
     }
 
+    // Last, so the threads never see a field that is not set yet.
+    init { worker.start(); enhancer.start() }
+
     private companion object {
         val JOBS = NpuJobs()
         const val INPUTS = 8
-        const val MAX_FRAMES = 10
     }
 }

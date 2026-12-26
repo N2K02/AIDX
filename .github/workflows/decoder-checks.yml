@@ -19,7 +19,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build
       - name: Build core
         run: cmake -S core -B build/core -G Ninja && cmake --build build/core
-      - name: NPU runtime against a simulated device
+      - name: NPU runtime against a simulated device, and the choice of cores
         run: ctest --test-dir build/core --output-on-failure
       - name: Byte-for-byte comparison with FFmpeg
         run: python3 core/tests/conformance.py build/core/aidx_cli && python3 core/tests/fields.py build/core/aidx_cli
@@ -29,6 +29,8 @@ jobs:
         run: python3 core/tests/vp9.py build/core/aidx_cli
       - name: Byte-for-byte comparison of AV1
         run: python3 core/tests/av1.py build/core/aidx_cli
+      - name: Public clips in every format, exact and faster than they play
+        run: python3 core/tests/links.py build/core/aidx_cli
       - name: Screen shader on a software GPU
         run: |
           sudo apt-get install -y -qq libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libgles-dev libegl-dev

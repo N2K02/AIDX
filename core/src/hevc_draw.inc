@@ -187,9 +187,13 @@ class Drawer {
       };
       auto run = [&](int y, int from, int to) {
         const P* q = r + y * st; P* z = d + y * st;
+        // Written with masks instead of a table, so eight or sixteen samples are done at once.
+        const int16_t t0 = t[0], t1 = t[1], t3 = t[3], t4 = t[4], most = top;
         for (int x = from; x < to; x++) {
-          const int v = q[x], u = q[x + step], l = q[x - step];
-          z[x] = clip3(0, top, v + t[2 + (v > u) - (v < u) + (v > l) - (v < l)]);
+          const int16_t v = q[x], u = q[x + step], l = q[x - step];
+          const int16_t k = (int16_t)((v > u) - (v < u) + (v > l) - (v < l));
+          int16_t o = (int16_t)(v + ((k == -2 ? t0 : 0) + (k == -1 ? t1 : 0) + (k == 1 ? t3 : 0) + (k == 2 ? t4 : 0)));
+          o = o < 0 ? 0 : o; z[x] = o > most ? most : o;
         }
       };
       for (int y = 0; y < h; y++) {

@@ -1,5 +1,6 @@
   // ---- Stage 3: macroblock records -> pixels (included inside class H264)
   void reconLoop() {
+    crew_.join(false);
     for (;;) {
       PicP p;
       {
@@ -8,11 +9,13 @@
         if (jobs_.empty()) return;
         p = jobs_.front()->pic;
       }
+      const uint64_t began = wallNanos();
       int w = p->px->stride[0] / 16, h = (int)p->mb.size() / w;
       pool_.wavefront(w, h, [&](int x, int y) { reconMb(*p, w, x, y); });
       bool filter = false;
       for (auto& s : p->slices) filter |= s.deblock != 1;
       if (filter && !p->light) pool_.wavefront(w, h, [&](int x, int y) { deblockMb(*p, w, x, y); });
+      drawWall_ += wallNanos() - began;
       {
         std::lock_guard<std::mutex> l(m_);
         for (auto& s : p->slices) { s.list[0].clear(); s.list[1].clear(); s.hold.reset(); }

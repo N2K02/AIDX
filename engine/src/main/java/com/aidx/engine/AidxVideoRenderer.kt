@@ -57,10 +57,15 @@ class AidxVideoRenderer(
     ): Decoder<DecoderInputBuffer, out VideoDecoderOutputBuffer, out DecoderException> {
         val codec = codecOf(format.sampleMimeType) ?: throw DecoderException("Unexpected format")
         uncovered(codec, format)?.let { throw DecoderException("Not covered by AIDX: $it") }
-        val threads = Processors.decoderThreads(Runtime.getRuntime().availableProcessors(), format.width, format.height, format.frameRate)
+        val cores = Runtime.getRuntime().availableProcessors()
+        val most = Processors.maxThreads(cores)
+        val frameMs = Processors.frameMs(format.frameRate)
+        val bytes = if (format.bitrate > 0) format.bitrate / 8000f * frameMs else format.width * format.height * 0.0125f
+        val known = tuning.costs.expect(codec, format.width, format.height, bytes)
+        val threads = if (known != null) CostBook.threads(known, frameMs, most) else Processors.decoderThreads(cores, format.width, format.height, format.frameRate)
         EngineStats.reset()
         EngineStats.threads = threads
-        return AidxDecoder(codec, format, configOf(format), threads, Processors.maxThreads(Runtime.getRuntime().availableProcessors()), tuning)
+        return AidxDecoder(codec, format, configOf(format), threads, most, tuning)
     }
 
     override fun setDecoderOutputMode(outputMode: Int) = Unit
@@ -70,8 +75,11 @@ class AidxVideoRenderer(
             if (screen == 0L) screen = AidxNative.screenCreate()
             val sharpen = if (EngineStats.stage == EnhanceStage.GPU) SHARPEN else 0f
             val degrees = outputBuffer.format?.rotationDegrees ?: 0
+            val began = android.os.SystemClock.elapsedRealtimeNanos()
             val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare),
                 FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
+            val ms = (android.os.SystemClock.elapsedRealtimeNanos() - began) / 1e6f
+            EngineStats.screenMs = if (EngineStats.screenMs == 0f) ms else EngineStats.screenMs * 0.95f + ms * 0.05f
             EngineStats.gpuNote = note
             if (pictures++ % 12 == 0L) lookAtScreen()
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
@@ -99,7 +107,7 @@ class AidxVideoRenderer(
     companion object {
         private const val SHARPEN = 0.5f
 
-        private fun codecOf(mime: String?): Int? = when (mime) {
+        internal fun codecOf(mime: String?): Int? = when (mime) {
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
             MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC
             MimeTypes.VIDEO_VP9 -> AidxNative.CODEC_VP9

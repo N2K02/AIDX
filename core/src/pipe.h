@@ -40,9 +40,8 @@ class Progress {
 class Pipe {
  public:
   // `readers`: how many pictures may be read at the same time.
-  Pipe(int threads, int readers) : most_(std::max(1, threads)), pool_(most_), drawer_([this] { drawLoop(); }) {
-    readers = std::min(readers, most_ >= 6 ? 4 : most_ >= 4 ? 3 : most_ >= 2 ? 2 : 1);
-    for (int i = 0; i < readers; i++) readers_.emplace_back([this, i] { readLoop(i); });
+  Pipe(int threads, int readers) : most_(std::max(1, threads)), count_(std::min(readers, most_ >= 6 ? 4 : most_ >= 4 ? 3 : most_ >= 2 ? 2 : 1)), crew_(most_ + count_), pool_(most_, &crew_), drawer_([this] { drawLoop(); }) {
+    for (int i = 0; i < count_; i++) readers_.emplace_back([this, i] { readLoop(i); });
     setThreads(threads);
   }
   ~Pipe() {
@@ -73,11 +72,14 @@ class Pipe {
     cv_.notify_all();
     pool_.setActive(std::max(1, n - read));
   }
+  void crew(std::vector<int>* readers, std::vector<int>* painters) { crew_.list(readers, painters); }
+  void pace(uint64_t* read, uint64_t* draw) const { *read = readWall_; *draw = drawWall_; }
   void work(uint64_t* nanos, uint64_t* pictures) const { *nanos = readNanos_ + pool_.nanos(); *pictures = drawn_; }
 
  private:
   // Taken in order, so whatever a reader waits for is already being read.
   void readLoop(int index) {
+    crew_.join(true);
     for (;;) {
       PipeJob* j = nullptr;
       {
@@ -91,14 +93,15 @@ class Pipe {
         if (!j) return;
         j->taken = true;
       }
-      const uint64_t t = threadNanos();
+      const uint64_t t = threadNanos(), w = wallNanos();
       j->read();
-      readNanos_ += threadNanos() - t;
+      readNanos_ += threadNanos() - t; readWall_ += (wallNanos() - w) / std::max(1, active_.load());  // readers share the pictures
       { std::lock_guard<std::mutex> l(m_); j->ready = true; }
       cv_.notify_all();
     }
   }
   void drawLoop() {
+    crew_.join(false);
     for (;;) {
       PipeJobP j;
       {
@@ -107,7 +110,9 @@ class Pipe {
         if (jobs_.empty()) return;
         j = jobs_.front();
       }
+      const uint64_t w = wallNanos();
       j->draw(pool_);
+      drawWall_ += wallNanos() - w;
       drawn_++;
       { std::lock_guard<std::mutex> l(m_); j->done = true; jobs_.pop_front(); }
       cv_.notify_all();
@@ -116,10 +121,11 @@ class Pipe {
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<PipeJobP> jobs_;
-  int active_ = 1;
+  std::atomic<int> active_{1};
   bool stop_ = false;
-  std::atomic<uint64_t> readNanos_{0}, drawn_{0};
-  const int most_;
+  std::atomic<uint64_t> readNanos_{0}, drawn_{0}, readWall_{0}, drawWall_{0};
+  const int most_, count_;
+  Crew crew_;
   Workers pool_;
   std::thread drawer_;  // last: these start after everything above exists
   std::vector<std::thread> readers_;

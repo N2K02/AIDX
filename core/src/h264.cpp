@@ -200,8 +200,8 @@ const char kExtended[] = "special format";
 
 class H264 final : public VideoDecoder {
  public:
-  explicit H264(int threads) : pool_(std::max(1, threads)), most_(std::max(1, threads)), recon_([this] { reconLoop(); }) {
-    const int n = most_ >= 6 ? 4 : most_ >= 4 ? 3 : most_ >= 2 ? 2 : 1;
+  explicit H264(int threads) : crew_(std::max(1, threads) + readersFor(threads)), pool_(std::max(1, threads), &crew_), most_(std::max(1, threads)), recon_([this] { reconLoop(); }) {
+    const int n = readersFor(threads);
     for (int i = 0; i < n; i++) readers_.emplace_back([this, i] { readLoop(i); });
     setThreads(threads);
   }
@@ -285,9 +285,13 @@ class H264 final : public VideoDecoder {
   }
   void setEase(int level) override { ease_ = level; }
   void work(uint64_t* nanos, uint64_t* pictures) const override { *nanos = readNanos_ + pool_.nanos(); *pictures = drawn_; }
+  void pace(uint64_t* r, uint64_t* d) const override { *r = readWall_; *d = drawWall_; }
+  void crew(std::vector<int>* r, std::vector<int>* p) override { crew_.list(r, p); }
   const std::string& error() const override { return err_; }
 
  private:
+  static int readersFor(int threads) { return threads >= 6 ? 4 : threads >= 4 ? 3 : threads >= 2 ? 2 : 1; }
+
   // ---- NAL handling
   bool annexB(const uint8_t* d, size_t n, int64_t pts) {
     size_t i = 0;
@@ -657,6 +661,7 @@ class H264 final : public VideoDecoder {
 
   // Pictures are taken in order, so whatever a reader waits for is already being read.
   void readLoop(int index) {
+    crew_.join(true);
     Reader reader(progress_);
     for (;;) {
       Job* j = nullptr;
@@ -671,9 +676,9 @@ class H264 final : public VideoDecoder {
         if (!j) return;
         j->taken = true;
       }
-      const uint64_t t = threadNanos();
+      const uint64_t t = threadNanos(), w = wallNanos();
       reader.picture(*j);
-      readNanos_ += threadNanos() - t;
+      readNanos_ += threadNanos() - t; readWall_ += (wallNanos() - w) / std::max(1, activeReaders_.load());
       { std::lock_guard<std::mutex> l(m_); j->ready = true; }
       cv_.notify_all();
     }
@@ -705,12 +710,13 @@ class H264 final : public VideoDecoder {
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<std::unique_ptr<Job>> jobs_;
-  int activeReaders_ = 1;
+  std::atomic<int> activeReaders_{1};
   Progress progress_;
-  std::atomic<uint64_t> readNanos_{0}, drawn_{0};
+  std::atomic<uint64_t> readNanos_{0}, drawn_{0}, readWall_{0}, drawWall_{0};
   std::vector<std::shared_ptr<Planes>> freePx_;
   std::vector<std::vector<int16_t>> freeCoef_;
   bool stop_ = false;
+  Crew crew_;
   Workers pool_;
   const int most_;
   std::thread recon_;  // last: these start after everything above exists
@@ -737,12 +743,15 @@ class AnyH264 final : public VideoDecoder {
   void setThreads(int n) override { threads_ = n; now_->setThreads(n); }
   void setEase(int level) override { ease_ = level; now_->setEase(level); }
   void work(uint64_t* n, uint64_t* p) const override { now_->work(n, p); *n += nanos_; *p += pictures_; }
+  void pace(uint64_t* r, uint64_t* d) const override { now_->pace(r, d); *r += readWall_; *d += drawWall_; }
+  void crew(std::vector<int>* r, std::vector<int>* p) override { now_->crew(r, p); }
   const std::string& error() const override { return now_->error(); }
  private:
   bool change() {
     if (now_->error() != kExtended) return false;
     now_->drain();
     now_->work(&nanos_, &pictures_);
+    now_->pace(&readWall_, &drawWall_);
     old_ = std::move(now_);
     now_ = createH264Special(most_);
     now_->setThreads(threads_); now_->setEase(ease_);
@@ -750,7 +759,7 @@ class AnyH264 final : public VideoDecoder {
     return true;
   }
   int threads_, ease_ = 0; const int most_ = threads_;
-  uint64_t nanos_ = 0, pictures_ = 0;
+  uint64_t nanos_ = 0, pictures_ = 0, readWall_ = 0, drawWall_ = 0;
   std::vector<uint8_t> config_;
   std::unique_ptr<VideoDecoder> now_, old_;
 };

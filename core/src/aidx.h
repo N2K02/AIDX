@@ -44,6 +44,10 @@ class VideoDecoder {
   virtual void setEase(int) {}
   // Processor time spent so far on all threads, and the pictures it was spent on.
   virtual void work(uint64_t* nanos, uint64_t* pictures) const { *nanos = *pictures = 0; }
+  // Real time spent in the two stages, divided by the number of readers: tells which one holds the video up.
+  virtual void pace(uint64_t* read, uint64_t* draw) const { *read = *draw = 0; }
+  // System ids of the threads that read compressed data and of those that make pixels.
+  virtual void crew(std::vector<int>*, std::vector<int>*) {}
   virtual const std::string& error() const = 0;
 };
 

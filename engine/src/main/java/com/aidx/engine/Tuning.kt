@@ -53,6 +53,8 @@ object ColourMatrix {
 /** Settings that may change while a video plays. Written by the interface, read by the playback threads. */
 class Tuning {
     @Volatile var enhance = EnhanceMode.AUTO
+    /** What each format costs on this phone, kept between videos. */
+    val costs = CostBook()
     @Volatile var look = PictureLook()
     /** Shows the untouched picture on the left half. */
     @Volatile var compare = false

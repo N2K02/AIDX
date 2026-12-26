@@ -4,6 +4,7 @@
 #include <chrono>
 #include <mutex>
 #include "aidx.h"
+#include "boost.h"
 #include "gpu.h"
 #include "npu.h"
 
@@ -43,6 +44,21 @@ FN(void, work)(JNIEnv* e, jobject, jlong h, jlongArray out) {
   jlong o[2] = {(jlong)v[0], (jlong)v[1]};
   e->SetLongArrayRegion(out, 0, 2, o);
 }
+// Real nanoseconds per stage so far: reading, drawing.
+FN(void, pace)(JNIEnv* e, jobject, jlong h, jlongArray out) {
+  uint64_t v[2];
+  as<VideoDecoder>(h)->pace(&v[0], &v[1]);
+  jlong o[2] = {(jlong)v[0], (jlong)v[1]};
+  e->SetLongArrayRegion(out, 0, 2, o);
+}
+FN(jlong, boostCreate)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new Boost); }
+FN(void, boostDestroy)(JNIEnv*, jobject, jlong b) { delete as<Boost>(b); }
+FN(void, boost)(JNIEnv*, jobject, jlong b, jlong h, jint placement, jlong target, jlong actual) {
+  std::vector<int> readers, painters;
+  as<VideoDecoder>(h)->crew(&readers, &painters);
+  as<Boost>(b)->update(readers, painters, placement, target, actual);
+}
+FN(jint, fastCores)(JNIEnv*, jobject) { return Boost::fastCount(); }
 FN(void, drain)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->drain(); }
 FN(void, flush)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->flush(); }
 FN(jstring, error)(JNIEnv* e, jobject, jlong h) { return str(e, as<VideoDecoder>(h)->error()); }

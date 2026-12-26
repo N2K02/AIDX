@@ -41,8 +41,13 @@ import com.aidx.engine.Goal
 import com.aidx.engine.Plan
 import com.aidx.engine.Processors
 import com.aidx.engine.Situation
+import com.aidx.engine.SpeedClips
+import com.aidx.engine.SpeedTest
 import dev.n2k02.updater.N2K02UpdateScreen
 import dev.n2k02.updater.hasPendingUpdate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val recent = mutableStateOf(emptyList<RecentVideo>())
@@ -229,6 +234,8 @@ private fun DecoderPage(settings: AppSettings) {
     Choice("Android first", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
         order = DecoderOrder.ANDROID_FIRST; settings.order = order
     }
+    HorizontalDivider()
+    SpeedTestCard()
     if (order != DecoderOrder.AUTOMATIC) return
     HorizontalDivider()
     Text("Aim for", style = MaterialTheme.typography.titleMedium)
@@ -239,6 +246,32 @@ private fun DecoderPage(settings: AppSettings) {
             Goal.QUALITY -> "AIDX's picture unless the phone gets hot"
         }, goal == g) { goal = g; settings.goal = g }
     }
+}
+
+/** Decodes public clips in every format and shows whether this phone is fast enough for them. */
+@Composable
+private fun SpeedTestCard() {
+    val scope = rememberCoroutineScope()
+    val results = remember { mutableStateMapOf<String, String>() }
+    var running by remember { mutableStateOf("") }
+    Text("Speed test", style = MaterialTheme.typography.titleMedium)
+    Text("Loads ${SpeedClips.all.size} short clips (about 170 MB, better on Wi-Fi) and decodes each as fast as this phone can. Nothing is stored.", style = MaterialTheme.typography.bodyMedium)
+    TextButton(enabled = running.isEmpty(), onClick = {
+        results.clear()
+        scope.launch {
+            try {
+                for (clip in SpeedClips.all) {
+                    running = clip.name
+                    val text = withContext(Dispatchers.Default) {
+                        runCatching { SpeedTest.run(clip).text() }.getOrElse { "Not tested: ${it.message ?: it.javaClass.simpleName}" }
+                    }
+                    results[clip.name] = text
+                    AppLog.add("speed", "${clip.name}: $text")
+                }
+            } finally { running = "" }
+        }
+    }) { Text(if (running.isEmpty()) "Start" else "Testing $running") }
+    SpeedClips.all.forEach { c -> results[c.name]?.let { Text("${c.name}\n$it", style = MaterialTheme.typography.bodyMedium) } }
 }
 
 @Composable

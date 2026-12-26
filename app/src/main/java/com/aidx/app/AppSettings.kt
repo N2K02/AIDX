@@ -19,6 +19,10 @@ internal class AppSettings(context: Context) {
     var goal: Goal
         get() = parseEnum(prefs.getString("goal", null), Goal.BALANCED)
         set(v) = prefs.edit().putString("goal", v.name).apply()
+    /** What a picture of each format costs on this phone. */
+    var costs: String
+        get() = prefs.getString("costs", null).orEmpty()
+        set(v) = prefs.edit().putString("costs", v).apply()
     /** What the brain learned on this phone. Empty means nothing yet. */
     var brain: String
         get() = prefs.getString("brain", null).orEmpty()

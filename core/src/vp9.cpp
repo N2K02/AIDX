@@ -159,7 +159,7 @@ struct Job final : PipeJob {
   Header h; PicP pic, ref[3], before; Memory* mem = nullptr;
   std::vector<uint8_t> data; size_t first = 0;
   int resetCtx = 0;
-  bool borrow = false, fresh = false, lastKey = false, light = false;
+  bool borrow = false, fresh = false, lastKey = false, light = false, blind = false;  // blind: only read, nobody will see it
   std::unique_ptr<Work> work;
   void read() override {
     { std::lock_guard<std::mutex> l(mem->m); if (!mem->shelf.empty()) { work = std::move(mem->shelf.back()); mem->shelf.pop_back(); } }
@@ -169,6 +169,7 @@ struct Job final : PipeJob {
     before.reset();
   }
   void draw(Workers& pool) override {
+    if (blind) return;
     const Pic* refs[3] = {ref[0].get(), ref[1].get(), ref[2].get()};
     if (h.depth > 8) Drawer<uint16_t, int64_t>(h, *pic, refs, *work, light).picture(pool);
     else Drawer<uint8_t, int32_t>(h, *pic, refs, *work, light).picture(pool);
@@ -221,6 +222,8 @@ class Vp9 final : public VideoDecoder {
   void setThreads(int n) override { pipe_.setThreads(n); }
   void setEase(int level) override { ease_ = level; }
   void work(uint64_t* n, uint64_t* p) const override { pipe_.work(n, p); }
+  void pace(uint64_t* r, uint64_t* d) const override { pipe_.pace(r, d); }
+  void crew(std::vector<int>* r, std::vector<int>* p) override { pipe_.crew(r, p); }
   const std::string& error() const override { return err_; }
 
  private:
@@ -329,11 +332,12 @@ class Vp9 final : public VideoDecoder {
     j->fresh = fresh; j->lastKey = lastKey;
     j->h.reset = h.key || h.robust ? 3 : h.intraOnly ? h.reset : 0;  // which saved probabilities start again
     j->light = ease_ >= 1 && !h.refresh;
+    j->blind = ease_ >= 2 && !h.refresh;
     j->resetCtx = ctx;
     p->job = j;
     for (int i = 0; i < 8; i++) if (h.refresh >> i & 1) slot_[i] = p;
     before_ = p; last_ = h;
-    if (h.show) out_.push_back({p, pts});
+    if (h.show && !j->blind) out_.push_back({p, pts});
     pipe_.submit(j);
   }
   std::shared_ptr<Planes> take(const Header& h) {

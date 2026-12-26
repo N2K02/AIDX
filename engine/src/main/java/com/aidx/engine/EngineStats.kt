@@ -14,6 +14,12 @@ object EngineStats {
     @Volatile var threads = 0
     /** Processor time per picture, all threads together. */
     @Volatile var workMs = 0f
+    /** Real time per picture: reading the data, drawing it, and handing it to the screen. */
+    @Volatile var readMs = 0f
+    @Volatile var drawMs = 0f
+    @Volatile var screenMs = 0f
+    @Volatile var placement = Placement.ANYWHERE
+    @Volatile var video = ""
     /** What the forecast expects for the pictures that come next. */
     @Volatile var expectedMs = 0f
     /** How much work the decoder saves, see [Effort.ease]. */
@@ -34,6 +40,7 @@ object EngineStats {
 
     fun reset() {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
+        readMs = 0f; drawMs = 0f; screenMs = 0f; placement = Placement.ANYWHERE; video = ""
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
         npuTask = NpuTask.SHARPEN; scene = null
     }
@@ -42,6 +49,8 @@ object EngineStats {
         synchronized(events) { events.addFirst(Event(nowMs, text)); while (events.size > 30) events.removeLast() }
         listener?.invoke(text)
     }
+    /** One line for Logcat: where the time goes. */
+    fun stages() = "%s, reading %.1f ms, drawing %.1f ms, screen %.1f ms a picture, %s".format(java.util.Locale.ROOT, video, readMs, drawMs, screenMs, placement.label)
     /** Newest first. */
     fun history(): List<Event> = synchronized(events) { events.toList() }
 

@@ -61,6 +61,8 @@ class Av1 final : public VideoDecoder {
   void setThreads(int n) override { pipe_.setThreads(n); }
   void setEase(int level) override { ease_ = level; }
   void work(uint64_t* n, uint64_t* p) const override { pipe_.work(n, p); }
+  void pace(uint64_t* r, uint64_t* d) const override { pipe_.pace(r, d); }
+  void crew(std::vector<int>* r, std::vector<int>* p) override { pipe_.crew(r, p); }
   const std::string& error() const override { return err_; }
 
  private:
@@ -408,6 +410,7 @@ class Av1 final : public VideoDecoder {
     if (!job_) return;
     auto j = std::move(job_); job_.reset();
     const Header& h = j->h;
+    if (ease_ >= 2 && !h.refresh) { start_ = false; return; }  // nothing refers to this picture
     j->broken = (int)j->tiles.size() != h.tileCols * h.tileRows;
     j->light = ease_ >= 1 && !h.refresh;
     auto p = std::make_shared<Pic>();

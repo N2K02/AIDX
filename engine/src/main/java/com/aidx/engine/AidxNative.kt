@@ -21,6 +21,13 @@ internal object AidxNative {
     external fun setEase(decoder: Long, level: Int)
     /** Fills [out] with processor nanoseconds spent and pictures finished since the start. */
     external fun work(decoder: Long, out: LongArray)
+    /** Fills [out] with the real nanoseconds spent reading and drawing since the start. */
+    external fun pace(decoder: Long, out: LongArray)
+    external fun boostCreate(): Long
+    external fun boostDestroy(boost: Long)
+    /** Tells Android how long a picture may take and took, and which cores to use, see [Placement]. */
+    external fun boost(boost: Long, decoder: Long, placement: Int, targetNanos: Long, actualNanos: Long)
+    external fun fastCores(): Int
     external fun drain(decoder: Long)
     external fun flush(decoder: Long)
     external fun error(decoder: Long): String

@@ -109,7 +109,7 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
     private var easy = 0
     private var patience = CALM_EASE
     private var sinceReturn = Int.MAX_VALUE
-    private var catching = false
+    var catching = false; private set
 
     /**
      * After a seek everything since the last full picture has to be decoded before the first one can be shown.
@@ -126,9 +126,10 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
 
     /**
      * [ready] of [capacity] pictures wait for the screen, [waiting] pieces of video wait for the decoder,
-     * [workMs] is the expected processor time per picture (0: not known yet). True when something changed.
+     * [workMs] is the expected processor time per picture (0: not known yet). [stuck]: reading the data alone takes
+     * longer than a picture lasts, which more threads cannot change. True when something changed.
      */
-    fun update(ready: Int, capacity: Int, waiting: Int, workMs: Float, thermal: Int): Boolean {
+    fun update(ready: Int, capacity: Int, waiting: Int, workMs: Float, thermal: Int, stuck: Boolean = false): Boolean {
         val beforeThreads = threads
         val beforeEase = ease
         if (sinceReturn < Int.MAX_VALUE) sinceReturn++
@@ -141,14 +142,14 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
         }
         if (behind) {
             late++; easy = 0
-            if (threads < max && thermal < 5) {
+            if (threads < max && thermal < 5 && !(stuck && threads >= need)) {
                 threads = if (late == 1) maxOf(threads + 1, need).coerceAtMost(max) else max
                 reason = "pictures were arriving late"
             } else if (++full >= FULL_BEFORE_EASE && ease < 2) {
                 full = 0
                 ease++
                 if (sinceReturn < SOON) patience = (patience * 2).coerceAtMost(CALM_LONGEST)
-                reason = "all threads are busy"
+                reason = if (stuck) "the data takes too long to read" else "all threads are busy"
             }
         } else {
             late = 0; full = 0

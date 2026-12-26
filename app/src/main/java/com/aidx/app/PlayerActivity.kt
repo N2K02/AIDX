@@ -167,6 +167,7 @@ class PlayerActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
         brain.load(settings.brain)
+        tuning.costs.load(settings.costs)
         taste.load(settings.taste)
         tuning.accepts = pilot::accepts
         models = SpeechModels(this)
@@ -237,6 +238,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         visible = false
         settings.brain = brain.save()
+        settings.costs = tuning.costs.save()
         learnTaste()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
@@ -453,6 +455,7 @@ class PlayerActivity : ComponentActivity() {
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask)
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
+        if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
         if (ticks % 40 == 0 && p.isPlaying) threads.update(now, threadStats()).takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", "threads $it") }
         if (ui.panel == Panel.NONE) learnTaste()
         if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }

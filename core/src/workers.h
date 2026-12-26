@@ -1,6 +1,11 @@
 // Row-parallel "wavefront" scheduler. Row y may process column x only after row y-1 is past x+1.
 #pragma once
 #include <time.h>
+#if defined(__linux__)
+#include <pthread.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -17,10 +22,43 @@ inline uint64_t threadNanos() {
   return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec;
 }
 
+// Who works for a decoder, so the system can be told which threads are urgent. Readers handle compressed data
+// one picture after the other; painters share the pixels.
+class Crew {
+ public:
+  explicit Crew(int size) : size_(size) {}
+  void join(bool reader) {
+#if defined(__linux__)
+    pthread_setname_np(pthread_self(), reader ? "aidx read" : "aidx paint");
+    std::lock_guard<std::mutex> l(m_);
+    (reader ? readers_ : painters_).push_back((int)syscall(SYS_gettid));
+    cv_.notify_all();
+#endif
+  }
+  // Waits for threads that are still starting.
+  void list(std::vector<int>* readers, std::vector<int>* painters) {
+#if defined(__linux__)
+    std::unique_lock<std::mutex> l(m_);
+    cv_.wait(l, [&] { return (int)(readers_.size() + painters_.size()) >= size_; });
+    *readers = readers_; *painters = painters_;
+#endif
+  }
+ private:
+  std::mutex m_; std::condition_variable cv_;
+  std::vector<int> readers_, painters_;
+  const int size_;
+};
+
+inline uint64_t wallNanos() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec;
+}
+
 class Workers {
  public:
-  explicit Workers(int n) : active_(n) {
-    for (int i = 1; i < n; i++) threads_.emplace_back([this, i] { loop(i); });
+  explicit Workers(int n, Crew* crew = nullptr) : active_(n) {
+    for (int i = 1; i < n; i++) threads_.emplace_back([this, i, crew] { if (crew) crew->join(false); loop(i); });
   }
   ~Workers() {
     { std::lock_guard<std::mutex> l(m_); stop_ = true; }
