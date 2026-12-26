@@ -5,11 +5,11 @@ import com.aidx.engine.EnhanceStage
 /** Wording for the live figures shown over the video. */
 internal object PlaybackText {
     fun stats(
-        aidx: Boolean, decoder: String, threads: Int, decodeMs: Float, stage: EnhanceStage, npuMs: Float, reason: String,
+        aidx: Boolean, decoder: String, threads: Int, workMs: Float, ease: Int, stage: EnhanceStage, npuMs: Float, reason: String,
         switches: Int, ready: Int, gpuNote: String, shown: Int, dropped: Int, damaged: Long,
     ): String = buildList {
         if (aidx) {
-            add("AIDX decoder · CPU threads $threads · reading %.1f ms per frame".format(decodeMs))
+            add("AIDX decoder · CPU threads $threads · %.1f ms of work per picture".format(workMs) + when (ease) { 0 -> ""; 1 -> " · less smoothing"; else -> " · side pictures left out" })
             add(if (gpuNote.isEmpty()) "GPU: colour and scaling" + (if (stage == EnhanceStage.GPU) ", sharpening" else "") else "GPU: $gpuNote")
             add(if (stage == EnhanceStage.NPU) "NPU: sharpening %.1f ms".format(npuMs) else "NPU: resting" + if (reason.isEmpty()) "" else " ($reason)")
             add("Processor switches $switches · pictures ready $ready")

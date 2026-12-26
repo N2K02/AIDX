@@ -1,24 +1,25 @@
-  // ---- Stage 2: macroblock records -> pixels (included inside class H264)
+  // ---- Stage 3: macroblock records -> pixels (included inside class H264)
   void reconLoop() {
     for (;;) {
       PicP p;
       {
         std::unique_lock<std::mutex> l(m_);
-        cv_.wait(l, [this] { return stop_ || !jobs_.empty(); });
+        cv_.wait(l, [this] { return jobs_.empty() ? stop_ : jobs_.front()->ready; });
         if (jobs_.empty()) return;
-        p = jobs_.front();
+        p = jobs_.front()->pic;
       }
       int w = p->px->stride[0] / 16, h = (int)p->mb.size() / w;
       pool_.wavefront(w, h, [&](int x, int y) { reconMb(*p, w, x, y); });
       bool filter = false;
       for (auto& s : p->slices) filter |= s.deblock != 1;
-      if (filter) pool_.wavefront(w, h, [&](int x, int y) { deblockMb(*p, w, x, y); });
+      if (filter && !p->light) pool_.wavefront(w, h, [&](int x, int y) { deblockMb(*p, w, x, y); });
       {
         std::lock_guard<std::mutex> l(m_);
         for (auto& s : p->slices) { s.list[0].clear(); s.list[1].clear(); s.hold.reset(); }
         if (freeCoef_.size() < 4) freeCoef_.push_back(std::move(p->coef));
         p->coef.clear();
         p->done = true;
+        drawn_++;
         jobs_.pop_front();
       }
       cv_.notify_all();
@@ -88,7 +89,7 @@
       for (int i = 0; i < w; i++) t[j * 32 + i] = r[dsp::clip3(0, W - 1, x + i)];
     }
   }
-  static void mcPart(const Pic& r, uint8_t* const d[3], int ds, int px, int py, int w, int h, const int16_t* mv) {
+  static void mcPart(const Pic& r, uint8_t* const d[3], int ds, int dc, int px, int py, int w, int h, const int16_t* mv) {
     const Planes& P = *r.px;
     int W = P.stride[0], H = (int)((P.p[1] - P.p[0]) / W);
     int x = px + (mv[0] >> 2), y = py + (mv[1] >> 2);
@@ -101,16 +102,26 @@
     for (int c = 1; c < 3; c++) {
       s = P.p[c] + (ptrdiff_t)cy * cw + cx; ss = cw;
       if (cx < 0 || cy < 0 || cx + w + 1 > cw || cy + h + 1 > ch) { fetch(t, P.p[c], cw, cw, ch, cx, cy, w + 1, h + 1); s = t; ss = 32; }
-      dsp::chromaMc(d[c], ds, s, ss, w, h, mv[0] & 7, mv[1] & 7);
+      dsp::chromaMc(d[c], dc, s, ss, w, h, mv[0] & 7, mv[1] & 7);
     }
   }
   static void interPart(const Slice& s, const Mb& m, int mx, int my, uint8_t* const D[3], const int S[3], int x, int y, int w, int h) {
     int b = y / 4 * 4 + x / 4, q = y / 8 * 2 + x / 8, r0 = m.ref[0][q], r1 = m.ref[1][q];
     uint8_t buf[2][3][16 * 16];
     int px = mx * 16 + x, py = my * 16 + y;
+    if ((r0 < 0) != (r1 < 0)) {  // one source and no weights: straight into the picture
+      const int l = r0 < 0, r = l ? r1 : r0;
+      bool plain = true;
+      if (s.wmode == 1) for (int c = 0; c < 3; c++) plain &= s.w[l][r][c] == 1 << s.wd[c > 0] && !s.o[l][r][c];
+      if (plain) {
+        uint8_t* d[3] = {D[0] + y * S[0] + x, D[1] + y / 2 * S[1] + x / 2, D[2] + y / 2 * S[2] + x / 2};
+        mcPart(*s.list[l][r], d, S[0], S[1], px, py, w, h, m.mv[l][b]);
+        return;
+      }
+    }
     for (int l = 0; l < 2; l++) if ((l ? r1 : r0) >= 0) {
       uint8_t* d[3] = {buf[l][0], buf[l][1], buf[l][2]};
-      mcPart(*s.list[l][l ? r1 : r0], d, 16, px, py, w, h, m.mv[l][b]);
+      mcPart(*s.list[l][l ? r1 : r0], d, 16, 16, px, py, w, h, m.mv[l][b]);
     }
     for (int c = 0; c < 3; c++) {
       int sh = c > 0, W = w >> sh, H = h >> sh, st = S[c];
@@ -120,15 +131,15 @@
         int w0 = 1, w1 = 1, o = 0, lg = 0;
         if (s.wmode == 1) { w0 = s.w[0][r0][c]; w1 = s.w[1][r1][c]; o = (s.o[0][r0][c] + s.o[1][r1][c] + 1) >> 1; lg = s.wd[sh]; }
         else if (s.wmode == 2) { w1 = s.iw[r0][r1]; w0 = 64 - w1; lg = 5; }
-        if (w0 == w1 && !o && w0 == 1 << lg) { for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) d[j * st + i] = (a[j * 16 + i] + e[j * 16 + i] + 1) >> 1; }
+        if (w0 == w1 && !o && w0 == 1 << lg) dsp::average(d, st, a, e, W, H);
         else for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) d[j * st + i] = dsp::clip(((a[j * 16 + i] * w0 + e[j * 16 + i] * w1 + (1 << lg)) >> (lg + 1)) + o);
       } else {
         int l = r0 < 0, r = l ? r1 : r0;
         const uint8_t* a = buf[l][c];
-        if (s.wmode == 1 && (s.w[l][r][c] != 1 << s.wd[sh] || s.o[l][r][c])) {
+        {
           int g = s.w[l][r][c], o = s.o[l][r][c], lg = s.wd[sh], rnd = lg ? 1 << (lg - 1) : 0;
           for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) d[j * st + i] = dsp::clip(((a[j * 16 + i] * g + rnd) >> lg) + o);
-        } else for (int j = 0; j < H; j++) memcpy(d + j * st, a + j * 16, W);
+        }
       }
     }
   }
@@ -180,7 +191,7 @@
       dsp::edgeLuma(D[0] + e * 4 * (dir ? sy : 1), dir ? sy : 1, dir ? 1 : sy, kAlpha[ia], kBeta[ib], kTc0[ia], bs);
       if (e & 1) continue;
       for (int c = 0; c < 2; c++) {
-        int qc = (chromaQp(*s.pps, m.qp, c) + chromaQp(*s.pps, n->qp, c) + 1) >> 1;
+        int qc = (Reader::chromaQp(*s.pps, m.qp, c) + Reader::chromaQp(*s.pps, n->qp, c) + 1) >> 1;
         ia = dsp::clip3(0, 51, qc + s.alphaOff); ib = dsp::clip3(0, 51, qc + s.betaOff);
         dsp::edgeChroma(D[1 + c] + e * 2 * (dir ? sc : 1), dir ? sc : 1, dir ? 1 : sc, kAlpha[ia], kBeta[ib], kTc0[ia], bs);
       }

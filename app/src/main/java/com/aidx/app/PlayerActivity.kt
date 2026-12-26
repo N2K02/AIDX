@@ -437,7 +437,7 @@ class PlayerActivity : ComponentActivity() {
         val dropped = counters?.droppedBufferCount ?: 0
         ui.aidx = decoder == "AIDX"
         ui.stage = EngineStats.stage
-        val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.decodeMs, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
+        val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames)
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
@@ -446,7 +446,7 @@ class PlayerActivity : ComponentActivity() {
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
-        if (ui.aidx && settings.autoSwitch && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
+        if (ui.aidx && settings.order == DecoderOrder.AUTOMATIC && EngineStats.ease == 2 && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
     }
 
     // ---- The brain: which processor does what
@@ -498,7 +498,7 @@ class PlayerActivity : ComponentActivity() {
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
         if (changed) {
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) moveToChip(R.string.switched_battery)
+            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx && settings.order == DecoderOrder.AUTOMATIC) moveToChip(R.string.switched_battery)
         }
     }
 

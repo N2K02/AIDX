@@ -3,49 +3,81 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 
 namespace aidx { namespace dsp {
 
 static inline uint8_t clip(int v) { return v & ~255 ? (v < 0 ? 0 : 255) : v; }
 static inline int clip3(int a, int b, int v) { return v < a ? a : v > b ? b : v; }
 
+// Same result, but written the way compilers turn into minimum and maximum instructions.
+static inline int16_t clipLane(int16_t v) { v = v < 0 ? 0 : v; return v > 255 ? 255 : v; }
+
+// Eight 16-bit lanes: NEON on phones, SSE on PCs. Lanes are unsigned because damaged streams may wrap
+// around; shifts to the right go through the signed type.
+typedef uint16_t V8 __attribute__((vector_size(16)));
+typedef int16_t S8 __attribute__((vector_size(16)));
+typedef uint8_t B8 __attribute__((vector_size(8)));
+static inline V8 sar(V8 v, int n) { return (V8)((S8)v >> n); }
+static inline V8 load(const int16_t* p) { V8 v; memcpy(&v, p, 16); return v; }
+
+// Adds residuals with 6 fraction bits to N pixels.
+template <int N>
+static inline void addRow(uint8_t* d, V8 r) {
+  B8 b = {};
+  memcpy(&b, d, N);
+  S8 v = (S8)(__builtin_convertvector(b, V8) + sar(r + 32, 6));
+  v &= ~(v >> 15);
+  const S8 over = (S8)(v > 255);
+  v = (v & ~over) | (over & 255);
+  b = __builtin_convertvector(v, B8);
+  memcpy(d, &b, N);
+}
+#define AIDX_LOW(a, b) __builtin_shufflevector(a, b, 0, 8, 1, 9, 2, 10, 3, 11)
+#define AIDX_HIGH(a, b) __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15)
+
 inline void idct4(uint8_t* d, int s, int16_t* c) {
-  int t[16];
-  for (int i = 0; i < 4; i++) {
-    const int16_t* r = c + i * 4;
-    int e = r[0] + r[2], f = r[0] - r[2], g = (r[1] >> 1) - r[3], h = r[1] + (r[3] >> 1);
-    t[i * 4] = e + h; t[i * 4 + 1] = f + g; t[i * 4 + 2] = f - g; t[i * 4 + 3] = e - h;
-  }
-  for (int i = 0; i < 4; i++) {
-    int e = t[i] + t[8 + i], f = t[i] - t[8 + i], g = (t[4 + i] >> 1) - t[12 + i], h = t[4 + i] + (t[12 + i] >> 1);
-    d[i] = clip(d[i] + ((e + h + 32) >> 6));
-    d[s + i] = clip(d[s + i] + ((f + g + 32) >> 6));
-    d[2 * s + i] = clip(d[2 * s + i] + ((f - g + 32) >> 6));
-    d[3 * s + i] = clip(d[3 * s + i] + ((e - h + 32) >> 6));
-  }
+  // The four rows sit in the lower halves of r[0..3].
+  V8 x = load(c), y = load(c + 8), r[4];
+  auto spread = [&] { r[0] = x; r[1] = __builtin_shufflevector(x, x, 4, 5, 6, 7, 4, 5, 6, 7); r[2] = y; r[3] = __builtin_shufflevector(y, y, 4, 5, 6, 7, 4, 5, 6, 7); };
+  auto turn = [&] {
+    V8 p = AIDX_LOW(r[0], r[2]), q = AIDX_LOW(r[1], r[3]);
+    x = AIDX_LOW(p, q); y = AIDX_HIGH(p, q);
+    spread();
+  };
+  auto pass = [&] {
+    V8 e = r[0] + r[2], f = r[0] - r[2], g = sar(r[1], 1) - r[3], h = r[1] + sar(r[3], 1);
+    r[0] = e + h; r[1] = f + g; r[2] = f - g; r[3] = e - h;
+  };
+  spread(); turn(); pass(); turn(); pass();
+  for (int i = 0; i < 4; i++) addRow<4>(d + i * s, r[i]);
   memset(c, 0, 32);
 }
 
-template <class In, class Out>
-inline void idct8line(In in, Out out) {
-  int a0 = in(0) + in(4), a2 = in(0) - in(4), a4 = (in(2) >> 1) - in(6), a6 = in(2) + (in(6) >> 1);
-  int b0 = a0 + a6, b2 = a2 + a4, b4 = a2 - a4, b6 = a0 - a6;
-  int a1 = -in(3) + in(5) - in(7) - (in(7) >> 1), a3 = in(1) + in(7) - in(3) - (in(3) >> 1);
-  int a5 = -in(1) + in(7) + in(5) + (in(5) >> 1), a7 = in(3) + in(5) + in(1) + (in(1) >> 1);
-  int b1 = a1 + (a7 >> 2), b7 = a7 - (a1 >> 2), b3 = a3 + (a5 >> 2), b5 = (a3 >> 2) - a5;
-  out(0, b0 + b7); out(7, b0 - b7); out(1, b2 + b5); out(6, b2 - b5);
-  out(2, b4 + b3); out(5, b4 - b3); out(3, b6 + b1); out(4, b6 - b1);
+inline void turn8(V8* r) {
+  V8 a[8], b[8];
+  for (int i = 0; i < 4; i++) { a[i * 2] = AIDX_LOW(r[i], r[i + 4]); a[i * 2 + 1] = AIDX_HIGH(r[i], r[i + 4]); }
+  for (int i = 0; i < 4; i++) { b[i * 2] = AIDX_LOW(a[i], a[i + 4]); b[i * 2 + 1] = AIDX_HIGH(a[i], a[i + 4]); }
+  for (int i = 0; i < 4; i++) { r[i * 2] = AIDX_LOW(b[i], b[i + 4]); r[i * 2 + 1] = AIDX_HIGH(b[i], b[i + 4]); }
 }
-
+inline void pass8(V8* r) {
+  V8 a0 = r[0] + r[4], a2 = r[0] - r[4], a4 = sar(r[2], 1) - r[6], a6 = r[2] + sar(r[6], 1);
+  V8 b0 = a0 + a6, b2 = a2 + a4, b4 = a2 - a4, b6 = a0 - a6;
+  V8 a1 = r[5] - r[3] - r[7] - sar(r[7], 1), a3 = r[1] + r[7] - r[3] - sar(r[3], 1);
+  V8 a5 = r[7] - r[1] + r[5] + sar(r[5], 1), a7 = r[3] + r[5] + r[1] + sar(r[1], 1);
+  V8 b1 = a1 + sar(a7, 2), b7 = a7 - sar(a1, 2), b3 = a3 + sar(a5, 2), b5 = sar(a3, 2) - a5;
+  r[0] = b0 + b7; r[7] = b0 - b7; r[1] = b2 + b5; r[6] = b2 - b5;
+  r[2] = b4 + b3; r[5] = b4 - b3; r[3] = b6 + b1; r[4] = b6 - b1;
+}
 inline void idct8(uint8_t* d, int s, int16_t* c) {
-  int t[64];
-  for (int i = 0; i < 8; i++)
-    idct8line([&](int k) { return (int)c[i * 8 + k]; }, [&](int k, int v) { t[i * 8 + k] = v; });
-  for (int i = 0; i < 8; i++)
-    idct8line([&](int k) { return t[k * 8 + i]; },
-              [&](int k, int v) { d[k * s + i] = clip(d[k * s + i] + ((v + 32) >> 6)); });
+  V8 r[8];
+  for (int i = 0; i < 8; i++) r[i] = load(c + i * 8);
+  turn8(r); pass8(r); turn8(r); pass8(r);
+  for (int i = 0; i < 8; i++) addRow<8>(d + i * s, r[i]);
   memset(c, 0, 128);
 }
+#undef AIDX_LOW
+#undef AIDX_HIGH
 
 // ---- Intra prediction. `av`: 1 left, 2 top, 4 top-right, 8 top-left.
 inline void fill(uint8_t* d, int s, int w, int h, int v) { for (int y = 0; y < h; y++) memset(d + y * s, v, w); }
@@ -166,18 +198,19 @@ inline void intraChroma(uint8_t* d, int s, int mode, int av) {  // 0 DC, 1 H, 2 
 template <int W>
 inline void lumaMcW(uint8_t* d, int ds, const uint8_t* r, int rs, int h, int fx, int fy) {
   auto six = [](int a, int b, int c, int e, int f, int g) { return a - 5 * b + 20 * c + 20 * e - 5 * f + g; };
+  auto px = [&](int a, int b, int c, int e, int f, int g) { return (uint8_t)clipLane((int16_t)(six(a, b, c, e, f, g) + 16) >> 5); };
   if (!(fx | fy)) { for (int y = 0; y < h; y++) memcpy(d + y * ds, r + y * rs, W); return; }
   uint8_t A[16 * 16], B[16 * 16];
   auto hor = [&](uint8_t* o, const uint8_t* p) {
     for (int y = 0; y < h; y++) for (int x = 0; x < W; x++) {
       const uint8_t* q = p + y * rs + x;
-      o[y * 16 + x] = clip((six(q[-2], q[-1], q[0], q[1], q[2], q[3]) + 16) >> 5);
+      o[y * 16 + x] = px(q[-2], q[-1], q[0], q[1], q[2], q[3]);
     }
   };
   auto ver = [&](uint8_t* o, const uint8_t* p) {
     for (int y = 0; y < h; y++) for (int x = 0; x < W; x++) {
       const uint8_t* q = p + y * rs + x;
-      o[y * 16 + x] = clip((six(q[-2 * rs], q[-rs], q[0], q[rs], q[2 * rs], q[3 * rs]) + 16) >> 5);
+      o[y * 16 + x] = px(q[-2 * rs], q[-rs], q[0], q[rs], q[2 * rs], q[3 * rs]);
     }
   };
   auto mid = [&](uint8_t* o) {
@@ -209,12 +242,24 @@ inline void lumaMc(uint8_t* d, int ds, const uint8_t* r, int rs, int w, int h, i
   else lumaMcW<4>(d, ds, r, rs, h, fx, fy);
 }
 
-inline void chromaMc(uint8_t* d, int ds, const uint8_t* r, int rs, int w, int h, int fx, int fy) {
-  int a = (8 - fx) * (8 - fy), b = fx * (8 - fy), c = (8 - fx) * fy, e = fx * fy;
-  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-    const uint8_t* q = r + y * rs + x;
-    d[y * ds + x] = (a * q[0] + b * q[1] + c * q[rs] + e * q[rs + 1] + 32) >> 6;
+template <int W>
+inline void chromaMcW(uint8_t* __restrict d, int ds, const uint8_t* __restrict r, int rs, int h, int fx, int fy) {
+  if (!(fx | fy)) { for (int y = 0; y < h; y++) memcpy(d + y * ds, r + y * rs, W); return; }
+  const uint16_t a = (8 - fx) * (8 - fy), b = fx * (8 - fy), c = (8 - fx) * fy, e = fx * fy;
+  for (int y = 0; y < h; y++, d += ds, r += rs) {
+    const uint8_t* q = r + rs;
+    for (int x = 0; x < W; x++) d[x] = (uint16_t)(a * r[x] + b * r[x + 1] + c * q[x] + e * q[x + 1] + 32) >> 6;
   }
+}
+inline void chromaMc(uint8_t* d, int ds, const uint8_t* r, int rs, int w, int h, int fx, int fy) {
+  if (w == 8) chromaMcW<8>(d, ds, r, rs, h, fx, fy);
+  else if (w == 4) chromaMcW<4>(d, ds, r, rs, h, fx, fy);
+  else chromaMcW<2>(d, ds, r, rs, h, fx, fy);
+}
+inline void average(uint8_t* __restrict d, int ds, const uint8_t* __restrict a, const uint8_t* __restrict b, int w, int h) {  // a, b: 16 per row
+  auto run = [&](auto W) { for (int y = 0; y < h; y++) for (int x = 0; x < W.value; x++) d[y * ds + x] = (a[y * 16 + x] + b[y * 16 + x] + 1) >> 1; };
+  if (w == 16) run(std::integral_constant<int, 16>()); else if (w == 8) run(std::integral_constant<int, 8>());
+  else if (w == 4) run(std::integral_constant<int, 4>()); else run(std::integral_constant<int, 2>());
 }
 
 // ---- Deblocking. `dx` steps across the edge, `dy` along it.

@@ -14,6 +14,10 @@ internal object AidxNative {
     external fun destroy(decoder: Long)
     external fun decode(decoder: Long, data: ByteBuffer, offset: Int, size: Int, timeUs: Long): Boolean
     external fun setThreads(decoder: Long, threads: Int)
+    /** Saves work: 0 nothing, 1 no smoothing on side pictures, 2 leaves side pictures out. */
+    external fun setEase(decoder: Long, level: Int)
+    /** Fills [out] with processor nanoseconds spent and pictures finished since the start. */
+    external fun work(decoder: Long, out: LongArray)
     external fun drain(decoder: Long)
     external fun flush(decoder: Long)
     external fun error(decoder: Long): String

@@ -14,4 +14,7 @@ for s in $(seq 1 "${1:-60}"); do
 done
 "$t/tsan" h264 "$t/a" -t 4
 "$t/tsan" h264 "$t/a" -t 4 -vary 1
+"$t/tsan" h264 "$t/b" -t 6
+"$t/tsan" h264 "$t/b" -t 6 -vary 1
+for s in 1 2 3 4 5 6; do "$t/tsan" h264 "$t/a" -t 6 -fuzz "$s"; "$t/tsan" h264 "$t/b" -t 6 -fuzz "$s"; done
 echo "fuzz passed"

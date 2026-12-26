@@ -30,7 +30,7 @@ internal class AidxDecoder(
     private val outputs = ArrayDeque<VideoDecoderOutputBuffer>()
     private val frameMs = Processors.frameMs(format.frameRate)
     private val scheduler = StageScheduler(frameMs)
-    private val governor = ThreadGovernor(threads, maxThreads)
+    private val effort = Effort(threads, maxThreads, frameMs)
     private var handle = AidxNative.create(codec, maxThreads, config).also { AidxNative.setThreads(it, threads) }
     private var startUs = C.TIME_UNSET
     private var epoch = 0
@@ -135,17 +135,16 @@ internal class AidxDecoder(
             flushPending = false
             if (!flushNow) input = inputs.removeFirst()
         }
-        if (flushNow) { AidxNative.flush(handle); return true }
-        balanceThreads()
+        // After a seek nothing is ready yet; that is not the decoder being slow.
+        if (flushNow) { AidxNative.flush(handle); nextBalanceMs = SystemClock.elapsedRealtime() + 700; return true }
+        balance()
         val buffer = checkNotNull(input)
         val end = buffer.isEndOfStream
         if (end) {
             AidxNative.drain(handle)
         } else {
             val data = checkNotNull(buffer.data)
-            val t = System.nanoTime()
             val ok = AidxNative.decode(handle, data, data.position(), data.remaining(), buffer.timeUs)
-            EngineStats.decoded(System.nanoTime() - t)
             if (!ok) throw DecoderException("Not covered by AIDX: " + AidxNative.error(handle))
         }
         collect(mine)
@@ -178,18 +177,34 @@ internal class AidxDecoder(
         }
     }
 
-    /** Once a second: more CPU threads when pictures run late, fewer when there is time to spare. */
-    private fun balanceThreads() {
+    /** Four times a second: threads for the measured work, and less work when even all threads are too slow. */
+    private fun balance() {
         val now = SystemClock.elapsedRealtime()
         if (now < nextBalanceMs) return
-        val ready = synchronized(lock) { outputs.size + enhancing.size }
-        if (nextBalanceMs != 0L && governor.update(ready, MAX_FRAMES, tuning.thermal)) {
-            AidxNative.setThreads(handle, governor.threads)
-            EngineStats.threads = governor.threads
-            EngineStats.event(now, "CPU: ${governor.threads} decoder threads ($ready pictures ready)")
+        val first = nextBalanceMs == 0L
+        nextBalanceMs = now + 1000L / Effort.PER_SECOND
+        AidxNative.work(handle, spent)
+        val pictures = spent[1] - seenPictures
+        if (pictures >= 3) {
+            val ms = (spent[0] - seenNanos) / 1e6f / pictures
+            EngineStats.workMs = if (EngineStats.workMs == 0f) ms else EngineStats.workMs * 0.8f + ms * 0.2f
+            seenNanos = spent[0]; seenPictures = spent[1]
         }
-        nextBalanceMs = now + 1000
+        if (first) return
+        var ready = 0
+        var waiting = 0
+        synchronized(lock) { ready = outputs.size + enhancing.size; waiting = inputs.size }
+        if (!effort.update(ready, MAX_FRAMES, waiting, EngineStats.workMs, tuning.thermal)) return
+        AidxNative.setThreads(handle, effort.threads)
+        AidxNative.setEase(handle, effort.ease)
+        EngineStats.threads = effort.threads
+        EngineStats.ease = effort.ease
+        val saving = arrayOf("", ", no smoothing on side pictures", ", side pictures left out")[effort.ease]
+        EngineStats.event(now, "CPU: ${effort.threads} threads$saving: ${effort.reason}")
     }
+    private val spent = LongArray(2)
+    private var seenNanos = 0L
+    private var seenPictures = 0L
     private var nextBalanceMs = 0L
 
     private fun enhanceLoop() {

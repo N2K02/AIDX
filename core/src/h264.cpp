@@ -1,9 +1,11 @@
 // AIDX H.264 decoder: Baseline (no FMO/ASO), Main and High, 8-bit 4:2:0, progressive.
 //
-// Two stages run at the same time:
-//   1. the caller's thread reads the bitstream into per-macroblock records (inherently serial);
-//   2. a reconstruction thread turns finished records into pixels, with rows spread over all workers.
-// Stage 1 never needs pixels, so it can already read picture N+1 while picture N is being drawn.
+// Three stages run at the same time:
+//   1. the caller's thread reads slice headers and manages reference pictures;
+//   2. readers turn the compressed data of several pictures into per-macroblock records, one picture each;
+//   3. a reconstruction thread turns finished records into pixels, with rows spread over all workers.
+// Stage 2 never needs pixels. Of an earlier picture it needs only the motion at the same position (for
+// direct prediction), so a reader follows a little behind the reader of that picture.
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -65,6 +67,8 @@ struct Slice {
   int16_t w[2][32][3], o[2][32][3];
   int16_t iw[32][32];  // implicit weight of list 1
   bool spatial = true;
+  int scale[32];           // direct prediction in time, one factor per reference
+  bool colLong = false;    // the co-located picture is a long-term reference
 };
 
 struct Planes {
@@ -79,13 +83,27 @@ struct Planes {
   }
 };
 
+// Records are large, so pictures hand them back for the next one.
+struct Shelf {
+  std::mutex m;
+  std::vector<std::vector<Mb>> mb;
+};
+
 struct Pic {
+  ~Pic() {
+    if (!shelf || mb.empty()) return;
+    std::lock_guard<std::mutex> l(shelf->m);
+    if (shelf->mb.size() < 8) shelf->mb.push_back(std::move(mb));
+  }
+  std::shared_ptr<Shelf> shelf;
   std::shared_ptr<Planes> px;
   std::vector<Mb> mb;
   std::vector<int16_t> coef;
   std::deque<Slice> slices;
   int id = 0, poc = 0, frameNum = 0, picNum = 0, longIdx = -1;
-  bool ref = false, corrupt = false, idr = false, missing = false;
+  bool ref = false, idr = false, missing = false, light = false;
+  std::atomic<bool> corrupt{false};
+  std::atomic<int> read{0};  // macroblocks before this one are final
   int64_t pts = 0;
   bool done = false;  // guarded by Impl::m
 };
@@ -132,26 +150,7 @@ class Cabac {
       st_[i] = s <= 63 ? (63 - s) << 1 : (s - 64) << 1 | 1;
     }
   }
-  int get(int ctx) {
-    uint8_t& s = st_[ctx];
-    int state = s >> 1, bin = s & 1;
-    uint32_t lps = kRangeLps[state * 4 + (range_ >> 6 & 3)];
-    range_ -= lps;
-    uint64_t sc = (uint64_t)range_ << bits_;
-    if (val_ < sc) {
-      s = kStateTrans[state * 2 + 1] << 1 | bin;
-      if (range_ >= 256) return bin;
-      range_ <<= 1; bits_--;
-    } else {
-      val_ -= sc;
-      int sh = __builtin_clz(lps) - 23;
-      range_ = lps << sh; bits_ -= sh;
-      s = kStateTrans[state * 2] << 1 | (state ? bin : bin ^ 1);
-      bin ^= 1;
-    }
-    if (bits_ < 0) fill();
-    return bin;
-  }
+  int get(int ctx) { return step(st_[ctx], range_, val_, bits_); }
   int bypass() {
     if (--bits_ < 0) fill();
     uint64_t sc = (uint64_t)range_ << bits_;
@@ -166,18 +165,81 @@ class Cabac {
     if (range_ < 256) { range_ <<= 1; if (--bits_ < 0) fill(); }
     return 0;
   }
+  // The same decoder with its registers in local variables. Context bytes could alias the members, so
+  // through `this` every bin would reload them; in long coefficient runs that costs more than decoding.
+  class Fast {
+   public:
+    explicit Fast(Cabac& c) : c_(c), val_(c.val_), range_(c.range_), bits_(c.bits_) {}
+    ~Fast() { c_.val_ = val_; c_.range_ = range_; c_.bits_ = bits_; }
+    int get(int ctx) { return c_.step(c_.st_[ctx], range_, val_, bits_); }
+    int bypass() {
+      if (--bits_ < 0) c_.fill(val_, bits_);
+      uint64_t sc = (uint64_t)range_ << bits_;
+      if (val_ < sc) return 0;
+      val_ -= sc;
+      return 1;
+    }
+   private:
+    Cabac& c_;
+    uint64_t val_;
+    uint32_t range_;
+    int bits_;
+  };
   // Byte position of raw data following a terminate() that returned 1.
   size_t rawPos() const { return (at_ * 8 - (bits_ - 7) + 7) / 8; }
   bool overrun() const { return over_ > 16; }
 
  private:
-  void fill() {  // keeps bits_ >= 0; at most 9 + 47 bits held
-    while (bits_ < 40) {
+  // Range and next state for every state byte, so that no step has to be computed twice.
+  struct Steps {
+    uint8_t lps[128][4], likely[128], unlikely[128];
+    Steps() {
+      for (int s = 0; s < 128; s++) {
+        const int state = s >> 1, bin = s & 1;
+        for (int q = 0; q < 4; q++) lps[s][q] = kRangeLps[state * 4 + q];
+        likely[s] = kStateTrans[state * 2 + 1] << 1 | bin;
+        unlikely[s] = kStateTrans[state * 2] << 1 | (state ? bin : bin ^ 1);
+      }
+    }
+  };
+  inline static const Steps kSteps;
+  inline __attribute__((always_inline)) int step(uint8_t& st, uint32_t& range, uint64_t& val, int& bits) {
+    const uint8_t s = st;
+    const uint32_t lps = kSteps.lps[s][range >> 6 & 3];
+    range -= lps;
+    const uint64_t sc = (uint64_t)range << bits;
+    int bin = s & 1;
+    if (__builtin_expect(val < sc, 1)) {
+      st = kSteps.likely[s];
+      const int sh = range < 256;
+      range <<= sh; bits -= sh;
+    } else {
+      val -= sc;
+      const int sh = __builtin_clz(lps) - 23;
+      range = lps << sh; bits -= sh;
+      st = kSteps.unlikely[s];
+      bin ^= 1;
+    }
+    if (__builtin_expect(bits < 0, 0)) fill(val, bits);
+    return bin;
+  }
+  void fill() { fill(val_, bits_); }
+  void fill(uint64_t& val, int& bits) {  // keeps bits >= 0; at most 9 + 47 bits held
+    if (at_ + 8 <= n_ && bits < 0) {     // all bytes at once, away from the end
+      const int k = (47 - bits) / 8;
+      uint64_t v;
+      memcpy(&v, d_ + at_, 8);
+      v = __builtin_bswap64(v) >> (64 - 8 * k);
+      val = val << (8 * k) | v;
+      bits += 8 * k; at_ += k;
+      return;
+    }
+    while (bits < 40) {
       uint8_t b = 0;
       if (at_ < n_) b = d_[at_]; else over_++;
       at_++;
-      val_ = val_ << 8 | b;
-      bits_ += 8;
+      val = val << 8 | b;
+      bits += 8;
     }
   }
   const uint8_t* d_ = nullptr;
@@ -326,12 +388,118 @@ Pps parsePps(Bits& b, int* id, const std::map<int, std::shared_ptr<Sps>>& sps) {
 }
 
 // ---- Decoder
+// The data of one slice, ready to be read by any thread.
+struct SliceData { std::vector<uint8_t> bytes; Bits at; Slice* slice; int id, first, qp, cabacIdc; };
+struct Job {
+  PicP pic, before;  // `before` fills holes in damaged pictures
+  std::vector<SliceData> data;
+  int w, h;
+  bool direct8, taken = false, ready = false;
+};
+
+// Lets readers wait for each other's progress.
+class Progress {
+ public:
+  void publish(Pic& p, int mb) {
+    p.read.store(mb);
+    if (sleepers_.load() > 0) { { std::lock_guard<std::mutex> l(m_); } cv_.notify_all(); }
+  }
+  int wait(const Pic& p, int mb, int comfortable) {
+    int v = p.read.load();
+    if (v > mb) return v;
+    std::unique_lock<std::mutex> l(m_);
+    sleepers_++;
+    cv_.wait(l, [&] { return p.read.load() > comfortable; });
+    sleepers_--;
+    return p.read.load();
+  }
+ private:
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::atomic<int> sleepers_{0};
+};
+
+// ---- Stage 2. One per thread; holds everything that changes from macroblock to macroblock.
+class Reader {
+ public:
+  explicit Reader(Progress& p) : progress_(p) {}
+  void picture(Job& j) {
+    Pic& p = *j.pic;
+    cur_ = &p; w_ = j.w; h_ = j.h; direct8_ = j.direct8;
+    const int total = w_ * h_;
+    if (p.shelf) {
+      std::lock_guard<std::mutex> l(p.shelf->m);
+      while (p.mb.empty() && !p.shelf->mb.empty()) { p.mb = std::move(p.shelf->mb.back()); p.shelf->mb.pop_back(); if ((int)p.mb.size() != total) p.mb.clear(); }
+    }
+    if (p.mb.empty()) p.mb.resize(total); else for (Mb& m : p.mb) m.slice = -1;
+    if (p.coef.size() != (size_t)total * 384) p.coef.assign((size_t)total * 384, 0);
+    open_ = true;
+    int end = 0;
+    for (size_t i = 0; i < j.data.size(); i++) {
+      SliceData& d = j.data[i];
+      limit_ = total;  // a later slice may write these macroblocks again
+      for (size_t k = i + 1; k < j.data.size(); k++) limit_ = std::min(limit_, j.data[k].first);
+      if (d.first > end) open_ = false;  // a hole, filled at the end
+      b_ = d.at; sl_ = d.slice; pps_c_ = d.slice->pps; sid_ = d.id; qp_ = d.qp; lastDqp_ = false; colRead_ = -1;
+      try {
+        if (pps_c_->cabac) {
+          c_.init(b_.data(), b_.size() / 8, (b_.pos() + 7) / 8);
+          c_.contexts(d.cabacIdc + 1, d.qp);
+          sliceData<true>(d.first);
+        } else sliceData<false>(d.first);
+      } catch (const Bad&) { p.corrupt = true; open_ = false; }
+      end = std::max(end, mbi_ + 1);
+    }
+    conceal(j);
+    j.data.clear();
+    progress_.publish(p, INT_MAX);
+  }
+  static int chromaQp(const Pps& p, int qp, int c) { return kChromaQp[dsp::clip3(0, 51, qp + p.cqp[c])]; }
+
+ private:
+  // Macroblocks that never arrived: copy the last reference, or plain gray without one.
+  void conceal(Job& j) {
+    Pic* c = j.pic.get();
+    bool any = false;
+    for (Mb& m : c->mb) if (m.slice < 0 || m.bad) any = true;
+    if (!any) return;
+    c->corrupt = true;
+    c->slices.emplace_back();
+    Slice& s = c->slices.back();
+    s.hold = std::make_shared<Pps>(); s.pps = s.hold.get(); s.deblock = 1;
+    const PicP& r = j.before;
+    if (r) { s.num[0] = 1; s.list[0] = {r}; }
+    for (size_t i = 0; i < c->mb.size(); i++) if (c->mb[i].slice < 0 || c->mb[i].bad) {
+      Mb& m = c->mb[i];
+      m = Mb(); m.slice = (int)c->slices.size() - 1; m.skip = true;
+      memset(m.mv, 0, sizeof m.mv); memset(m.ref, -1, sizeof m.ref); memset(m.refId, -1, sizeof m.refId);
+      memset(&c->coef[i * 384], 0, 768);
+      if (r) for (int k = 0; k < 4; k++) { m.ref[0][k] = 0; m.refId[0][k] = r->id; }
+      else { m.kind = kI16; m.i16 = 2; }
+    }
+  }
+#include "h264_parse.inc"
+  Progress& progress_;
+  Pic* cur_ = nullptr;
+  Slice* sl_ = nullptr;
+  const Pps* pps_c_ = nullptr;
+  Bits b_;
+  Cabac c_;
+  int w_ = 0, h_ = 0, limit_ = 0, colRead_ = -1;
+  bool direct8_ = false, open_ = true;
+};
+
 class H264 final : public VideoDecoder {
  public:
-  explicit H264(int threads) : pool_(std::max(1, threads)), recon_([this] { reconLoop(); }) {}
+  explicit H264(int threads) : pool_(std::max(1, threads)), most_(std::max(1, threads)), recon_([this] { reconLoop(); }) {
+    const int n = most_ >= 6 ? 4 : most_ >= 4 ? 3 : most_ >= 2 ? 2 : 1;
+    for (int i = 0; i < n; i++) readers_.emplace_back([this, i] { readLoop(i); });
+    setThreads(threads);
+  }
   ~H264() override {
     { std::lock_guard<std::mutex> l(m_); stop_ = true; }
     cv_.notify_all();
+    for (auto& t : readers_) t.join();
     recon_.join();
   }
 
@@ -354,6 +522,7 @@ class H264 final : public VideoDecoder {
   }
 
   bool decode(const uint8_t* d, size_t n, int64_t pts) override {
+    draining_ = false;
     if (!err_.empty()) return false;
     bool annex = n > 3 && !d[0] && !d[1] && (d[2] == 1 || (!d[2] && d[3] == 1));
     if (annex || !nalLen_) { if (!annexB(d, n, pts)) return false; }
@@ -370,8 +539,14 @@ class H264 final : public VideoDecoder {
 
   bool next(Frame* f) override {
     if (out_.empty()) return false;
-    PicP p = out_.front(); out_.pop_front();
-    waitDone(*p);
+    PicP p = out_.front();
+    {
+      // Hand over what is finished; waiting here would stop the readers from working ahead.
+      std::unique_lock<std::mutex> l(m_);
+      if (!p->done && !draining_) return false;
+      cv_.wait(l, [&] { return p->done; });
+    }
+    out_.pop_front();
     f->width = cropW_; f->height = cropH_;
     for (int i = 0; i < 3; i++) {
       int sh = i ? 1 : 0;
@@ -382,13 +557,25 @@ class H264 final : public VideoDecoder {
     f->owner = p->px;
     return true;
   }
-  void drain() override { finishPicture(); bump(0); }
+  void drain() override { finishPicture(); bump(0); draining_ = true; }
   void flush() override {
     finishPicture();
     out_.clear(); wait_.clear(); dpb_.clear(); lastRef_.reset();
     prevMsb_ = prevLsb_ = prevFrameNum_ = prevOffset_ = 0; needIdr_ = true;
   }
-  void setThreads(int n) override { pool_.setActive(std::max(1, n)); }
+  // The split between reading and drawing follows what this video really needs.
+  void setThreads(int n) override {
+    n = std::min(std::max(1, n), most_);
+    const double r = (double)readNanos_, d = (double)pool_.nanos();
+    const int most = std::min((int)readers_.size(), std::max(1, n - 1));
+    int read = r + d > 0 ? (int)(n * r / (r + d) + 0.5) : (n + 1) / 3;
+    read = std::min(std::max(1, read), most);
+    { std::lock_guard<std::mutex> l(m_); activeReaders_ = read; }
+    cv_.notify_all();
+    pool_.setActive(std::max(1, n - read));
+  }
+  void setEase(int level) override { ease_ = level; }
+  void work(uint64_t* nanos, uint64_t* pictures) const override { *nanos = readNanos_ + pool_.nanos(); *pictures = drawn_; }
   const std::string& error() const override { return err_; }
 
  private:
@@ -449,6 +636,7 @@ class H264 final : public VideoDecoder {
     auto is = sps_.find(pps->sps);
     if (is == sps_.end()) throw Bad{"no SPS"};
     if (needIdr_ && !idr && type != 2) return;  // wait for a clean entry point
+    if (ease_ >= 2 && !refIdc) return;          // nothing refers to this picture
     int frameNum = b.get(is->second->frameNumBits), idrId = idr ? b.ue() : 0, lsb = 0, dBottom = 0, d0 = 0, d1 = 0;
     const Sps& s = *is->second;
     if (s.pocType == 0) { lsb = b.get(s.pocLsbBits); if (pps->picOrder) dBottom = b.se(); }
@@ -465,8 +653,7 @@ class H264 final : public VideoDecoder {
     Pic& pic = *cur_;
     pic.slices.emplace_back();
     Slice& sl = pic.slices.back();
-    sl_ = &sl;
-    sl.type = type; sl.hold = pps; sl.pps = pps.get(); pps_c_ = pps.get();
+    sl.type = type; sl.hold = pps; sl.pps = pps.get();
     if (type == 1) sl.spatial = b.bit();
     if (type != 2) {
       sl.num[0] = pps->refs[0]; sl.num[1] = type == 1 ? pps->refs[1] : 0;
@@ -495,15 +682,15 @@ class H264 final : public VideoDecoder {
     }
     if (b.overrun() || first >= w_ * h_) throw Bad{"slice header"};
     needIdr_ = false;
-    qp_ = qp; lastDqp_ = false;
-    sid_ = (int)pic.slices.size() - 1;
-    if (type == 1) setupDirect(sl);
-    if (pps->cabac) {
-      size_t at = (b.pos() + 7) / 8;
-      c_.init(b.data(), b.size() / 8, at);
-      c_.contexts(cabacIdc + 1, qp);
-      sliceData<true>(first);
-    } else sliceData<false>(first);
+    if (type == 1) {  // now, because marking may change these pictures before the data is read
+      const Pic& col = *sl.list[1][0];
+      sl.colLong = col.longIdx >= 0;
+      for (int i = 0; i < sl.num[0]; i++) {
+        const Pic& a = *sl.list[0][i];
+        sl.scale[i] = a.longIdx >= 0 || a.poc == col.poc ? INT_MAX : distScale(a.poc, col.poc);
+      }
+    }
+    job_->data.push_back({std::move(rbsp_), b, &sl, (int)pic.slices.size() - 1, first, qp, cabacIdc});
   }
 
   void activate(const std::shared_ptr<Sps>& s) {
@@ -533,7 +720,7 @@ class H264 final : public VideoDecoder {
     p->px = std::make_shared<Planes>(w_ * 16, h_ * 16);
     p->mb.resize(w_ * h_);
     for (Mb& m : p->mb) { m.kind = kI16; memset(m.ref, -1, sizeof m.ref); memset(m.mv, 0, sizeof m.mv); }
-    p->id = nextId_++; p->done = true; p->missing = true;
+    p->id = nextId_++; p->done = true; p->missing = true; p->read = INT_MAX;
     lastRef_ = p;
     return p;
   }
@@ -551,7 +738,7 @@ class H264 final : public VideoDecoder {
         PicP src = lastRef_ ? lastRef_ : gray();
         auto g = std::make_shared<Pic>();
         waitDone(*src);
-        g->px = src->px; g->mb = src->mb; g->frameNum = fn; g->ref = true; g->missing = true; g->done = true;
+        g->px = src->px; g->mb = src->mb; g->frameNum = fn; g->ref = true; g->missing = true; g->done = true; g->read = INT_MAX;
         g->id = nextId_++; g->poc = src->poc;
         slide(); dpb_.push_back(g);
         if (fn < prevFrameNum_) prevOffset_ += maxNum;
@@ -584,12 +771,14 @@ class H264 final : public VideoDecoder {
     cur_ = std::make_shared<Pic>();
     Pic& p = *cur_;
     p.px = takePlanes();
-    p.mb.resize(w_ * h_);
+    p.shelf = shelf_;
+    p.light = ease_ >= 1 && !refIdc;
+    job_ = std::make_unique<Job>();
+    job_->pic = cur_; job_->w = w_; job_->h = h_; job_->direct8 = s.direct8;
     {
       std::lock_guard<std::mutex> l(m_);
       if (!freeCoef_.empty()) { p.coef = std::move(freeCoef_.back()); freeCoef_.pop_back(); }
     }
-    if (p.coef.size() != (size_t)w_ * h_ * 384) p.coef.assign((size_t)w_ * h_ * 384, 0);
     p.id = nextId_++; p.poc = poc; p.frameNum = frameNum; p.idr = idr; p.pts = pts;
     refIdc_ = refIdc; mmco_.clear(); longIdr_ = false; adaptive_ = false;
   }
@@ -734,33 +923,15 @@ class H264 final : public VideoDecoder {
   void finishPicture() {
     if (!cur_) return;
     PicP c = cur_;
-    // Conceal macroblocks that never arrived: copy the last reference, or plain gray without one.
-    bool any = false;
-    for (Mb& m : c->mb) if (m.slice < 0 || m.bad) any = true;
-    if (any) {
-      c->corrupt = true;
-      c->slices.emplace_back();
-      Slice& s = c->slices.back();
-      s.hold = std::make_shared<Pps>(); s.pps = s.hold.get(); s.deblock = 1;
-      PicP r = lastRef_;
-      if (r) { s.num[0] = 1; s.list[0] = {r}; }
-      for (size_t i = 0; i < c->mb.size(); i++) if (c->mb[i].slice < 0 || c->mb[i].bad) {
-        Mb& m = c->mb[i];
-        m = Mb(); m.slice = (int)c->slices.size() - 1; m.skip = true;
-        memset(m.mv, 0, sizeof m.mv); memset(m.ref, -1, sizeof m.ref); memset(m.refId, -1, sizeof m.refId);
-        memset(&c->coef[i * 384], 0, 768);
-        if (r) for (int k = 0; k < 4; k++) { m.ref[0][k] = 0; m.refId[0][k] = r->id; }
-        else { m.kind = kI16; m.i16 = 2; }
-      }
-    }
+    job_->before = lastRef_;
     if (refIdc_) { mark(c); lastRef_ = c; }
     if (c->idr) bump(0);
     wait_.push_back(c);
-    cur_.reset(); sl_ = nullptr;
+    cur_.reset();
     {
       std::unique_lock<std::mutex> l(m_);
-      cv_.wait(l, [this] { return jobs_.size() < 3; });  // bounds memory
-      jobs_.push_back(c);
+      cv_.wait(l, [this] { return (int)jobs_.size() < 2 + activeReaders_; });  // bounds memory
+      jobs_.push_back(std::move(job_));
     }
     cv_.notify_all();
     bump(active_->reorder);
@@ -774,7 +945,29 @@ class H264 final : public VideoDecoder {
   }
   void waitDone(Pic& p) { std::unique_lock<std::mutex> l(m_); cv_.wait(l, [&] { return p.done; }); }
 
-#include "h264_parse.inc"
+  // Pictures are taken in order, so whatever a reader waits for is already being read.
+  void readLoop(int index) {
+    Reader reader(progress_);
+    for (;;) {
+      Job* j = nullptr;
+      {
+        std::unique_lock<std::mutex> l(m_);
+        auto open = [&] {
+          j = nullptr;
+          for (auto& q : jobs_) if (!q->taken) { j = q.get(); break; }
+          return j && index < activeReaders_;
+        };
+        cv_.wait(l, [&] { return open() || (stop_ && !j); });
+        if (!j) return;
+        j->taken = true;
+      }
+      const uint64_t t = threadNanos();
+      reader.picture(*j);
+      readNanos_ += threadNanos() - t;
+      { std::lock_guard<std::mutex> l(m_); j->ready = true; }
+      cv_.notify_all();
+    }
+  }
 #include "h264_recon.inc"
 
   // ---- State
@@ -786,11 +979,12 @@ class H264 final : public VideoDecoder {
   std::vector<uint8_t> rbsp_;
   std::map<int, std::vector<uint8_t>> seen_[2];
   Bits b_;
-  Cabac c_;
   int w_ = 0, h_ = 0, cropX_ = 0, cropY_ = 0, cropW_ = 0, cropH_ = 0;
   PicP cur_, lastRef_;
-  Slice* sl_ = nullptr;
-  const Pps* pps_c_ = nullptr;
+  std::unique_ptr<Job> job_;  // the picture whose slices are arriving
+  std::shared_ptr<Shelf> shelf_ = std::make_shared<Shelf>();
+  bool draining_ = false;
+  std::atomic<int> ease_{0};
   std::vector<PicP> dpb_, wait_;
   std::deque<PicP> out_;
   std::vector<std::array<int, 3>> mmco_;
@@ -800,12 +994,17 @@ class H264 final : public VideoDecoder {
 
   std::mutex m_;
   std::condition_variable cv_;
-  std::deque<PicP> jobs_;
+  std::deque<std::unique_ptr<Job>> jobs_;
+  int activeReaders_ = 1;
+  Progress progress_;
+  std::atomic<uint64_t> readNanos_{0}, drawn_{0};
   std::vector<std::shared_ptr<Planes>> freePx_;
   std::vector<std::vector<int16_t>> freeCoef_;
   bool stop_ = false;
   Workers pool_;
-  std::thread recon_;  // last: starts after everything above exists
+  const int most_;
+  std::thread recon_;  // last: these start after everything above exists
+  std::vector<std::thread> readers_;
 };
 
 }  // namespace

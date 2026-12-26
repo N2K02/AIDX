@@ -36,6 +36,13 @@ FN(jboolean, decode)(JNIEnv* e, jobject, jlong h, jobject buf, jint offset, jint
   return as<VideoDecoder>(h)->decode(p + offset, size, pts);
 }
 FN(void, setThreads)(JNIEnv*, jobject, jlong h, jint n) { as<VideoDecoder>(h)->setThreads(n); }
+FN(void, setEase)(JNIEnv*, jobject, jlong h, jint n) { as<VideoDecoder>(h)->setEase(n); }
+FN(void, work)(JNIEnv* e, jobject, jlong h, jlongArray out) {
+  uint64_t v[2];
+  as<VideoDecoder>(h)->work(&v[0], &v[1]);
+  jlong o[2] = {(jlong)v[0], (jlong)v[1]};
+  e->SetLongArrayRegion(out, 0, 2, o);
+}
 FN(void, drain)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->drain(); }
 FN(void, flush)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->flush(); }
 FN(jstring, error)(JNIEnv* e, jobject, jlong h) { return str(e, as<VideoDecoder>(h)->error()); }

@@ -1,4 +1,4 @@
-  // ---- Stage 1: bitstream -> macroblock records (included inside class H264)
+  // ---- Bitstream -> macroblock records (included inside class Reader)
   static int at(int x, int y) { return (y + 1) * 8 + x + 1; }
 
   template <bool CB>
@@ -9,6 +9,8 @@
       int run = -1;
       for (;; mbi_++) {
         if (mbi_ >= total) throw Bad{"too many macroblocks"};
+        // Every eighth macroblock tells followers how far this picture is.
+        if (open_ && !(mbi_ & 7) && mbi_ > cur_->read.load(std::memory_order_relaxed)) progress_.publish(*cur_, std::min(mbi_, limit_));
         beginMb();
         bool skip = false;
         if (sl_->type != 2) {
@@ -88,16 +90,11 @@
   }
 
   // ---- Direct prediction
-  void setupDirect(Slice& sl) {
-    for (int i = 0; i < sl.num[0]; i++) {
-      const Pic &a = *sl.list[0][i], &b = *sl.list[1][0];
-      scale_[i] = a.longIdx >= 0 || a.poc == b.poc ? INT_MAX : distScale(a.poc, b.poc);
-    }
-  }
   void direct(int8_t ref[2][4], int16_t mv[2][16][2]) {
     const Pic& cp = *sl_->list[1][0];
+    if (colRead_ <= mbi_) colRead_ = progress_.wait(cp, mbi_, std::min(mbi_ + 2 * w_, w_ * h_ - 1));
     const Mb& col = cp.mb[mbi_];
-    bool d8 = active_->direct8;
+    bool d8 = direct8_;
     auto corner = [&](int b) { return d8 ? (b & 8 ? 12 : 0) + (b & 2 ? 3 : 0) : b; };
     if (sl_->spatial) {
       int r[2], p[2][2] = {};
@@ -114,7 +111,7 @@
       for (int b = 0; b < 16; b++) {
         int k = corner(b), q = (b >> 3) * 2 + (b >> 1 & 1);
         bool zero = false;
-        if (cp.longIdx < 0 && !col.intra()) {
+        if (!sl_->colLong && !col.intra()) {
           int cl = col.ref[0][q] >= 0 ? 0 : 1;
           const int16_t* v = col.mv[cl][k];
           zero = col.ref[cl][q] == 0 && v[0] >= -1 && v[0] <= 1 && v[1] >= -1 && v[1] <= 1;
@@ -136,8 +133,8 @@
         }
         ref[0][q] = r; ref[1][q] = 0;
         for (int c = 0; c < 2; c++) {
-          if (scale_[r] == INT_MAX) { mv[0][b][c] = v[c]; mv[1][b][c] = 0; }
-          else { mv[0][b][c] = (scale_[r] * v[c] + 128) >> 8; mv[1][b][c] = mv[0][b][c] - v[c]; }
+          if (sl_->scale[r] == INT_MAX) { mv[0][b][c] = v[c]; mv[1][b][c] = 0; }
+          else { mv[0][b][c] = (sl_->scale[r] * v[c] + 128) >> 8; mv[1][b][c] = mv[0][b][c] - v[c]; }
         }
       }
     }
@@ -159,7 +156,7 @@
     Mb& m = *m_c_;
     m.direct = true;
     m.part = same ? 0 : 3;
-    for (auto& s : m.sub) s = active_->direct8 ? 0 : 3;
+    for (auto& s : m.sub) s = direct8_ ? 0 : 3;
     storeMotion();
   }
 
@@ -267,7 +264,7 @@
     Mb& m = *m_c_;
     const bool B = sl_->type == 1;
     fillCache();
-    if (B && t == 0) { directMb(); *t8ok = active_->direct8; return; }
+    if (B && t == 0) { directMb(); *t8ok = direct8_; return; }
     if (t == (B ? 22 : 3) || (!B && t == 4)) {
       m.part = 3;
       int st[4], use[4], ref[2][4];
@@ -276,7 +273,7 @@
         st[q] = subType<CB>();
         use[q] = B ? bsub[st[q]][0] : 1;
         m.sub[q] = B ? bsub[st[q]][1] : st[q];
-        if (B && !st[q]) { anyDirect = true; m.sub[q] = active_->direct8 ? 0 : 3; if (!active_->direct8) *t8ok = false; }
+        if (B && !st[q]) { anyDirect = true; m.sub[q] = direct8_ ? 0 : 3; if (!direct8_) *t8ok = false; }
         else if (m.sub[q]) *t8ok = false;
       }
       int8_t dr[2][4]; int16_t dv[2][16][2];
@@ -357,6 +354,7 @@
   int blockCabac(int cat, int max, int cbfInc) {
     static const int sig[6] = {105, 120, 134, 149, 152, 402}, last[6] = {166, 181, 195, 210, 213, 417}, lev[6] = {227, 237, 247, 257, 266, 426};
     if (cbfInc >= 0 && !c_.get(85 + cat * 4 + cbfInc)) return 0;
+    Cabac::Fast c_(this->c_);
     int n = 0, i = 0;
     for (; i < max - 1; i++)
       if (c_.get(sig[cat] + (cat == 5 ? kSig8[i] : i))) {
@@ -478,7 +476,6 @@
       m.cnz[c][k] = n;
     }
   }
-  static int chromaQp(const Pps& p, int qp, int c) { return kChromaQp[dsp::clip3(0, 51, qp + p.cqp[c])]; }
 
   template <bool CB>
   void macroblock() {
@@ -577,6 +574,5 @@
   int16_t* coef_ = nullptr;
   int8_t rc_[2][40];
   int16_t vc_[2][40][2];
-  int scale_[32];
   uint8_t pos_[64], scan_[64];
   int lev_[64];

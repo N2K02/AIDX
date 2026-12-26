@@ -86,21 +86,68 @@ class StageScheduler(private val frameMs: Float) {
     }
 }
 
-/** Adds decoder threads when pictures arrive late and removes them when there is time to spare. */
-class ThreadGovernor(start: Int, private val max: Int) {
+/**
+ * Keeps AIDX's decoder on time with as little power as possible, several times a second.
+ *
+ * It measures how much processor time a picture really costs and gives the video that many threads.
+ * If pictures still run late it uses every allowed thread at once, and only then saves work: first the
+ * smoothing of pictures nothing refers to, then those pictures themselves. Quality returns when there is
+ * time to spare, after a pause that doubles whenever returning turned out to be too early.
+ */
+class Effort(start: Int, private val max: Int, private val frameMs: Float) {
     var threads = start.coerceIn(1, max); private set
-    private val floor = threads
+    /** 0 everything, 1 no smoothing on side pictures, 2 side pictures left out. */
+    var ease = 0; private set
+    var reason = ""; private set
     private var late = 0
+    private var full = 0
     private var easy = 0
+    private var patience = CALM_EASE
+    private var sinceReturn = Int.MAX_VALUE
 
-    /** Once a second. True when [threads] changed. */
-    fun update(ready: Int, capacity: Int, thermal: Int): Boolean {
-        late = if (ready <= 1) late + 1 else 0
-        easy = if (ready >= capacity - 2) easy + 1 else 0
-        val before = threads
-        if (late >= 2 && thermal < 4) { threads = (threads + 1).coerceAtMost(max); late = 0 }
-        // Heat justifies going below the planned count; otherwise only extra threads are given back.
-        if (easy >= 6) { threads = (threads - 1).coerceAtLeast(if (thermal >= 2) 1 else floor); easy = 0 }
-        return threads != before
+    /**
+     * [ready] of [capacity] pictures wait for the screen, [waiting] pieces of video wait for the decoder,
+     * [workMs] is the measured processor time per picture (0: not known yet). True when something changed.
+     */
+    fun update(ready: Int, capacity: Int, waiting: Int, workMs: Float, thermal: Int): Boolean {
+        val beforeThreads = threads
+        val beforeEase = ease
+        if (sinceReturn < Int.MAX_VALUE) sinceReturn++
+        // Without waiting input the file or network is slow, not the decoder.
+        val behind = ready <= 1 && waiting >= 2
+        val need = if (workMs > 0f) kotlin.math.ceil(workMs * SPARE / frameMs).toInt().coerceIn(1, max) else threads
+        if (behind) {
+            late++; easy = 0
+            if (threads < max && thermal < 5) {
+                threads = if (late == 1) maxOf(threads + 1, need).coerceAtMost(max) else max
+                reason = "pictures were arriving late"
+            } else if (++full >= FULL_BEFORE_EASE && ease < 2) {
+                full = 0
+                ease++
+                if (sinceReturn < SOON) patience = (patience * 2).coerceAtMost(CALM_LONGEST)
+                reason = "all threads are busy"
+            }
+        } else {
+            late = 0; full = 0
+            easy = if (ready >= capacity - 3) easy + 1 else 0
+            if (need > threads && ready < capacity - 3) { threads = need; reason = "a picture takes %.0f ms of work".format(java.util.Locale.ROOT, workMs) }
+            if (ease > 0) {
+                if (easy >= patience) { ease--; easy = 0; sinceReturn = 0; reason = "there is time to spare" }
+            } else if (easy >= CALM_THREADS && need < threads) {
+                threads--; easy = 0; reason = "there is time to spare"
+            }
+        }
+        return threads != beforeThreads || ease != beforeEase
+    }
+
+    companion object {
+        /** Threads wait for each other now and then, so they need more than the bare work. */
+        const val SPARE = 1.4f
+        const val PER_SECOND = 4
+        const val FULL_BEFORE_EASE = PER_SECOND
+        const val CALM_THREADS = 2 * PER_SECOND
+        const val CALM_EASE = 5 * PER_SECOND
+        const val CALM_LONGEST = 60 * PER_SECOND
+        const val SOON = 10 * PER_SECOND
     }
 }

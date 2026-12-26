@@ -209,7 +209,7 @@ private fun PlaybackPage(settings: AppSettings) {
     }
     var plan by remember { mutableStateOf(settings.batteryPlan) }
     var glow by remember { mutableStateOf(settings.ambient) }
-    Toggle("Finish on battery", "If the battery would not last to the end, pause extras first, then hand decoding to the video chip", plan) { plan = it; settings.batteryPlan = it }
+    Toggle("Finish on battery", "If the battery would not last to the end, pause extras. If the video chip may be used, it takes over next.", plan) { plan = it; settings.batteryPlan = it }
     Toggle("Ambient light", "Fill the empty bars with the colours of the picture", glow) { glow = it; settings.ambient = it }
     Toggle("Gestures", "Swipe to seek or change brightness and volume, double-tap to skip, hold for 2×", gestures) { gestures = it; settings.gestures = it }
     Toggle("Resume", "Continue a video where you stopped", resume) { resume = it; settings.resume = it }
@@ -219,17 +219,17 @@ private fun PlaybackPage(settings: AppSettings) {
 @Composable
 private fun DecoderPage(settings: AppSettings) {
     var order by remember { mutableStateOf(settings.order) }
-    var auto by remember { mutableStateOf(settings.autoSwitch) }
     var goal by remember { mutableStateOf(settings.goal) }
-    Choice("Automatic", "AIDX measures what each way costs on this phone and picks the best one, before and during a video", order == DecoderOrder.AUTOMATIC) {
-        order = DecoderOrder.AUTOMATIC; settings.order = order
-    }
-    Choice("AIDX first", "AIDX decodes the formats it covers. Uses more battery than the phone's video chip.", order == DecoderOrder.AIDX_FIRST) {
+    Choice("AIDX first", "AIDX decodes every video it can, however heavy, and shares the work between CPU, GPU and NPU", order == DecoderOrder.AIDX_FIRST) {
         order = DecoderOrder.AIDX_FIRST; settings.order = order
+    }
+    Choice("AIDX or video chip", "Measures what each costs on this phone and picks the better one, before and during a video", order == DecoderOrder.AUTOMATIC) {
+        order = DecoderOrder.AUTOMATIC; settings.order = order
     }
     Choice("Android first", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
         order = DecoderOrder.ANDROID_FIRST; settings.order = order
     }
+    if (order != DecoderOrder.AUTOMATIC) return
     HorizontalDivider()
     Text("Aim for", style = MaterialTheme.typography.titleMedium)
     Goal.entries.forEach { g ->
@@ -239,8 +239,6 @@ private fun DecoderPage(settings: AppSettings) {
             Goal.QUALITY -> "AIDX's picture unless the phone gets hot"
         }, goal == g) { goal = g; settings.goal = g }
     }
-    HorizontalDivider()
-    Toggle("Switch when too slow", "Move to Android's decoder if AIDX drops too many frames", auto) { auto = it; settings.autoSwitch = it }
 }
 
 @Composable
@@ -248,7 +246,7 @@ private fun ProcessorsPage(settings: AppSettings) {
     var mode by remember { mutableStateOf(settings.enhance) }
     val cores = Runtime.getRuntime().availableProcessors()
     val events = remember { EngineStats.history() }
-    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. Threads are added when pictures run late and removed when there is time to spare.", Color(0xFF4FC3F7))
+    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. It reads several pictures at the same time, measures what each one costs and uses only as many cores as that needs.", Color(0xFF4FC3F7))
     Node("GPU", "Converts colours, scales, corrects the picture, and sharpens whenever the NPU rests.", Color(0xFF81C784))
     Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Sharpens beside the decoder while it keeps up. When it slows down or the phone is hot the GPU takes over, and the NPU is tried again later. (${Processors.npuName})", Color(0xFFFFB74D))
     Text("Picture sharpening", style = MaterialTheme.typography.titleMedium)

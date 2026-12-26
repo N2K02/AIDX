@@ -34,6 +34,11 @@ class VideoDecoder {
   virtual void drain() = 0;  // end of stream: release every delayed frame
   virtual void flush() = 0;  // seek: drop everything
   virtual void setThreads(int) {}  // may be called between pictures
+  // How much work to save when time runs out: 0 none, 1 no smoothing on pictures nobody refers to,
+  // 2 leave those pictures out. Neither damages the pictures that follow.
+  virtual void setEase(int) {}
+  // Processor time spent so far on all threads, and the pictures it was spent on.
+  virtual void work(uint64_t* nanos, uint64_t* pictures) const { *nanos = *pictures = 0; }
   virtual const std::string& error() const = 0;
 };
 

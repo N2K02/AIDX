@@ -67,13 +67,4 @@ class SchedulerTest {
         assertEquals(setOf(EnhanceStage.NPU), play(1, 9f))
         assertEquals(setOf(EnhanceStage.GPU), play(1, 9f, npu = false))
     }
-
-    @Test fun threadsRiseWhenLateAndFallWhenIdle() {
-        val t = ThreadGovernor(2, 4)
-        assertFalse(t.update(0, 10, 0)); assertTrue(t.update(0, 10, 0)); assertEquals(3, t.threads)
-        repeat(10) { t.update(0, 10, 0) }; assertEquals(4, t.threads)
-        repeat(60) { t.update(10, 10, 0) }; assertEquals(2, t.threads)
-        repeat(20) { t.update(10, 10, 2) }; assertEquals(1, t.threads)
-        repeat(20) { t.update(5, 10, 0) }; assertEquals(1, t.threads)
-    }
 }

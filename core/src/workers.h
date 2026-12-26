@@ -1,5 +1,6 @@
 // Row-parallel "wavefront" scheduler. Row y may process column x only after row y-1 is past x+1.
 #pragma once
+#include <time.h>
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -9,6 +10,12 @@
 #include <vector>
 
 namespace aidx {
+
+inline uint64_t threadNanos() {
+  timespec t;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return (uint64_t)t.tv_sec * 1000000000u + t.tv_nsec;
+}
 
 class Workers {
  public:
@@ -22,11 +29,14 @@ class Workers {
   }
   // How many workers may help from the next picture on. The rest stay asleep on their cores.
   void setActive(int n) { active_ = n; }
+  uint64_t nanos() const { return nanos_; }
   // fn(x, y) for each cell. One caller at a time.
   void wavefront(int w, int h, const std::function<void(int, int)>& fn) {
     const int helpers = std::min((int)threads_.size(), std::max(0, active_.load() - 1));
     if (!helpers) {
+      const uint64_t t = threadNanos();
       for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) fn(x, y);
+      nanos_ += threadNanos() - t;
       return;
     }
     if ((int)progress_.size() < h) progress_ = std::vector<std::atomic<int>>(h);
@@ -43,6 +53,11 @@ class Workers {
 
  private:
   void run() {
+    const uint64_t t = threadNanos();
+    rows();
+    nanos_ += threadNanos() - t;
+  }
+  void rows() {
     for (int y; (y = row_.fetch_add(1)) < h_;) {
       int above = 0;
       for (int x = 0; x < w_; x++) {
@@ -101,6 +116,7 @@ class Workers {
   std::atomic<int> row_{0};
   const std::function<void(int, int)>* fn_ = nullptr;
   std::atomic<int> active_;
+  std::atomic<uint64_t> nanos_{0};
   int w_ = 0, h_ = 0, busy_ = 0, helpers_ = 0;
   uint64_t gen_ = 0;
   bool stop_ = false;

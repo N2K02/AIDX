@@ -9,7 +9,7 @@ import org.junit.Test
 
 class PlaybackTextTest {
     private fun text(aidx: Boolean, stage: EnhanceStage = EnhanceStage.GPU, note: String = "") =
-        PlaybackText.stats(aidx, "c2.test", 2, 4f, stage, 6f, note, 3, 5, "", 10, 1, 0)
+        PlaybackText.stats(aidx, "c2.test", 2, 4f, 0, stage, 6f, note, 3, 5, "", 10, 1, 0)
 
     @Test fun npuIsOnlyClaimedWhenItRan() {
         assertTrue(text(true, EnhanceStage.NPU).contains("NPU: sharpening"))

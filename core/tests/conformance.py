@@ -48,6 +48,18 @@ with tempfile.TemporaryDirectory() as t:
                 res[th] = f"DIFF frame {k // fs} byte {k % fs} (row {k % fs // w} col {k % fs % w}) len {len(a)//fs}/{len(b)//fs}"
         ok = all(v == "exact" for v in res.values()); bad += not ok
         print(("ok   " if ok else "FAIL ") + name, "" if ok else res, r.stdout.strip())
+    # Saving work: level 1 may only change side pictures, level 2 may only leave them out.
+    f = f"{t}/ease.h264"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *[a.format(s="352x288", d=2) for a in SRC], "-pix_fmt", "yuv420p", "-c:v", "libx264", "-x264-params", "log=-1:bframes=3:b-adapt=0:b-pyramid=none", f], check=True)
+    def pictures(level):
+        subprocess.run([CLI, "h264", f, "-o", f"{t}/out", "-t", "4", "-ease", str(level)], check=True, capture_output=True)
+        d = open(f"{t}/out", "rb").read(); n = 352 * 288 * 3 // 2
+        return [d[i:i + n] for i in range(0, len(d), n)]
+    whole, soft, few = pictures(0), pictures(1), pictures(2)
+    same = sum(a == b for a, b in zip(whole, soft))
+    ok = len(soft) == len(whole) and same >= len(few) and 0 < len(few) < len(whole) // 2 and all(p in whole for p in few)
+    bad += not ok
+    print("ok   " if ok else "FAIL ", "saving work", len(whole), same, len(few))
     # Colour information must reach the screen stage.
     for params, want in (("colormatrix=bt709:fullrange=on", "colour=2 range=1"), ("colormatrix=smpte170m", "colour=1 range=0"), ("", "colour=0 range=0")):
         f = f"{t}/colour.h264"
