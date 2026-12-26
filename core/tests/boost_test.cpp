@@ -12,11 +12,13 @@ int main() {
   check(fastCores({2000, 2000, 2000}) == 0, "all the same");
   check(fastCores({2000, 0, 3000}) == 0, "a core that tells nothing");
   check(fastCores({}) == 0, "no cores known");
-  for (Codec c : {Codec::kH264, Codec::kHevc, Codec::kVp9, Codec::kAv1}) for (int n : {1, 2, 7}) {
+  for (Codec c : {Codec::kH264, Codec::kHevc, Codec::kVp9, Codec::kAv1Own, Codec::kAv1}) for (int n : {1, 2, 7}) {
     auto d = createDecoder(c, n);
     std::vector<int> r, p;
     d->crew(&r, &p);
-    check(!r.empty() && (int)p.size() == n, "every thread is known");
+    // dav1d has one team for everything, and none for a single thread.
+    if (c == Codec::kAv1) { check(r.empty() && (int)p.size() == (n > 1 ? n : 0), "dav1d's threads are known"); if (p.empty()) continue; }
+    else check(!r.empty() && (int)p.size() == n, "every thread is known");
     Boost b;
     for (int i = 0; i < 6; i++) b.update(r, p, i % 3, 10000000, 20000000);
   }
