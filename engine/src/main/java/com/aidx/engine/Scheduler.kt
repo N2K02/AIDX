@@ -107,7 +107,7 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
 
     /**
      * [ready] of [capacity] pictures wait for the screen, [waiting] pieces of video wait for the decoder,
-     * [workMs] is the measured processor time per picture (0: not known yet). True when something changed.
+     * [workMs] is the expected processor time per picture (0: not known yet). True when something changed.
      */
     fun update(ready: Int, capacity: Int, waiting: Int, workMs: Float, thermal: Int): Boolean {
         val beforeThreads = threads
@@ -130,7 +130,7 @@ class Effort(start: Int, private val max: Int, private val frameMs: Float) {
         } else {
             late = 0; full = 0
             easy = if (ready >= capacity - 3) easy + 1 else 0
-            if (need > threads && ready < capacity - 3) { threads = need; reason = "a picture takes %.0f ms of work".format(java.util.Locale.ROOT, workMs) }
+            if (need > threads) { threads = need; easy = 0; reason = "the next pictures take about %.0f ms of work each".format(java.util.Locale.ROOT, workMs) }
             if (ease > 0) {
                 if (easy >= patience) { ease--; easy = 0; sinceReturn = 0; reason = "there is time to spare" }
             } else if (easy >= CALM_THREADS && need < threads) {

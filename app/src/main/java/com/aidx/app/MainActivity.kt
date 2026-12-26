@@ -246,7 +246,7 @@ private fun ProcessorsPage(settings: AppSettings) {
     var mode by remember { mutableStateOf(settings.enhance) }
     val cores = Runtime.getRuntime().availableProcessors()
     val events = remember { EngineStats.history() }
-    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. It reads several pictures at the same time, measures what each one costs and uses only as many cores as that needs.", Color(0xFF4FC3F7))
+    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. It reads several pictures at the same time, learns what a picture costs from its size and uses only as many cores as the next ones need.", Color(0xFF4FC3F7))
     Node("GPU", "Converts colours, scales, corrects the picture, and sharpens whenever the NPU rests.", Color(0xFF81C784))
     Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Sharpens beside the decoder while it keeps up. When it slows down or the phone is hot the GPU takes over, and the NPU is tried again later. (${Processors.npuName})", Color(0xFFFFB74D))
     Text("Picture sharpening", style = MaterialTheme.typography.titleMedium)

@@ -183,7 +183,7 @@ class Drawer {
       case D63: for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { const int k = j / 2 + i; d[j * s + i] = j & 1 ? a3(a[k], a[k + 1], a[k + 2]) : a2(a[k], a[k + 1]); } break;
       case D207: for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
         const int k = j + i / 2;
-        d[j * s + i] = k >= n - 1 ? l[n - 1] : i & 1 ? a3(l[k], l[k + 1], l[std::min(k + 2, n - 1)]) : a2(l[k], l[k + 1]);
+        d[j * s + i] = k >= n - 1 ? l[n - 1] : i & 1 ? a3(l[k], l[k + 1], l[(k + 2 < n ? k + 2 : n - 1) & 31]) : a2(l[k], l[k + 1]);
       } break;
       case D135: for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { const int k = i - j; d[j * s + i] = a3(B(k - 1), B(k), B(k + 1)); } break;
       case D117: for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {

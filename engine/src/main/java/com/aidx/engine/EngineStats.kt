@@ -14,6 +14,8 @@ object EngineStats {
     @Volatile var threads = 0
     /** Processor time per picture, all threads together. */
     @Volatile var workMs = 0f
+    /** What the forecast expects for the pictures that come next. */
+    @Volatile var expectedMs = 0f
     /** How much work the decoder saves, see [Effort.ease]. */
     @Volatile var ease = 0
     @Volatile var ready = 0
@@ -25,7 +27,7 @@ object EngineStats {
     @Volatile var npuUsable = true
 
     fun reset() {
-        corrupt.set(0); workMs = 0f; ease = 0
+        corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
     }
     fun damaged() { corrupt.incrementAndGet() }

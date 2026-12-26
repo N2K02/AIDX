@@ -31,6 +31,7 @@ internal class AidxDecoder(
     private val frameMs = Processors.frameMs(format.frameRate)
     private val scheduler = StageScheduler(frameMs)
     private val effort = Effort(threads, maxThreads, frameMs)
+    private val forecast = Forecast(frameMs)
     private var handle = AidxNative.create(codec, maxThreads, config).also { AidxNative.setThreads(it, threads) }
     private var startUs = C.TIME_UNSET
     private var epoch = 0
@@ -136,7 +137,7 @@ internal class AidxDecoder(
             if (!flushNow) input = inputs.removeFirst()
         }
         // After a seek nothing is ready yet; that is not the decoder being slow.
-        if (flushNow) { AidxNative.flush(handle); nextBalanceMs = SystemClock.elapsedRealtime() + 700; return true }
+        if (flushNow) { AidxNative.flush(handle); forecast.forget(); nextBalanceMs = SystemClock.elapsedRealtime() + 700; return true }
         balance()
         val buffer = checkNotNull(input)
         val end = buffer.isEndOfStream
@@ -144,6 +145,7 @@ internal class AidxDecoder(
             AidxNative.drain(handle)
         } else {
             val data = checkNotNull(buffer.data)
+            forecast.fed(data.remaining())
             val ok = AidxNative.decode(handle, data, data.position(), data.remaining(), buffer.timeUs)
             if (!ok) throw DecoderException("Not covered by AIDX: " + AidxNative.error(handle))
         }
@@ -187,14 +189,17 @@ internal class AidxDecoder(
         val pictures = spent[1] - seenPictures
         if (pictures >= 3) {
             val ms = (spent[0] - seenNanos) / 1e6f / pictures
+            forecast.measured(pictures.toInt(), ms)
             EngineStats.workMs = if (EngineStats.workMs == 0f) ms else EngineStats.workMs * 0.8f + ms * 0.2f
             seenNanos = spent[0]; seenPictures = spent[1]
         }
         if (first) return
         var ready = 0
-        var waiting = 0
-        synchronized(lock) { ready = outputs.size + enhancing.size; waiting = inputs.size }
-        if (!effort.update(ready, MAX_FRAMES, waiting, EngineStats.workMs, tuning.thermal)) return
+        var coming = emptyList<Int>()
+        synchronized(lock) { ready = outputs.size + enhancing.size; coming = inputs.mapNotNull { if (it.isEndOfStream) null else it.data?.remaining() } }
+        val expected = forecast.next(coming, EngineStats.workMs)
+        EngineStats.expectedMs = expected
+        if (!effort.update(ready, MAX_FRAMES, coming.size, expected, tuning.thermal)) return
         AidxNative.setThreads(handle, effort.threads)
         AidxNative.setEase(handle, effort.ease)
         EngineStats.threads = effort.threads
