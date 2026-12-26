@@ -52,7 +52,8 @@ with tempfile.TemporaryDirectory() as d:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-threads", "1", "-flags", "+bitexact", "-idct", "simple", "-i", f"{d}/a.avi", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", f"{d}/want"], check=True)
         W, H = map(int, size.split("x")); one = W * H + 2 * ((W + 1) // 2) * ((H + 1) // 2)
         want = np.fromfile(f"{d}/want", np.uint8)
-        if X[1] in opts and np.array_equal(want[-one:], want[-2 * one:-one]): want = want[:-one]  # an empty last piece repeats
+# An empty last piece makes FFmpeg show one of the latest pictures again; only an exact repeat is ignored.
+        if X[1] in opts and any(np.array_equal(want[-one:], want[-k * one:(1 - k) * one]) for k in (2, 3, 4)): want = want[:-one]
         for t in ("1", "6"):
             r = subprocess.run([CLI, "mpeg4", f"{d}/a.m4v", "-o", f"{d}/got", "-t", t], capture_output=True, text=True)
             got = np.fromfile(f"{d}/got", np.uint8) if r.returncode == 0 else np.zeros(0, np.uint8)
