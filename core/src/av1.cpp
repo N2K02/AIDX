@@ -1,7 +1,8 @@
 // AIDX AV1 decoder: 4:2:0 and black-and-white, 8 to 12 bits per sample, with film grain.
 //
-// The caller's thread reads the headers. One reader turns compressed data into block records, in order,
-// because every picture teaches the next one its probabilities. Drawing and the filters after it are spread
+// The caller's thread reads the headers. Readers turn the compressed data of up
+// to four pictures into block records at the same time; one that continues the probabilities or the motion of
+// another waits for it. Drawing and the filters after it are spread
 // over all workers.
 #include <algorithm>
 #include <array>
@@ -74,6 +75,7 @@ struct Pic {
   std::shared_ptr<Planes> px;
   int w = 0, h = 0, codedW = 0, depth = 8, miCols = 0, miRows = 0, hint = 0, hints[8] = {}, colorspace = 0, transfer = 0; bool fullRange = false, mono = false, intraOnly = false, key = false, showable = false;
   std::atomic<bool> corrupt{false};
+  std::atomic<int> readDone{0};  // 1: its probabilities can be used, 2: everything
   std::vector<Trace> motion; std::vector<uint8_t> segs; std::shared_ptr<Cdfs> cdf;
   int refDelta[8], modeDelta[2]; bool segHas[8][8]; int segData[8][8]; int32_t gm[8][6]; GrainInfo grain;
   PipeJobP job;
@@ -127,6 +129,7 @@ struct RefView { View view; int w = 0, h = 0; };
 
 // Pictures and block records are large, so they are used again.
 struct Shelf {
+  Progress progress;
   std::mutex m; std::vector<std::unique_ptr<Work>> work; std::vector<std::shared_ptr<Planes>> px;
   std::shared_ptr<Planes> take(int w, int h, int bytes) {
     std::lock_guard<std::mutex> l(m);
@@ -140,21 +143,29 @@ struct Job final : PipeJob {
   Header h; PicP pic, ref[7], prev; std::shared_ptr<Shelf> shelf;
   std::vector<uint8_t> data; std::vector<TileData> tiles; bool light = false, broken = false;
   std::unique_ptr<Work> work;
+  // Several pictures are read at once. Each waits for those whose probabilities or motion it continues.
   void read() override {
+    if (prev) shelf->progress.wait(prev->readDone, h.segOn ? 2 : 1);
+    if (h.useMvs) for (auto& r : ref) if (r) shelf->progress.wait(r->readDone, 2);
+    records();
+    shelf->progress.publish(pic->readDone, 2);
+  }
+  void records() {
     { std::lock_guard<std::mutex> l(shelf->m); if (!shelf->work.empty()) { work = std::move(shelf->work.back()); shelf->work.pop_back(); } }
     if (!work) work = std::make_unique<Work>();
     auto start = std::make_unique<Cdfs>();
     if (prev && prev->cdf) *start = *prev->cdf;
     else { defaultModes(*start); defaultCoefs(*start, h.qp <= 20 ? 0 : h.qp <= 60 ? 1 : h.qp <= 120 ? 2 : 3); }
     pic->cdf = std::make_shared<Cdfs>(*start);
+    if (!h.keepCdf) { clearCounts(*pic->cdf); shelf->progress.publish(pic->readDone, 1); }
     const Pic* refs[7]; for (int i = 0; i < 7; i++) refs[i] = ref[i].get();
-    const bool same = prev && prev->miCols == h.miCols && prev->miRows == h.miRows && !prev->segs.empty();
+    const bool same = h.segOn && prev && prev->miCols == h.miCols && prev->miRows == h.miRows && !prev->segs.empty();
     try {
       if (broken) throw Bad{"tiles are missing"};
       auto r = std::make_unique<Reader>(h, *pic, *work, refs, h.segOn && same ? prev->segs.data() : nullptr);
       r->picture(tiles, data.data(), *start, h.keepCdf ? pic->cdf.get() : nullptr);
     } catch (const Bad&) { broken = true; pic->corrupt = true; pic->motion.clear(); pic->segs.clear(); }
-    clearCounts(*pic->cdf);
+    if (h.keepCdf) clearCounts(*pic->cdf);
     prev.reset();
   }
   void draw(Workers& pool) override {

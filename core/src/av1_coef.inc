@@ -55,6 +55,21 @@
     for (int j = 0; j < h; j++) memset(&done_[p][by + j + 1][bx + 1], 1, w);
   }
 
+  // What a position adds to the choice of probabilities, for every transform size and direction.
+  static const uint8_t* places(int t, int cls) {
+    struct Table {
+      uint8_t v[19][3][1024];
+      Table() {
+        for (int t = 0; t < 19; t++) for (int k = 0; k < 3; k++) {
+          const int lw = std::min<int>(kTxLogW[t], 5), lh = std::min<int>(kTxLogH[t], 5);
+          for (int p = 0; p < 1 << (lw + lh); p++) { const int row = p >> lw, col = p & ((1 << lw) - 1); v[t][k][p] = !k ? kBaseOffset[t][std::min(row, 4)][std::min(col, 4)] : 26 + 5 * std::min(k == 1 ? col : row, 2); }
+        }
+      }
+    };
+    static const Table table;
+    return table.v[t][cls];
+  }
+  struct Local : Symbols { Symbols& home; explicit Local(Symbols& s) : Symbols(s), home(s) {} ~Local() { home = *this; } };
   void coefs(Tx& d) {
     const Block& b = *b_;
     const int p = d.plane, s = p > 0, t = d.size, w4 = kTxW[t] >> 2, h4 = kTxH[t] >> 2, sizeCtx = (kTxSqr[t] + kTxSqrUp[t] + 1) >> 1;
@@ -124,40 +139,45 @@
       for (int i = pt - 4; i >= 0; i--) if (s_.bit()) eob += 1 << i;
     }
     if (eob > W * H) throw Bad{"coefficient count"};
+    Local s_{this->s_};  // in registers while it lasts
     // Sizes, from the last to the first; the neighbours already read choose the probabilities.
     const int st = W + 4;
-    uint8_t lv[(32 + 4) * (32 + 5)];
-    memset(lv, 0, st * (H + 4));
-    auto& base = cdf_->coeffBase[sizeCtx][s];
-    auto& more = cdf_->coeffBr[std::min(sizeCtx, 3)][s];
-    const auto& off = kBaseOffset[t];
-    for (int c = eob - 1; c >= 0; c--) {
-      const int pos = scan[c], row = pos >> lw, col = pos & (W - 1);
-      uint8_t* q = lv + row * st + col;
-      int level;
-      if (c == eob - 1) level = 1 + s_.get(cdf_->coeffBaseEob[sizeCtx][s][!c ? 0 : c <= W * H / 8 ? 1 : c <= W * H / 4 ? 2 : 3]);
-      else {
-        auto m3 = [](int v) { return v < 3 ? v : 3; };
-        int mag = m3(q[1]) + m3(q[st]), k;
-        if (!cls) { mag += m3(q[st + 1]) + m3(q[2]) + m3(q[2 * st]); k = !pos ? 0 : std::min((mag + 1) >> 1, 4) + off[std::min(row, 4)][std::min(col, 4)]; }
-        else if (cls == 1) { mag += m3(q[2]) + m3(q[3]) + m3(q[4]); k = std::min((mag + 1) >> 1, 4) + 26 + 5 * std::min(col, 2); }
-        else { mag += m3(q[2 * st]) + m3(q[3 * st]) + m3(q[4 * st]); k = std::min((mag + 1) >> 1, 4) + 26 + 5 * std::min(row, 2); }
-        level = s_.get(base[k]);
+    uint8_t lv[(32 + 4) * (32 + 5)], lo[(32 + 4) * (32 + 5)];  // sizes, and the same but at most 3
+    memset(lv, 0, st * (H + 4)); memset(lo, 0, st * (H + 4));
+    auto* const base = cdf_->coeffBase[sizeCtx][s];
+    auto* const more = cdf_->coeffBr[std::min(sizeCtx, 3)][s];
+    const uint8_t* const off = places(t, cls);
+    auto size = [&](auto way) {  // one copy of the loop for each scanning direction
+      constexpr int K = decltype(way)::value;
+      // The neighbours that were read before this one.
+      const int a = K == 0 ? st + 1 : K == 1 ? 2 : 2 * st, b1 = K == 0 ? 2 : K == 1 ? 3 : 3 * st, b2 = K == 0 ? 2 * st : K == 1 ? 4 : 4 * st;
+      for (int c = eob - 1; c >= 0; c--) {
+        const int pos = scan[c], at = pos + (pos >> lw) * 4;
+        const uint8_t *q = lv + at, *z = lo + at;
+        int level;
+        if (__builtin_expect(c == eob - 1, 0)) level = 1 + s_.get(cdf_->coeffBaseEob[sizeCtx][s][!c ? 0 : c <= W * H / 8 ? 1 : c <= W * H / 4 ? 2 : 3]);
+        else {
+          const int mag = (z[1] + z[st] + z[a] + z[b1] + z[b2] + 1) >> 1;
+          level = s_.get(base[K == 0 && !pos ? 0 : (mag < 4 ? mag : 4) + off[pos]]);
+        }
+        lo[at] = level;
+        if (level > 2) {
+          int mag = (q[1] + q[st] + q[a] + 1) >> 1;
+          mag = mag < 6 ? mag : 6;
+          const int row = pos >> lw, col = pos & (W - 1);
+          auto& m = more[!pos ? mag : mag + (K == 0 ? (row < 2 && col < 2 ? 7 : 14) : (K == 1 ? col : row) == 0 ? 7 : 14)];
+          for (int i = 0; i < 4; i++) { const int v = s_.get(m); level += v; if (v < 3) break; }
+        }
+        lv[at] = level;
       }
-      if (level > 2) {
-        int mag = q[1] + q[st] + (!cls ? q[st + 1] : cls == 1 ? q[2] : q[2 * st]);
-        mag = std::min((mag + 1) >> 1, 6);
-        const int k = !pos ? mag : mag + (!cls ? (row < 2 && col < 2 ? 7 : 14) : (cls == 1 ? col : row) == 0 ? 7 : 14);
-        for (int i = 0; i < 4; i++) { const int v = s_.get(more[k]); level += v; if (v < 3) break; }
-      }
-      *q = level;
-    }
+    };
+    if (!cls) size(std::integral_constant<int, 0>()); else if (cls == 1) size(std::integral_constant<int, 1>()); else size(std::integral_constant<int, 2>());
     // Signs and very large values, from the first to the last
     d.at = (uint32_t)k_.coef.size(); d.eob = eob;
     int sum = 0, dc = 0;
     for (int c = 0; c < eob; c++) {
       const int pos = scan[c];
-      int64_t v = lv[(pos >> lw) * st + (pos & (W - 1))];
+      int64_t v = lv[pos + (pos >> lw) * 4];
       if (!v) continue;
       int sign;
       if (!c) {

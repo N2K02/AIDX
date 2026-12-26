@@ -56,6 +56,9 @@ int main(int n, char** v) {
   if (out) fclose(out);
   uint64_t ns, pics;
   dec->work(&ns, &pics);
-  printf("frames=%d corrupt=%d colour=%d range=%d last=%lld fps=%.1f cpu=%.1fms %s\n", frames, corrupt, space, full, (long long)last, frames / s, pics ? ns / 1e6 / pics : 0, dec->error().c_str());
+  uint64_t rd, dr;
+  dec->pace(&rd, &dr);
+  const double n1 = pics ? 1e6 * pics : 1e6;
+  printf("frames=%d corrupt=%d colour=%d range=%d last=%lld fps=%.1f cpu=%.1fms read=%.1fms draw=%.1fms %s\n", frames, corrupt, space, full, (long long)last, frames / s, ns / n1, rd / n1, dr / n1, dec->error().c_str());
   return 0;
 }

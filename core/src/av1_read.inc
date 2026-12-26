@@ -15,14 +15,30 @@ class Symbols {
     take(u, v);
     if (adapt_) {
       const int c = icdf[n], rate = 3 + (c > 15) + (c > 31) + (n > 3 ? 2 : 1);
-      for (int i = 0; i < s; i++) icdf[i] += (32768 - icdf[i]) >> rate;
-      for (int i = s; i < n - 1; i++) icdf[i] -= icdf[i] >> rate;
+      int i = 0;
+      for (; i < s; i++) icdf[i] += (32768 - icdf[i]) >> rate;
+      for (; i < n - 1; i++) icdf[i] -= icdf[i] >> rate;
       icdf[n] = c + (c < 32);
     }
     return s;
   }
-  template <size_t N> int get(uint16_t (&a)[N]) { return get(a, N - 1); }
-  int fixed(int icdf) {  // a yes/no choice that is not learned
+  // The usual case: up to four choices, without a single branch that depends on the data.
+  template <int K> __attribute__((always_inline)) int few(uint16_t* icdf) {
+    const uint32_t r = rng_ >> 8, d = (uint32_t)(dif_ >> cnt_);
+    uint32_t v[K + 1];
+    v[0] = rng_; v[K] = 0;
+    int s = 0;
+    for (int i = 0; i < K - 1; i++) { v[i + 1] = ((r * (icdf[i] >> 6)) >> 1) + 4 * (K - 1 - i); s += d < v[i + 1]; }
+    take(v[s], v[s + 1]);
+    if (adapt_) {
+      const int c = icdf[K], rate = 3 + (c > 15) + (c > 31) + (K > 3 ? 2 : 1);
+      for (int i = 0; i < K - 1; i++) { const int up = -(i < s), a = icdf[i]; icdf[i] = a + ((((32768 - a) >> rate) & up) - ((a >> rate) & ~up)); }
+      icdf[K] = c + (c < 32);
+    }
+    return s;
+  }
+  template <size_t N> int get(uint16_t (&a)[N]) { if constexpr (N <= 5) return few<(int)N - 1>(a); else return get(a, N - 1); }
+  __attribute__((always_inline)) int fixed(int icdf) {  // a yes/no choice that is not learned
     const uint32_t v = (((rng_ >> 8) * (icdf >> 6)) >> 1) + 4;
     const bool one = dif_ < (uint64_t)v << cnt_;
     if (one) take(v, 0); else take(rng_, v);
@@ -36,7 +52,7 @@ class Symbols {
   }
   bool overrun() const { return over_ > 12; }
  private:
-  void take(uint32_t u, uint32_t v) {
+  __attribute__((always_inline)) void take(uint32_t u, uint32_t v) {
     dif_ -= (uint64_t)v << cnt_;
     rng_ = u - v;
     const int d = 15 - msb(rng_);
@@ -44,6 +60,14 @@ class Symbols {
     if (cnt_ < 0) fill();
   }
   void fill() {
+    if (end_ - d_ >= 8) {
+      uint64_t w;
+      memcpy(&w, d_, 8);
+      const int k = (40 - cnt_) / 8 + 1;
+      dif_ = dif_ << (8 * k) | ~__builtin_bswap64(w) >> (64 - 8 * k);
+      cnt_ += 8 * k; d_ += k;
+      return;
+    }
     while (cnt_ <= 40) {
       uint8_t b = 0;
       if (d_ < end_) b = *d_++; else over_++;

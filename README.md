@@ -32,6 +32,8 @@ AIDX's decoder runs on the CPU, so it uses more battery than the phone's video c
 
 ## What makes it different
 
+- **Learns the cores**: tries which processor cores finish pictures soonest, tells Android ahead of time how fast they must run, and remembers what each format costs on this phone
+- **Speed test** (Settings > Decoder): decodes public clips in every format and shows pictures a second against what each needs
 - **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then, if it may be used, hands decoding to the video chip
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
@@ -67,6 +69,7 @@ python3 core/tests/fields.py build/core/aidx_cli             # H.264 field pictu
 python3 core/tests/hevc.py build/core/aidx_cli               # the same for H.265
 python3 core/tests/vp9.py build/core/aidx_cli                # and for VP9
 python3 core/tests/av1.py build/core/aidx_cli                # and for AV1, against dav1d
+python3 core/tests/links.py build/core/aidx_cli              # public clips: exact, and faster than they play
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```

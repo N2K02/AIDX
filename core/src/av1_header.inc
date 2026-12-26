@@ -2,7 +2,7 @@
 
 class Av1 final : public VideoDecoder {
  public:
-  explicit Av1(int threads) : shelf_(std::make_shared<Shelf>()), pipe_(threads, 1) {}
+  explicit Av1(int threads) : shelf_(std::make_shared<Shelf>()), pipe_(threads, 4) {}
   bool configure(const uint8_t* d, size_t n) override {
     if (n > 4 && d[0] == 0x81) { d += 4; n -= 4; }  // av1C box
     return decode(d, n, 0);

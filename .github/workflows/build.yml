@@ -150,6 +150,14 @@ jobs:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           chmod +x gradlew
+          # The library servers sometimes refuse for a minute (429). Only that is tried again, never a failed test.
+          set -o pipefail
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee tests.log && break
+            grep -qE "Too Many Requests|status code 5|MavenArtifactFetcher|Could not (GET|download)" tests.log || break
+            sleep $((attempt * 60))
+          done
+          rm -f tests.log
           ./gradlew --no-daemon testDebugUnitTest lintDebug || {
             echo "::group::Android lint findings"
             if [ -f app/build/reports/lint-results-debug.txt ]; then
