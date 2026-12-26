@@ -30,8 +30,10 @@ class Workers {
   // How many workers may help from the next picture on. The rest stay asleep on their cores.
   void setActive(int n) { active_ = n; }
   uint64_t nanos() const { return nanos_; }
+  // fn(y) for rows that do not depend on each other.
+  void rows(int h, const std::function<void(int)>& fn) { wavefront(1, h, [&](int, int y) { fn(y); }, true); }
   // fn(x, y) for each cell. One caller at a time.
-  void wavefront(int w, int h, const std::function<void(int, int)>& fn) {
+  void wavefront(int w, int h, const std::function<void(int, int)>& fn, bool free = false) {
     const int helpers = std::min((int)threads_.size(), std::max(0, active_.load() - 1));
     if (!helpers) {
       const uint64_t t = threadNanos();
@@ -43,7 +45,8 @@ class Workers {
     for (int y = 0; y < h; y++) progress_[y].store(0, std::memory_order_relaxed);
     {
       std::lock_guard<std::mutex> l(m_);
-      w_ = w; h_ = h; fn_ = &fn; row_ = 0; busy_ = helpers; helpers_ = helpers; gen_++;
+      w_ = w; h_ = h; step_ = 1; while (step_ < 16 && step_ * 16 <= w) step_ *= 2;
+      fn_ = &fn; free_ = free; row_ = 0; busy_ = helpers; helpers_ = helpers; gen_++;
     }
     cv_.notify_all();
     run();
@@ -54,14 +57,14 @@ class Workers {
  private:
   void run() {
     const uint64_t t = threadNanos();
-    rows();
+    share();
     nanos_ += threadNanos() - t;
   }
-  void rows() {
+  void share() {
     for (int y; (y = row_.fetch_add(1)) < h_;) {
       int above = 0;
       for (int x = 0; x < w_; x++) {
-        if (y > 0) {
+        if (y > 0 && !free_) {
           int need = x + 2 < w_ ? x + 2 : w_;
           if (above < need) above = waitFor(y - 1, need);
         }
@@ -69,7 +72,7 @@ class Workers {
         progress_[y].store(x + 1);
         // Wake sleepers in batches: a wake-up costs more than decoding a few macroblocks.
         Bed& bed = beds_[y & 15];
-        if (((x & 15) == 15 || x + 1 == w_) && bed.sleepers.load() > 0) {
+        if (((x & (step_ - 1)) == step_ - 1 || x + 1 == w_) && bed.sleepers.load() > 0) {
           { std::lock_guard<std::mutex> l(bed.m); }
           bed.cv.notify_all();
         }
@@ -85,7 +88,7 @@ class Workers {
       __asm__ __volatile__("yield");
 #endif
     }
-    int target = need + 16 < w_ ? need + 16 : w_;  // let a useful amount of work build up
+    int target = need + step_ < w_ ? need + step_ : w_;  // let a useful amount of work build up
     Bed& bed = beds_[row & 15];
     std::unique_lock<std::mutex> l(bed.m);
     bed.sleepers++;
@@ -117,9 +120,9 @@ class Workers {
   const std::function<void(int, int)>* fn_ = nullptr;
   std::atomic<int> active_;
   std::atomic<uint64_t> nanos_{0};
-  int w_ = 0, h_ = 0, busy_ = 0, helpers_ = 0;
+  int step_ = 16, w_ = 0, h_ = 0, busy_ = 0, helpers_ = 0;
   uint64_t gen_ = 0;
-  bool stop_ = false;
+  bool stop_ = false, free_ = false;
 };
 
 }  // namespace aidx

@@ -20,6 +20,7 @@ C = {  # name: (size, seconds, x264 params, extra ffmpeg args)
  "constrained_intra": ("352x288", 2, "constrained-intra=1:bframes=2", []),
  "jvt_matrix": ("352x288", 1, "cqm=jvt:bframes=2", []),
  "low_qp": ("176x144", 1, "qp=1:bframes=2", []),
+ "pcm": ("176x144", .4, "qp=1:bframes=1", ["-vf", "geq=lum='random(1)*255':cb='random(1)*255':cr='random(1)*255'"]),
  "high_qp": ("352x288", 1, "qp=48:bframes=2", []),
  "chroma_offset": ("352x288", 1, "chroma-qp-offset=-8:bframes=2", []),
  "deblock_offset": ("352x288", 1, "deblock=3,-3:bframes=2", []),

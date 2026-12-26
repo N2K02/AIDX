@@ -1,4 +1,4 @@
-// Test tool: aidx_cli h264|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
+// Test tool: aidx_cli h264|hevc|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@ using namespace aidx;
 
 int main(int n, char** v) {
   if (n < 3) return 2;
-  bool jpeg = !strcmp(v[1], "mjpeg");
+  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc");
   std::ifstream in(v[2], std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
   FILE* out = nullptr;
@@ -23,7 +23,7 @@ int main(int n, char** v) {
     if (!strcmp(v[i], "-fuzz")) seed = atoi(v[i + 1]);
   }
   if (seed) { srand(seed); for (size_t i = 0; i < d.size() / 2000 + 3; i++) d[(size_t)rand() * 7919u % d.size()] = rand(); }
-  auto dec = createDecoder(jpeg ? Codec::kMjpeg : Codec::kH264, threads);
+  auto dec = createDecoder(jpeg ? Codec::kMjpeg : hevc ? Codec::kHevc : Codec::kH264, threads);
   dec->setEase(ease);
   // Split into access units: JPEG by SOI, H.264 before AUD/SPS/first slice.
   std::vector<size_t> cut;
@@ -31,9 +31,9 @@ int main(int n, char** v) {
   for (size_t i = 0; i + 4 < d.size(); i++) {
     if (jpeg) { if (d[i] == 0xFF && d[i + 1] == 0xD8 && d[i + 2] == 0xFF) cut.push_back(i); continue; }
     if (d[i] || d[i + 1] || d[i + 2] != 1) continue;
-    int t = d[i + 3] & 31;
-    bool slice = t == 1 || t == 5;
-    if (cut.empty() || (vcl && ((t >= 6 && t <= 9) || (slice && d[i + 4] & 0x80)))) { cut.push_back(i); vcl = false; }
+    int t = hevc ? d[i + 3] >> 1 & 63 : d[i + 3] & 31;
+    bool slice = hevc ? t < 32 : t == 1 || t == 5;
+    if (cut.empty() || (vcl && ((hevc ? t >= 32 && t <= 39 : t >= 6 && t <= 9) || (slice && d[i + (hevc ? 5 : 4)] & 0x80)))) { cut.push_back(i); vcl = false; }
     vcl |= slice;
   }
   cut.push_back(d.size());
@@ -45,7 +45,7 @@ int main(int n, char** v) {
     Frame f;
     while (dec->next(&f)) {
       frames++; corrupt += f.corrupt; last = f.pts; space = f.colorspace; full = f.fullRange;
-      if (out) for (int c = 0; c < 3; c++) for (int y = 0; y < (c ? (f.height + 1) / 2 : f.height); y++) fwrite(f.plane[c] + y * f.stride[c], 1, c ? (f.width + 1) / 2 : f.width, out);
+      if (out) for (int c = 0; c < 3; c++) for (int y = 0; y < (c ? (f.height + 1) / 2 : f.height); y++) fwrite(f.plane[c] + (size_t)y * f.stride[c] * (f.depth > 8 ? 2 : 1), f.depth > 8 ? 2 : 1, c ? (f.width + 1) / 2 : f.width, out);
     }
   };
   bool ok = true;

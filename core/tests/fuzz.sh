@@ -9,12 +9,15 @@ clip() { ffmpeg -v error -y -f lavfi -i testsrc2=s=176x144:r=25:d=1.6 "${@:2}" "
 clip a -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx264 -x264-params log=-1:bframes=3:ref=4:slices=2:keyint=15 -f h264
 clip b -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx264 -x264-params log=-1:bframes=2:cabac=0:keyint=15:direct=temporal -f h264
 clip c -pix_fmt yuvj422p -c:v mjpeg -f mjpeg
+clip h -vf noise=alls=8:allf=t -pix_fmt yuv420p -c:v libx265 -x265-params log-level=none:bframes=3:keyint=15:amp=1:rect=1:slices=2 -f hevc
+clip i -vf noise=alls=8:allf=t -pix_fmt yuv420p10le -c:v libx265 -x265-params log-level=none:bframes=2:keyint=15:tskip=1:weightb=1 -f hevc
 for s in $(seq 1 "${1:-60}"); do
-  for x in "h264 a" "h264 b" "mjpeg c"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
+  for x in "h264 a" "h264 b" "mjpeg c" "hevc h" "hevc i"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
 done
 "$t/tsan" h264 "$t/a" -t 4
 "$t/tsan" h264 "$t/a" -t 4 -vary 1
 "$t/tsan" h264 "$t/b" -t 6
 "$t/tsan" h264 "$t/b" -t 6 -vary 1
 for s in 1 2 3 4 5 6; do "$t/tsan" h264 "$t/a" -t 6 -fuzz "$s"; "$t/tsan" h264 "$t/b" -t 6 -fuzz "$s"; done
+for x in h i; do "$t/tsan" hevc "$t/$x" -t 6; for s in 1 2 3 4; do "$t/tsan" hevc "$t/$x" -t 6 -vary 1 -fuzz "$s"; done; done
 echo "fuzz passed"

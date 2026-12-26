@@ -7,12 +7,14 @@
 
 namespace aidx {
 
-enum class Codec { kH264, kMjpeg };
+enum class Codec { kH264, kMjpeg, kHevc };
 
 struct Frame {
   int width = 0, height = 0;
-  const uint8_t* plane[3] = {};  // 8-bit 4:2:0, Y U V
-  int stride[3] = {};
+  const uint8_t* plane[3] = {};  // 4:2:0, Y U V; two bytes per sample when depth > 8
+  int stride[3] = {};            // in samples
+  int depth = 8;                 // bits per sample
+  int transfer = 0;              // brightness curve as numbered by ITU-T H.273: 16 PQ, 18 HLG
   int64_t pts = 0;
   bool corrupt = false;
   int colorspace = 0;            // 0 unknown, 1 BT.601, 2 BT.709, 3 BT.2020
@@ -45,5 +47,7 @@ class VideoDecoder {
 std::unique_ptr<VideoDecoder> createDecoder(Codec codec, int threads);
 // Checks configuration data without decoding: is this stream inside AIDX's coverage?
 Support probeH264(const uint8_t* config, size_t size);
+// Empty when the configuration is covered (or tells nothing), otherwise the reason.
+std::string probeHevc(const uint8_t* config, size_t size);
 
 }  // namespace aidx

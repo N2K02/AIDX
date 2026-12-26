@@ -218,9 +218,10 @@ class Mjpeg final : public VideoDecoder {
 }  // namespace
 
 std::unique_ptr<VideoDecoder> createH264(int threads);
+std::unique_ptr<VideoDecoder> createHevc(int threads);
 std::unique_ptr<VideoDecoder> createDecoder(Codec codec, int threads) {
   if (codec == Codec::kMjpeg) return std::make_unique<Mjpeg>();
-  return createH264(threads);
+  return codec == Codec::kHevc ? createHevc(threads) : createH264(threads);
 }
 
 }  // namespace aidx
