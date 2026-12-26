@@ -234,18 +234,22 @@ internal class AidxDecoder(
     }
 
     private fun enhance(frame: Long, width: Int, height: Int) {
-        val mode = if (tuning.saveBattery) EnhanceMode.OFF else tuning.enhance
+        val planned = tuning.planned
+        val mode = StageScheduler.mode(tuning.enhance, tuning.saveBattery, planned)
         val now = SystemClock.elapsedRealtime()
         if (mode == EnhanceMode.AUTO && !npuTried) {
             npuTried = true
             val why = arrayOfNulls<String>(1)
             npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, why)
+            if (npu == 0L) EngineStats.npuUsable = false
             if (npu == 0L) EngineStats.event(now, "NPU: ${why[0] ?: "not offered to apps by this phone"}")
         }
         val before = scheduler.switches
-        val stage = scheduler.decide(now, mode, npu != 0L, tuning.thermal, synchronized(lock) { outputs.size })
+        val stage = scheduler.decide(now, mode, npu != 0L, tuning.thermal, synchronized(lock) { outputs.size },
+            if (tuning.saveBattery) "saving battery" else if (planned != null && tuning.enhance == EnhanceMode.AUTO) tuning.plannedWhy else "")
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
+            if (ms < 0f) EngineStats.npuUsable = false
             scheduler.npuTook(ms, SystemClock.elapsedRealtime())
             EngineStats.npuMs = scheduler.npuAverageMs
         }

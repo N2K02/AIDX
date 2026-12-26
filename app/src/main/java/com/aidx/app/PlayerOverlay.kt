@@ -69,6 +69,8 @@ internal class PlayerUi {
     var index by mutableIntStateOf(0)
 
     var aidx by mutableStateOf(false)
+    /** Why the current processors were chosen. */
+    var brain by mutableStateOf("")
     var stage by mutableStateOf(EnhanceStage.NONE)
     var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")

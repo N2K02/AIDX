@@ -19,10 +19,12 @@ object EngineStats {
     @Volatile var npuMs = 0f
     @Volatile var reason = ""
     @Volatile var gpuNote = ""
+    /** False once the NPU refused or failed in this video. */
+    @Volatile var npuUsable = true
 
     fun reset() {
         nanos.set(0); inputs.set(0); corrupt.set(0)
-        stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0
+        stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
     }
     fun decoded(ns: Long) { nanos.addAndGet(ns); inputs.incrementAndGet() }
     fun damaged() { corrupt.incrementAndGet() }

@@ -3,6 +3,7 @@ package com.aidx.app
 import android.content.Context
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EnhanceMode
+import com.aidx.engine.Goal
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -13,8 +14,15 @@ internal class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aidx_settings", Context.MODE_PRIVATE)
 
     var order: DecoderOrder
-        get() = parseEnum(prefs.getString("order", null), DecoderOrder.AIDX_FIRST)
+        get() = parseEnum(prefs.getString("order", null), DecoderOrder.AUTOMATIC)
         set(v) = prefs.edit().putString("order", v.name).apply()
+    var goal: Goal
+        get() = parseEnum(prefs.getString("goal", null), Goal.BALANCED)
+        set(v) = prefs.edit().putString("goal", v.name).apply()
+    /** What the brain learned on this phone. Empty means nothing yet. */
+    var brain: String
+        get() = prefs.getString("brain", null).orEmpty()
+        set(v) = prefs.edit().putString("brain", v).apply()
     var enhance: EnhanceMode
         get() = parseEnum(prefs.getString("enhance", null), EnhanceMode.AUTO)
         set(v) = prefs.edit().putString("enhance", v.name).apply()

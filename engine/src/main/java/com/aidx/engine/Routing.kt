@@ -1,7 +1,7 @@
 package com.aidx.engine
 
 /** Preferred decoder for a new video. */
-enum class DecoderOrder { AIDX_FIRST, ANDROID_FIRST }
+enum class DecoderOrder { AUTOMATIC, AIDX_FIRST, ANDROID_FIRST }
 
 /** Watches playback and says when AIDX's decoder is too slow for a video on this phone. */
 class FallbackPolicy(private val windowMs: Long = 3_000, private val maxDropShare: Float = 0.2f, private val minFrames: Int = 30) {

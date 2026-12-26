@@ -33,10 +33,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.Coverage
+import com.aidx.engine.Brain
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceMode
+import com.aidx.engine.Goal
+import com.aidx.engine.Plan
 import com.aidx.engine.Processors
+import com.aidx.engine.Situation
 import dev.n2k02.updater.N2K02UpdateScreen
 import dev.n2k02.updater.hasPendingUpdate
 
@@ -216,11 +220,24 @@ private fun PlaybackPage(settings: AppSettings) {
 private fun DecoderPage(settings: AppSettings) {
     var order by remember { mutableStateOf(settings.order) }
     var auto by remember { mutableStateOf(settings.autoSwitch) }
+    var goal by remember { mutableStateOf(settings.goal) }
+    Choice("Automatic", "AIDX measures what each way costs on this phone and picks the best one, before and during a video", order == DecoderOrder.AUTOMATIC) {
+        order = DecoderOrder.AUTOMATIC; settings.order = order
+    }
     Choice("AIDX first", "AIDX decodes the formats it covers. Uses more battery than the phone's video chip.", order == DecoderOrder.AIDX_FIRST) {
         order = DecoderOrder.AIDX_FIRST; settings.order = order
     }
     Choice("Android first", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
         order = DecoderOrder.ANDROID_FIRST; settings.order = order
+    }
+    HorizontalDivider()
+    Text("Aim for", style = MaterialTheme.typography.titleMedium)
+    Goal.entries.forEach { g ->
+        Choice(g.label, when (g) {
+            Goal.BATTERY -> "The cheapest way wins, usually the video chip"
+            Goal.BALANCED -> "AIDX's picture while it is worth the power"
+            Goal.QUALITY -> "AIDX's picture unless the phone gets hot"
+        }, goal == g) { goal = g; settings.goal = g }
     }
     HorizontalDivider()
     Toggle("Switch when too slow", "Move to Android's decoder if AIDX drops too many frames", auto) { auto = it; settings.autoSwitch = it }
@@ -235,9 +252,18 @@ private fun ProcessorsPage(settings: AppSettings) {
     Node("GPU", "Converts colours, scales, corrects the picture, and sharpens whenever the NPU rests.", Color(0xFF81C784))
     Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Sharpens beside the decoder while it keeps up. When it slows down or the phone is hot the GPU takes over, and the NPU is tried again later. (${Processors.npuName})", Color(0xFFFFB74D))
     Text("Picture sharpening", style = MaterialTheme.typography.titleMedium)
-    Choice("Automatic", "Moves between NPU and GPU while a video plays", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
+    Choice("Automatic", "The brain moves it between NPU and GPU while a video plays", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
     Choice("GPU only", "Never use the NPU", mode == EnhanceMode.GPU) { mode = EnhanceMode.GPU; settings.enhance = mode }
     Choice("Off", "Show the picture as decoded", mode == EnhanceMode.OFF) { mode = EnhanceMode.OFF; settings.enhance = mode }
+    var known by remember { mutableStateOf(settings.brain) }
+    val brain = remember(known) { Brain().apply { load(known) } }
+    Text("What the brain knows", style = MaterialTheme.typography.titleMedium)
+    Text("Battery use for a 1080p video with 30 pictures a second at half brightness. Learned only on this phone, while it is not charging.", style = MaterialTheme.typography.bodyMedium)
+    Plan.entries.forEach { p ->
+        val n = brain.samples(p)
+        Text("${p.label}: ${Math.round(brain.amps(p, Situation(1920, 1080, 30f, 0, 0.5f, 1f, false)) * 1000)} mA, " + if (n == 0) "estimate" else "$n measurements", style = MaterialTheme.typography.bodyMedium)
+    }
+    TextButton(enabled = known.isNotEmpty(), onClick = { settings.brain = ""; known = "" }) { Text("Start learning again") }
     if (events.isNotEmpty()) {
         Text("Latest decisions", style = MaterialTheme.typography.titleMedium)
         val now = remember { android.os.SystemClock.elapsedRealtime() }

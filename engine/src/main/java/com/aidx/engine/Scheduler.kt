@@ -23,23 +23,23 @@ class StageScheduler(private val frameMs: Float) {
     private var started = false
 
     /** Called for every frame. [ready] is how many finished pictures are waiting for the screen. */
-    fun decide(nowMs: Long, mode: EnhanceMode, npuReady: Boolean, thermal: Int, ready: Int): EnhanceStage {
+    fun decide(nowMs: Long, mode: EnhanceMode, npuReady: Boolean, thermal: Int, ready: Int, why: String = ""): EnhanceStage {
         if (stage == EnhanceStage.NPU) {
             starving = if (ready == 0 && runs > WARM_UP) starving + 1 else 0
             if (starving >= STARVED) { starving = 0; rest(nowMs); return to(EnhanceStage.GPU, nowMs, "pictures were arriving late") }
             if (nowMs - npuSince > PROVEN_MS) restMs = FIRST_REST_MS
         }
-        val (next, why) = when {
-            mode == EnhanceMode.OFF -> EnhanceStage.NONE to "switched off"
+        val (next, cause) = when {
+            mode == EnhanceMode.OFF -> EnhanceStage.NONE to why.ifEmpty { "switched off" }
             thermal >= 4 -> EnhanceStage.NONE to "the phone is very hot"
-            mode == EnhanceMode.GPU -> EnhanceStage.GPU to "GPU chosen in settings"
+            mode == EnhanceMode.GPU -> EnhanceStage.GPU to why.ifEmpty { "GPU chosen in settings" }
             dead.isNotEmpty() -> EnhanceStage.GPU to dead
             !npuReady -> EnhanceStage.GPU to "NPU not available"
             thermal == 3 -> EnhanceStage.GPU to "the phone is hot"
             nowMs < restUntil -> EnhanceStage.GPU to reason
             else -> EnhanceStage.NPU to if (switches == 0) "NPU ready" else "trying the NPU again"
         }
-        return to(next, nowMs, why)
+        return to(next, nowMs, cause)
     }
 
     /** Reports one NPU run; negative means it failed. */
@@ -69,6 +69,13 @@ class StageScheduler(private val frameMs: Float) {
     }
 
     companion object {
+        /** The user's setting is the limit; inside it the brain's plan decides. */
+        fun mode(setting: EnhanceMode, saving: Boolean, planned: EnhanceStage?): EnhanceMode = when {
+            saving || setting == EnhanceMode.OFF || planned == EnhanceStage.NONE -> EnhanceMode.OFF
+            setting == EnhanceMode.GPU || planned == EnhanceStage.GPU -> EnhanceMode.GPU
+            else -> EnhanceMode.AUTO
+        }
+
         const val MAX_SHARE = 0.8f
         const val WARM_UP = 5
         const val WINDOW = 20

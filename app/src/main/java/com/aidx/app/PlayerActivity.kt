@@ -7,6 +7,7 @@ import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -25,6 +26,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Rational
 import android.view.PixelCopy
 import android.view.SurfaceView
@@ -49,6 +51,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -57,7 +60,13 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
 import com.aidx.engine.DecoderOrder
+import com.aidx.engine.BatteryReading
+import com.aidx.engine.Brain
 import com.aidx.engine.EngineStats
+import com.aidx.engine.EnhanceMode
+import com.aidx.engine.Pilot
+import com.aidx.engine.Processors
+import com.aidx.engine.Situation
 import com.aidx.engine.PictureLook
 import com.aidx.engine.SpeechEngine
 import com.aidx.engine.Tuning
@@ -105,6 +114,13 @@ class PlayerActivity : ComponentActivity() {
     private var preview: FramePreview? = null
     private var ambient: Ambient? = null
     private var onNetworkAllowed: (() -> Unit)? = null
+    /** Between onStart and onStop. The lifecycle state changes only after onStart, too late for start(). */
+    private var visible = false
+    private val memory = TrackMemory()
+    private val brain = Brain()
+    private val pilot = Pilot(brain)
+    private var charging = false
+    private var charge = 1f
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
     private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attachSubtitle(uri) }
@@ -141,6 +157,8 @@ class PlayerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
+        brain.load(settings.brain)
+        tuning.accepts = pilot::accepts
         models = SpeechModels(this)
         ui.preset = settings.preset
         ui.showStats = settings.showStats
@@ -162,7 +180,6 @@ class PlayerActivity : ComponentActivity() {
         setIntent(intent)
         endCast()
         stop()
-        forceAndroid = false
         ab.clear(); ui.abLabel = ab.label
         open(intent)
         start()
@@ -177,6 +194,10 @@ class PlayerActivity : ComponentActivity() {
         positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
         playWhenReady = true
         ui.queue = queue
+        forceAndroid = false
+        memory.forget()
+        readPhone()
+        pilot.newVideo(settings.order, queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER })
         showItem(queue[index])
         ui.touch()
     }
@@ -195,6 +216,7 @@ class PlayerActivity : ComponentActivity() {
     // ---- Lifecycle
     override fun onStart() {
         super.onStart()
+        visible = true
         val p = player
         if (speech == null && ui.speechOn) restartSpeech()
         if (cast?.active == true) return
@@ -202,6 +224,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        visible = false
+        settings.brain = brain.save()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
@@ -224,7 +248,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Player
-    private val usingAidx get() = !forceAndroid && settings.order == DecoderOrder.AIDX_FIRST
+    private val usingAidx get() = !forceAndroid && settings.order != DecoderOrder.ANDROID_FIRST
 
     private fun start() {
         if (player != null || queue.isEmpty()) return
@@ -256,6 +280,9 @@ class PlayerActivity : ComponentActivity() {
                 AppLog.add("player", "video decoder $decoderName")
             }
         })
+        // A new player knows nothing of the old one: keep the picture hidden in the background and the user's tracks.
+        memory.newPlayer()
+        p.trackSelectionParameters = memory.prepare(p.trackSelectionParameters, visible)
         view.player = p
         p.setMediaItems(queue.map(::item), index, positionMs)
         p.repeatMode = if (ui.repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -296,6 +323,7 @@ class PlayerActivity : ComponentActivity() {
             positionMs = 0
             queue.getOrNull(index)?.let(::showItem)
             ab.clear(); ui.abLabel = ab.label
+            memory.nextVideo()
             policy.reset()
         }
 
@@ -305,6 +333,7 @@ class PlayerActivity : ComponentActivity() {
             if (playbackState == Player.STATE_ENDED) ui.touch()
         }
         override fun onTracksChanged(tracks: Tracks) {
+            player?.let { p -> memory.restore(tracks, p.trackSelectionParameters)?.let { p.trackSelectionParameters = it } }
             ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
             ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
         }
@@ -323,8 +352,10 @@ class PlayerActivity : ComponentActivity() {
         return list
     }
 
-    private fun choose(type: Int, c: TrackChoice?) {
+    /** [remember] is false for a choice AIDX makes for a moment, such as subtitles during a replay. */
+    private fun choose(type: Int, c: TrackChoice?, remember: Boolean = true) {
         val p = player ?: return
+        if (remember) memory.chose(type, c?.let { TrackMemory.keys(p.currentTracks, type).firstOrNull { k -> k.second == it.group && k.third == it.track }?.first })
         val b = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, c == null)
         val group = c?.let { p.currentTracks.groups.getOrNull(it.group) }
         if (group != null) b.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, c.track))
@@ -353,7 +384,18 @@ class PlayerActivity : ComponentActivity() {
         player = null
     }
 
+    /** Hands the video to the phone's chip inside the running player, for as long as this video lasts. */
+    private fun moveToChip(message: Int) {
+        val p = player ?: return
+        pilot.useChip()
+        p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
+        policy.reset()
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /** After an error the old player is unusable, so a new one takes over. */
     private fun switchToAndroid(message: Int) {
+        pilot.useChip()
         stop()
         forceAndroid = true
         start()
@@ -365,6 +407,7 @@ class PlayerActivity : ComponentActivity() {
             Toast.makeText(this, R.string.subtitle_unsupported, Toast.LENGTH_LONG).show(); return
         }
         subtitles[queue[index].uri] = uri to mime
+        memory.forget(C.TRACK_TYPE_TEXT) // show the new file, keep the chosen sound
         stop()
         start()
     }
@@ -396,13 +439,46 @@ class PlayerActivity : ComponentActivity() {
         ui.stage = EngineStats.stage
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.decodeMs, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames)
-        ui.stats = if (counters == null) "" else figures
+        ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
-        if (ticks % 20 == 0) planBattery(p, now)
+        if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
+        steer(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
-        if (ui.aidx && settings.autoSwitch && policy.tooSlow(now, shown.toLong(), dropped.toLong())) switchToAndroid(R.string.switched_slow)
+        if (ui.aidx && settings.autoSwitch && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
+    }
+
+    // ---- The brain: which processor does what
+    private fun readPhone() {
+        val state = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        charging = (state?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val scale = state?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+        charge = (state?.getIntExtra(BatteryManager.EXTRA_LEVEL, scale) ?: scale).toFloat() / scale
+        if (Build.VERSION.SDK_INT >= 29) tuning.thermal = getSystemService(PowerManager::class.java).currentThermalStatus
+        val own = window.attributes.screenBrightness
+        val light = if (own >= 0f) own else Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+        pilot.phone(
+            Situation(0, 0, 0f, tuning.thermal, light.coerceIn(0f, 1f), charge, charging),
+            Brain.Rules(settings.goal, npuPossible = settings.enhance == EnhanceMode.AUTO && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
+                sharpen = settings.enhance != EnhanceMode.OFF, needsColour = ui.look.changed),
+        )
+    }
+
+    private fun steer(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
+        val f = p.videoFormat ?: return
+        if (!visible || !p.isPlaying || decoder.isEmpty() || shown < 5) return
+        val steady = p.playbackParameters.speed == 1f && !ui.speechOn && !ui.pip && !tuning.saveBattery && ui.panel == Panel.NONE
+        val amps = BatteryReading.amps(getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
+        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage), f.width, f.height, f.frameRate, steady, amps, shown, dropped)
+        tuning.plannedWhy = step.why
+        tuning.planned = step.stage
+        ui.brain = step.why
+        step.text?.let { EngineStats.event(now, it) }
+        if (step.moveDecoder) {
+            p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
+            policy.reset()
+        }
     }
 
     /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
@@ -422,7 +498,7 @@ class PlayerActivity : ComponentActivity() {
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
         if (changed) {
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) switchToAndroid(R.string.switched_battery)
+            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) moveToChip(R.string.switched_battery)
         }
     }
 
@@ -648,15 +724,19 @@ class PlayerActivity : ComponentActivity() {
             // Show subtitles for the replay only, then put everything back.
             val hidden = ui.textTracks.none { it.selected }
             if (hidden && ui.textTracks.isNotEmpty() && !ui.speechOn) {
-                choose(C.TRACK_TYPE_TEXT, ui.textTracks.first())
-                clock.postDelayed({ choose(C.TRACK_TYPE_TEXT, null) }, (until - back).coerceIn(3_000, 20_000) + 2_000)
+                choose(C.TRACK_TYPE_TEXT, ui.textTracks.first(), remember = false)
+                clock.postDelayed({ choose(C.TRACK_TYPE_TEXT, null, remember = false) }, (until - back).coerceIn(3_000, 20_000) + 2_000)
             }
             recallUntilMs = SystemClock.elapsedRealtime() + (until - back) + 2_000
             seek(back)
             p.play()
         }
 
-        override fun look(value: PictureLook) { ui.look = value; tuning.look = value }
+        override fun look(value: PictureLook) {
+            val first = value.changed && !ui.look.changed
+            ui.look = value; tuning.look = value
+            if (first) { readPhone(); pilot.hurry() } // colour needs AIDX, so bring it back now
+        }
         override fun screenshot() = savePicture()
         override fun findDevices() {
             if (LocalNetwork.needed(this@PlayerActivity)) {
@@ -697,6 +777,7 @@ class PlayerActivity : ComponentActivity() {
                 if (p != null) {
                     session?.player = p
                     view.player = p
+                    showVideo(p, visible)
                     if (at > 0) p.seekTo(at)
                     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) stop()
                 }

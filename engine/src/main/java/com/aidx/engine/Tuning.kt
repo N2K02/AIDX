@@ -57,6 +57,11 @@ class Tuning {
     @Volatile var thermal = 0
     /** Set while saving battery: enhancement pauses without changing the user's choice. */
     @Volatile var saveBattery = false
+    /** Where the brain wants the sharpening; null leaves it to the frame-by-frame scheduler. */
+    @Volatile var planned: EnhanceStage? = null
+    @Volatile var plannedWhy = ""
+    /** Asked before AIDX takes a video it could decode. Called on the playback thread. */
+    @Volatile var accepts: (width: Int, height: Int, fps: Float) -> Boolean = { _, _, _ -> true }
     /** Positive: sound is heard later. */
     @Volatile var audioDelayMs = 0
     /** Positive: subtitles appear later. */

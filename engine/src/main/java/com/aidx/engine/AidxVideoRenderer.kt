@@ -44,6 +44,8 @@ class AidxVideoRenderer(
                 codec == null || !AidxNative.available -> C.FORMAT_UNSUPPORTED_TYPE
                 format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null -> C.FORMAT_UNSUPPORTED_DRM
                 uncovered(codec, format) != null -> C.FORMAT_UNSUPPORTED_SUBTYPE
+                // Android's renderer is next in line, so refusing here hands the video to the video chip.
+                !tuning.accepts(format.width, format.height, format.frameRate) -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 else -> return RendererCapabilities.create(C.FORMAT_HANDLED, ADAPTIVE_NOT_SEAMLESS, TUNNELING_NOT_SUPPORTED)
             },
         )
