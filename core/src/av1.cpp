@@ -1,4 +1,4 @@
-// AIDX AV1 decoder: 4:2:0 and black-and-white, 8 to 12 bits per sample, with film grain.
+// AIDX AV1 decoder: every colour format, 8 to 12 bits per sample, with film grain.
 //
 // The caller's thread reads the headers. Readers turn the compressed data of up
 // to four pictures into block records at the same time; one that continues the probabilities or the motion of
@@ -35,6 +35,7 @@ struct GrainInfo {
   int16_t ar[3][25] = {};
 };
 struct Sequence {
+  int subX = 1, subY = 1;
   int profile = 0, wBits = 0, hBits = 0, maxW = 0, maxH = 0, idDelta = 0, idBits = 0, hintBits = 0, forceScreen = 2, forceWhole = 2, depth = 8, colorspace = 0, transfer = 0, matrix = 2, op = 0;
   int points = 1, opIdc[32] = {}, removalBits = 0, presentBits = 0; bool opModel[32] = {};
   bool still = false, reduced = false, model = false, equalTime = false, ids = false, sb128 = false, filterIntra = false, edgeFilter = false, interIntra = false, masked = false, warped = false, dual = false, order = false, jnt = false, refMvs = false, superres = false, cdef = false, restoration = false, mono = false, uvDelta = false, grain = false, fullRange = false;
@@ -55,6 +56,9 @@ struct Header {
   int lrType[3] = {}, lrSize[3] = {64, 64, 64};
   int gmType[8] = {}; int32_t gm[8][6]; bool gmOk[8] = {};
   GrainInfo grain;
+  int subX = 1, subY = 1;  // colour planes: 1 half, 0 full size
+  int sx(int plane) const { return plane ? subX : 0; }
+  int sy(int plane) const { return plane ? subY : 0; }
   bool intra() const { return type == 0 || type == 2; }
   int dist(int a, int b) const { if (!hintBits) return 0; const int d = a - b, m = 1 << (hintBits - 1); return (d & (m - 1)) - (d & m); }
   int qindex(int seg, int base) const { return segOn && segHas[seg][0] ? clip3(0, 255, base + segData[seg][0]) : base; }
@@ -62,12 +66,12 @@ struct Header {
 };
 
 struct Planes {
-  std::vector<uint8_t> mem; uint8_t* p[3]; int stride[3], w, h, bytes;
-  Planes(int W, int H_, int b) : w(W), h(H_), bytes(b) {
-    stride[0] = ((W + 127) & ~127) + 64; stride[1] = stride[2] = stride[0] / 2;
-    const size_t a = (size_t)stride[0] * ((H_ + 127) & ~127) * b;
-    mem.assign(a + a / 2 + 64, 0);
-    p[0] = mem.data(); p[1] = p[0] + a; p[2] = p[1] + a / 4;
+  std::vector<uint8_t> mem; uint8_t* p[3]; int stride[3], w, h, bytes, sx, sy;
+  Planes(int W, int H_, int b, int sx_, int sy_) : w(W), h(H_), bytes(b), sx(sx_), sy(sy_) {
+    stride[0] = ((W + 127) & ~127) + 64; stride[1] = stride[2] = stride[0] >> sx;
+    const size_t a = (size_t)stride[0] * ((H_ + 127) & ~127) * b, c = a >> (sx + sy);
+    mem.assign(a + 2 * c + 64, 0);
+    p[0] = mem.data(); p[1] = p[0] + a; p[2] = p[1] + c;
   }
 };
 struct Trace { int8_t ref = 0; Mv mv; };
@@ -77,7 +81,7 @@ struct Pic {
   std::atomic<bool> corrupt{false};
   std::atomic<int> readDone{0};  // 1: its probabilities can be used, 2: everything
   std::vector<Trace> motion; std::vector<uint8_t> segs; std::shared_ptr<Cdfs> cdf;
-  int refDelta[8], modeDelta[2]; bool segHas[8][8]; int segData[8][8]; int32_t gm[8][6]; GrainInfo grain;
+  int subX = 1, subY = 1, refDelta[8], modeDelta[2]; bool segHas[8][8]; int segData[8][8]; int32_t gm[8][6]; GrainInfo grain;
   PipeJobP job;
 };
 using PicP = std::shared_ptr<Pic>;
@@ -131,10 +135,10 @@ struct RefView { View view; int w = 0, h = 0; };
 struct Shelf {
   Progress progress;
   std::mutex m; std::vector<std::unique_ptr<Work>> work; std::vector<std::shared_ptr<Planes>> px;
-  std::shared_ptr<Planes> take(int w, int h, int bytes) {
+  std::shared_ptr<Planes> take(int w, int h, int bytes, int sx, int sy) {
     std::lock_guard<std::mutex> l(m);
-    for (size_t i = 0; i < px.size(); i++) if (px[i].use_count() == 1) { if (px[i]->w == w && px[i]->h == h && px[i]->bytes == bytes) return px[i]; px.erase(px.begin() + i--); }
-    px.push_back(std::make_shared<Planes>(w, h, bytes));
+    for (size_t i = 0; i < px.size(); i++) if (px[i].use_count() == 1) { if (px[i]->w == w && px[i]->h == h && px[i]->bytes == bytes && px[i]->sx == sx && px[i]->sy == sy) return px[i]; px.erase(px.begin() + i--); }
+    px.push_back(std::make_shared<Planes>(w, h, bytes, sx, sy));
     return px.back();
   }
 };
@@ -176,7 +180,7 @@ struct Job final : PipeJob {
     if (shelf->work.size() < 4) shelf->work.push_back(std::move(work));
   }
   template <class P> void paint(Workers& pool) {
-    auto cur = shelf->take(std::max(h.upW, h.w), h.h, sizeof(P));
+    auto cur = shelf->take(std::max(h.upW, h.w), h.h, sizeof(P), h.subX, h.subY);
     if (broken) { conceal<P>(*cur); pic->px = cur; return; }
     RefView refs[8];
     for (int i = 0; i < 7; i++) if (ref[i] && ref[i]->px) { refs[i + 1].view = view(*ref[i]->px); refs[i + 1].w = ref[i]->w; refs[i + 1].h = ref[i]->h; }
@@ -189,12 +193,12 @@ struct Job final : PipeJob {
     bool ring = false;
     if (!light && h.cdefOn && !h.codedLossless && !h.intrabc) for (int i = 0; i < 1 << h.cdefBits; i++) ring |= h.cdefY[i] || h.cdefUv[i];
     auto after = cur;
-    auto next = [&] { auto q = shelf->take(std::max(h.upW, h.w), h.h, sizeof(P)); if (h.mono) for (int c = 1; c < 3; c++) memcpy(q->p[c], cur->p[c], (size_t)q->stride[c] * (((h.h + 127) & ~127) / 2) * sizeof(P)); return q; };
+    auto next = [&] { auto q = shelf->take(std::max(h.upW, h.w), h.h, sizeof(P), h.subX, h.subY); if (h.mono) for (int c = 1; c < 3; c++) memcpy(q->p[c], cur->p[c], (size_t)q->stride[c] * (((h.h + 127) & ~127) / 2) * sizeof(P)); return q; };
     if (ring) { after = next(); const View b = view(*after); pool.rows((h.miRows + 15) >> 4, [&](int y) { f.ringing(a, b, y); }); }
     if (h.superres) {
       auto wide = [&](const std::shared_ptr<Planes>& q) {
         auto o = next(); const View from = view(*q), to = view(*o);
-        pool.rows((h.h + 31) >> 5, [&](int n) { for (int c = 0; c < (h.mono ? 1 : 3); c++) { const int s = c > 0; for (int y = n * 32 >> s; y < std::min((h.h + s) >> s, (n + 1) * 32 >> s); y++) f.widen(from, to, c, y); } });
+        pool.rows((h.h + 31) >> 5, [&](int n) { for (int c = 0; c < (h.mono ? 1 : 3); c++) { const int s = h.sy(c); for (int y = n * 32 >> s; y < std::min((h.h + s) >> s, (n + 1) * 32 >> s); y++) f.widen(from, to, c, y); } });
         return o;
       };
       const bool one = after == cur;
@@ -235,10 +239,10 @@ struct GrainJob final : PipeJob {
   }
   template <class P> void run(Workers& pool) {
     if (!pic->px) return;
-    auto o = shelf->take(pic->w, pic->h, sizeof(P));
+    auto o = shelf->take(pic->w, pic->h, sizeof(P), pic->subX, pic->subY);
     const View a = view(*pic->px), b = view(*o);
     if (pic->mono) for (int c = 1; c < 3; c++) for (int y = 0; y < (pic->h + 1) / 2; y++) memcpy((P*)b.p[c] + (size_t)y * b.stride[c], (P*)a.p[c] + (size_t)y * a.stride[c], (pic->w + 1) / 2 * sizeof(P));
-    auto n = std::make_unique<Grain<P>>(g, pic->w, pic->h, pic->depth, pic->mono, identity);
+    auto n = std::make_unique<Grain<P>>(g, pic->w, pic->h, pic->depth, pic->mono, identity, pic->subX, pic->subY);
     pool.rows(n->stripes(), [&](int y) { n->add(a, b, y); });
     out->px = o;
   }

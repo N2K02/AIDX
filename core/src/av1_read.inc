@@ -126,13 +126,13 @@ class Reader {
     k_.arena.reset(); k_.tx.clear(); k_.coef.clear();
     k_.stride = stride_; k_.grid.assign(mi, nullptr);
     txMap_.assign(mi, 0);
-    k_.lfTx[0].assign(mi, 0); k_.lfTx[1].assign(mi / 4, 0);
+    k_.lfTx[0].assign(mi, 0); k_.lfTx[1].assign(mi >> (h_.subX + h_.subY), 0);
     k_.sbCols = (cols_ + sb_ - 1) / sb_; k_.sbRows = (rows_ + sb_ - 1) / sb_;
     k_.first.assign((size_t)k_.sbCols * k_.sbRows, nullptr);
     k_.cdefStride = (stride_ + 15) >> 4; k_.cdef.assign((size_t)k_.cdefStride * ((rows_ + 47) >> 4), -1);
     for (int p = 0; p < 3; p++) if (h_.lrType[p]) {
-      const int size = h_.lrSize[p], s = p > 0;
-      k_.lrCols[p] = std::max(1, (((h_.upW + s) >> s) + (size >> 1)) / size); k_.lrRows[p] = std::max(1, (((h_.h + s) >> s) + (size >> 1)) / size);
+      const int size = h_.lrSize[p], sx = h_.sx(p), sy = h_.sy(p);
+      k_.lrCols[p] = std::max(1, (((h_.upW + sx) >> sx) + (size >> 1)) / size); k_.lrRows[p] = std::max(1, (((h_.h + sy) >> sy) + (size >> 1)) / size);
       k_.lr[p].assign((size_t)k_.lrCols[p] * k_.lrRows[p], {});
     }
     pic_.segs.assign(mi, 0);
@@ -222,11 +222,11 @@ class Reader {
   }
   void decoded(int r, int c) {
     for (int p = 0; p < 2; p++) {
-      const int w = (col1_ - c) >> p, h = (row1_ - r) >> p, n = sb_ >> p;
+      const int sx = h_.sx(p), sy = h_.sy(p), w = (col1_ - c) >> sx, h = (row1_ - r) >> sy, nx = sb_ >> sx, ny = sb_ >> sy;
       memset(done_[p], 0, sizeof done_[p]);
-      for (int x = -1; x <= n; x++) done_[p][0][x + 1] = x < w;
-      for (int y = 0; y <= n; y++) done_[p][y + 1][0] = y < h;
-      done_[p][n + 1][0] = 0;
+      for (int x = -1; x <= nx; x++) done_[p][0][x + 1] = x < w;
+      for (int y = 0; y <= ny; y++) done_[p][y + 1][0] = y < h;
+      done_[p][ny + 1][0] = 0;
     }
     memcpy(done_[2], done_[1], sizeof done_[1]);
   }
@@ -242,8 +242,8 @@ class Reader {
     return lo + ((r << 1) <= mx ? recenter(r, v) : mx - 1 - recenter(mx - 1 - r, v));
   }
   void restoration(int r, int c, int p) {
-    const int s = p > 0, size = h_.lrSize[p], rowsN = k_.lrRows[p], colsN = k_.lrCols[p], mi = 4 >> s;
-    const int num = h_.superres ? mi * h_.denom : mi, den = h_.superres ? size * 8 : size;
+    const int s = p > 0, size = h_.lrSize[p], rowsN = k_.lrRows[p], colsN = k_.lrCols[p], mi = 4 >> h_.sy(p), mx = 4 >> h_.sx(p);
+    const int num = h_.superres ? mx * h_.denom : mx, den = h_.superres ? size * 8 : size;
     const int y0 = (r * mi + size - 1) / size, y1 = std::min(rowsN, ((r + sb_) * mi + size - 1) / size);
     const int x0 = (c * num + den - 1) / den, x1 = std::min(colsN, ((c + sb_) * num + den - 1) / den);
     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
@@ -311,18 +311,19 @@ class Reader {
     b_ = n; Block& b = *n;
     b.row = r; b.col = c; b.size = size;
     w4_ = kW4[size]; h4_ = kH4[size];
-    b.chroma = !h_.mono && !(h4_ == 1 && !(r & 1)) && !(w4_ == 1 && !(c & 1));
+    b.chroma = !h_.mono && !(h_.subY && h4_ == 1 && !(r & 1)) && !(h_.subX && w4_ == 1 && !(c & 1));
+    if (b.chroma && kSubsampled[size][h_.subX][h_.subY] == 22) throw Bad{"block shape"};
     b.up = inside(r - 1, c); b.left = inside(r, c - 1);
     a_ = b.up ? at(r - 1, c) : nullptr; l_ = b.left ? at(r, c - 1) : nullptr;
-    if (b.chroma) { b.upC = h4_ == 1 ? inside(r - 2, c) : b.up; b.leftC = w4_ == 1 ? inside(r, c - 2) : b.left; }
+    if (b.chroma) { b.upC = h_.subY && h4_ == 1 ? inside(r - 2, c) : b.up; b.leftC = h_.subX && w4_ == 1 ? inside(r, c - 2) : b.left; }
     b.compIdx = 1; b.compType = AVERAGE;
     h_.intra() ? intraFrame() : interFrame();
     if (b.palY || b.palUv) paletteMap();
     txSizes();
     if (b.skip) {
       for (int p = 0; p < (b.chroma ? 3 : 1); p++) {
-        const int s = p > 0, x0 = c >> s, y0 = (r & 31) >> s;
-        for (int k = 0; k < 2; k++) { std::fill_n(aboveCtx(p, k) + x0, ((c + w4_ + s) >> s) - x0, 0); std::fill_n(left_[p][k] + y0, (((r & 31) + h4_ + s) >> s) - y0, 0); }
+        const int sx = h_.sx(p), sy = h_.sy(p), x0 = c >> sx, y0 = (r & 31) >> sy;
+        for (int k = 0; k < 2; k++) { std::fill_n(aboveCtx(p, k) + x0, ((c + w4_ + sx) >> sx) - x0, 0); std::fill_n(left_[p][k] + y0, (((r & 31) + h4_ + sy) >> sy) - y0, 0); }
       }
     }
     memcpy(b.lf, lf_, 4);
@@ -397,7 +398,7 @@ class Reader {
     Block& b = *b_;
     if (b.size >= B8x8 && directional(b.mode)) b.angle[0] = s_.get(cdf_->angleDelta[b.mode - V]) - 3;
     if (b.chroma) {
-      const bool cfl = b.lossless ? kSubsampled[b.size][1][1] == B4x4 : std::max(w4_, h4_) <= 8;
+      const bool cfl = b.lossless ? kSubsampled[b.size][h_.subX][h_.subY] == B4x4 : std::max(w4_, h4_) <= 8;
       b.uvMode = cfl ? s_.get(cdf_->uvModeCflAllowed[b.mode]) : s_.get(cdf_->uvModeCflNotAllowed[b.mode]);
       if (b.uvMode == CFL) {
         const int s = s_.get(cdf_->cflSign), u = (s + 1) / 3, v = (s + 1) % 3;
@@ -467,7 +468,7 @@ class Reader {
       const int n = p ? b.palUv : b.palY;
       if (!n) continue;
       int w = w4_ * 4, h = h4_ * 4, sw = std::min(w, (cols_ - b.col) * 4), sh = std::min(h, (rows_ - b.row) * 4);
-      if (p) { w >>= 1; h >>= 1; sw >>= 1; sh >>= 1; if (w < 4) { w += 2; sw += 2; } if (h < 4) { h += 2; sh += 2; } }
+      if (p) { w >>= h_.subX; h >>= h_.subY; sw >>= h_.subX; sh >>= h_.subY; if (w < 4) { w += 2; sw += 2; } if (h < 4) { h += 2; sh += 2; } }
       uint8_t* m = k_.arena.bytes((size_t)w * h);
       b.map[p] = m;
       m[0] = s_.uniform(n);

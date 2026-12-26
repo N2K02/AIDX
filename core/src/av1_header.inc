@@ -51,7 +51,7 @@ class Av1 final : public VideoDecoder {
     out_.pop_front();
     if (!px) return next(f);
     *f = Frame();
-    f->width = p.w; f->height = p.h; f->depth = p.depth; f->pts = s->pts; f->corrupt = p.corrupt; f->colorspace = p.colorspace; f->fullRange = p.fullRange; f->transfer = p.transfer;
+    f->width = p.w; f->height = p.h; f->depth = p.depth; f->pts = s->pts; f->corrupt = p.corrupt; f->colorspace = p.colorspace; f->fullRange = p.fullRange; f->transfer = p.transfer; f->ssx = p.subX; f->ssy = p.subY;
     for (int i = 0; i < 3; i++) { f->plane[i] = px->p[i]; f->stride[i] = px->stride[i]; }
     f->owner = px;
     return true;
@@ -111,12 +111,14 @@ class Av1 final : public VideoDecoder {
     s.colorspace = s.matrix == 1 ? 2 : s.matrix == 9 || s.matrix == 10 ? 3 : s.matrix == 5 || s.matrix == 6 ? 1 : 0;
     if (s.mono) s.fullRange = b.bit();
     else {
-      if (primaries == 1 && s.transfer == 13 && s.matrix == 0) throw Unsupported{"only 4:2:0 colour is covered"};
-      s.fullRange = b.bit();
-      bool sx = s.profile == 0, sy = sx;
-      if (s.profile == 2) { sx = s.depth == 12 ? b.bit() : 1; sy = sx && s.depth == 12 ? b.bit() : 0; }
-      if (!sx || !sy) throw Unsupported{"only 4:2:0 colour is covered"};
-      b.get(2);
+      s.subX = s.subY = s.profile == 0;
+      if (primaries == 1 && s.transfer == 13 && s.matrix == 0) { s.fullRange = true; s.subX = s.subY = 0; }
+      else {
+        s.fullRange = b.bit();
+        if (s.profile == 2) { s.subX = s.depth == 12 ? b.bit() : 1; s.subY = s.subX && s.depth == 12 ? b.bit() : 0; }
+        if (s.subX && s.subY) b.get(2);
+      }
+      if (!s.matrix && !s.subX) s.colorspace = 4;
       s.uvDelta = b.bit();
     }
     s.grain = b.bit();
@@ -160,7 +162,7 @@ class Av1 final : public VideoDecoder {
     if (!have_) throw Bad{"no sequence header"};
     const Sequence& s = seq_;
     Bits b(d, n); Header h;
-    h.depth = s.depth; h.mono = s.mono; h.sb128 = s.sb128; h.hintBits = s.hintBits;
+    h.depth = s.depth; h.mono = s.mono; h.subX = s.subX; h.subY = s.subY; h.sb128 = s.sb128; h.hintBits = s.hintBits;
     h.filterIntra = s.filterIntra; h.edgeFilter = s.edgeFilter; h.interIntra = s.interIntra; h.masked = s.masked; h.dualFilter = s.dual; h.jntComp = s.jnt;
     if (!s.reduced) {
       if (b.bit()) {
@@ -213,7 +215,7 @@ class Av1 final : public VideoDecoder {
       for (int i = 0; i < 7; i++) {
         const Pic& r = *slot_[h.ref[i]];
         h.hints[i + 1] = r.hint; h.bias[i + 1] = h.dist(r.hint, h.hint) > 0;
-        if (r.depth != h.depth || r.mono != h.mono) throw Bad{"reference format"};
+        if (r.depth != h.depth || r.mono != h.mono || r.subX != h.subX || r.subY != h.subY) throw Bad{"reference format"};
         if (2 * h.w < r.w || 2 * h.h < r.h || h.w > 16 * r.w || h.h > 16 * r.h) throw Bad{"reference size"};
         h.scaled[i + 1] = ((r.w << 14) + h.w / 2) / h.w != 1 << 14 || ((r.h << 14) + h.h / 2) / h.h != 1 << 14;
       }
@@ -313,7 +315,7 @@ class Av1 final : public VideoDecoder {
     int sh = b.bit();
     if (h.sb128) sh++; else if (sh) sh += b.bit();
     h.lrSize[0] = 64 << sh;
-    h.lrSize[1] = h.lrSize[2] = h.lrSize[0] >> (colour && b.bit());
+    h.lrSize[1] = h.lrSize[2] = h.lrSize[0] >> (colour && h.subX && h.subY && b.bit());
   }
   void skipMode(Bits& b, Header& h) {
     if (h.intra() || !h.refSelect || !seq_.order) return;
@@ -415,7 +417,7 @@ class Av1 final : public VideoDecoder {
     j->light = ease_ >= 1 && !h.refresh;
     auto p = std::make_shared<Pic>();
     p->w = h.upW; p->h = h.h; p->codedW = h.w; p->depth = h.depth; p->miCols = h.miCols; p->miRows = h.miRows; p->hint = h.hint; memcpy(p->hints, h.hints, sizeof h.hints);
-    p->colorspace = seq_.colorspace; p->transfer = seq_.transfer; p->fullRange = seq_.fullRange; p->mono = h.mono; p->intraOnly = h.intra(); p->key = h.type == 0; p->showable = h.showable;
+    p->colorspace = seq_.colorspace; p->transfer = seq_.transfer; p->fullRange = seq_.fullRange; p->mono = h.mono; p->subX = h.subX; p->subY = h.subY; p->intraOnly = h.intra(); p->key = h.type == 0; p->showable = h.showable;
     memcpy(p->refDelta, h.refDelta, sizeof h.refDelta); memcpy(p->modeDelta, h.modeDelta, sizeof h.modeDelta); memcpy(p->segHas, h.segHas, sizeof h.segHas); memcpy(p->segData, h.segData, sizeof h.segData); memcpy(p->gm, h.gm, sizeof h.gm);
     p->grain = h.grain;
     if (h.type == 0) damaged_ = false;

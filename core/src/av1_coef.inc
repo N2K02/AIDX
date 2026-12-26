@@ -15,16 +15,16 @@
     b.firstTx = (uint32_t)k_.tx.size();
     // What an intra prediction of the whole block may look at (for blending with inter prediction).
     if (b.interIntra) for (int p = 0; p < (b.chroma ? 3 : 1); p++) {
-      const int s = p > 0, ps = kSubsampled[b.size][s][s], y = (b.row & mask) >> s, x = (b.col & mask) >> s;
+      const int ps = kSubsampled[b.size][h_.sx(p)][h_.sy(p)], y = (b.row & mask) >> h_.sy(p), x = (b.col & mask) >> h_.sx(p);
       b.corner |= (done_[p][y][x + kW4[ps] + 1] | done_[p][y + kH4[ps] + 1][x] << 1) << (2 * p);
     }
     const int cw = std::max(1, w4_ >> 4), ch = std::max(1, h4_ >> 4), chunk = cw > 1 || ch > 1 ? (int)B64x64 : (int)b.size;
     for (int cy = 0; cy < ch; cy++) for (int cx = 0; cx < cw; cx++) for (int p = 0; p < (b.chroma ? 3 : 1); p++) {
-      const int s = p > 0, ps = kSubsampled[chunk][s][s], w = kW4[ps], h = kH4[ps];
-      const int x0 = (b.col >> s) + (cx << 4 >> s), y0 = (b.row >> s) + (cy << 4 >> s);
+      const int sx = h_.sx(p), sy = h_.sy(p), ps = kSubsampled[chunk][sx][sy], w = kW4[ps], h = kH4[ps];
+      const int x0 = (b.col >> sx) + (cx << 4 >> sx), y0 = (b.row >> sy) + (cy << 4 >> sy);
       if (b.inter && !b.lossless && !p) { tree(x0, y0, w, h); continue; }
       int t = b.lossless ? 0 : b.tx;
-      if (p && !b.lossless) { t = kMaxTx[kSubsampled[b.size][1][1]]; if (kTxW[t] == 64 || kTxH[t] == 64) t = kTxW[t] == 16 ? 9 : kTxH[t] == 16 ? 10 : 3; }
+      if (p && !b.lossless) { t = kMaxTx[kSubsampled[b.size][sx][sy]]; if (kTxW[t] == 64 || kTxH[t] == 64) t = kTxW[t] == 16 ? 9 : kTxH[t] == 16 ? 10 : 3; }
       for (int y = 0; y < h; y += kTxH[t] >> 2) for (int x = 0; x < w; x += kTxW[t] >> 2) txBlock(p, x0 + x, y0 + y, t);
     }
     b.countTx = (uint32_t)k_.tx.size() - b.firstTx;
@@ -42,11 +42,11 @@
   }
   void txBlock(int p, int x, int y, int t) {
     const Block& b = *b_;
-    const int s = p > 0, C = cols_ >> s, R = rows_ >> s, w = kTxW[t] >> 2, h = kTxH[t] >> 2, mask = (sb_ - 1) >> s, st = stride_ >> s;
+    const int sx = h_.sx(p), sy = h_.sy(p), C = cols_ >> sx, R = rows_ >> sy, w = kTxW[t] >> 2, h = kTxH[t] >> 2, st = stride_ >> sx;
     if (x >= C || y >= R) return;
     Tx d{};
     d.x = x; d.y = y; d.plane = p; d.size = t;
-    const int bx = x & mask, by = y & mask;
+    const int bx = x & ((sb_ - 1) >> sx), by = y & ((sb_ - 1) >> sy);
     d.corner = done_[p][by][bx + w + 1] | done_[p][by + h + 1][bx] << 1;
     if (!b.skip) coefs(d);
     if (!b.inter || d.count) k_.tx.push_back(d);
@@ -72,12 +72,12 @@
   struct Local : Symbols { Symbols& home; explicit Local(Symbols& s) : Symbols(s), home(s) {} ~Local() { home = *this; } };
   void coefs(Tx& d) {
     const Block& b = *b_;
-    const int p = d.plane, s = p > 0, t = d.size, w4 = kTxW[t] >> 2, h4 = kTxH[t] >> 2, sizeCtx = (kTxSqr[t] + kTxSqrUp[t] + 1) >> 1;
-    uint8_t *al = aboveCtx(p, 0) + d.x, *ad = aboveCtx(p, 1) + d.x, *ll = left_[p][0] + (d.y & (31 >> s)), *ld = left_[p][1] + (d.y & (31 >> s));
-    const int aw = std::min(w4, (cols_ >> s) - d.x), lh = std::min(h4, (rows_ >> s) - d.y);
+    const int p = d.plane, s = p > 0, sx = h_.sx(p), sy = h_.sy(p), t = d.size, w4 = kTxW[t] >> 2, h4 = kTxH[t] >> 2, sizeCtx = (kTxSqr[t] + kTxSqrUp[t] + 1) >> 1;
+    uint8_t *al = aboveCtx(p, 0) + d.x, *ad = aboveCtx(p, 1) + d.x, *ll = left_[p][0] + (d.y & (31 >> sy)), *ld = left_[p][1] + (d.y & (31 >> sy));
+    const int aw = std::min(w4, (cols_ >> sx) - d.x), lh = std::min(h4, (rows_ >> sy) - d.y);
     // Is there anything at all?
     int ctx, top = 0, left = 0;
-    const int ps = kSubsampled[b.size][s][s];
+    const int ps = kSubsampled[b.size][sx][sy];
     if (!p) {
       for (int i = 0; i < aw; i++) top = std::max<int>(top, al[i]);
       for (int i = 0; i < lh; i++) left = std::max<int>(left, ll[i]);
@@ -112,7 +112,7 @@
       }
       for (int j = 0; j < h4; j++) memset(&types_[(ty + j) & 31][tx], type, std::min(w4, 32 - tx));
     } else if (!b.lossless && kTxSqrUp[t] <= 3) {
-      type = b.inter ? types_[std::max<int>(b.row, d.y << 1) & 31][std::max<int>(b.col, d.x << 1) & 31] : kModeTx[b.uvMode];
+      type = b.inter ? types_[std::max<int>(b.row, d.y << sy) & 31][std::max<int>(b.col, d.x << sx) & 31] : kModeTx[b.uvMode];
       if (!allowed(b.inter, set, type)) type = 0;
     }
     if (!p && (b.lossless || kTxSqrUp[t] > 3)) type = 0;

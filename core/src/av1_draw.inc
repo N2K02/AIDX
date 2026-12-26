@@ -45,13 +45,13 @@ class Drawer {
     if (b.inter) inter(b);
     for (uint32_t i = 0; i < b.countTx; i++) {
       const Tx& t = k_.tx[b.firstTx + i];
-      const int p = t.plane, s = p > 0, st = out_.stride[p], x = t.x * 4, y = t.y * 4, w = kTxW[t.size], h = kTxH[t.size];
+      const int p = t.plane, sx = h_.sx(p), sy = h_.sy(p), st = out_.stride[p], x = t.x * 4, y = t.y * 4, w = kTxW[t.size], h = kTxH[t.size];
       P* d = plane(p) + (size_t)y * st + x;
       if (!b.inter) {
-        const int bx = b.col >> s, by = b.row >> s;
+        const int bx = b.col >> sx, by = b.row >> sy;
         if (p ? b.palUv : b.palY) {
-          const int bw = p ? std::max(4, kW4[b.size] * 2) : kW4[b.size] * 4;
-          const uint8_t* m = b.map[s] + (size_t)(y - by * 4) * bw + x - bx * 4; const uint16_t* c = b.pal->c[p];
+          const int bw = std::max(4, kW4[b.size] * 4 >> sx);
+          const uint8_t* m = b.map[p > 0] + (size_t)(y - by * 4) * bw + x - bx * 4; const uint16_t* c = b.pal->c[p];
           for (int j = 0; j < h; j++) for (int i2 = 0; i2 < w; i2++) d[j * st + i2] = c[m[j * bw + i2]];
         } else {
           const bool cfl = p && b.uvMode == CFL;
@@ -68,8 +68,8 @@ class Drawer {
   static bool smoothMode(int m) { return m >= SMOOTH && m <= SMOOTH_H; }
   bool smoothNear(const Block& b, int p) const {
     auto is = [&](int r, int c) { const Block* n = at(r, c); return n && (p ? n->ref[0] <= 0 && smoothMode(n->uvMode) : smoothMode(n->mode)); };
-    if (p ? b.upC : b.up) { int r = b.row - 1, c = b.col; if (p) { if (!(c & 1)) c++; if (b.row & 1) r--; } if (is(r, c)) return true; }
-    if (p ? b.leftC : b.left) { int r = b.row, c = b.col - 1; if (p) { if (b.col & 1) c--; if (!(r & 1)) r++; } if (is(r, c)) return true; }
+    if (p ? b.upC : b.up) { int r = b.row - 1, c = b.col; if (p) { if (h_.subX && !(c & 1)) c++; if (h_.subY && (b.row & 1)) r--; } if (is(r, c)) return true; }
+    if (p ? b.leftC : b.left) { int r = b.row, c = b.col - 1; if (p) { if (h_.subX && (b.col & 1)) c--; if (h_.subY && !(r & 1)) r++; } if (is(r, c)) return true; }
     return false;
   }
   static int strength(int wh, bool type, int d) {
@@ -89,7 +89,7 @@ class Drawer {
     for (int i = 0; i < n; i++) { e[2 * i - 1] = clip((9 * (d[i + 1] + d[i + 2]) - d[i] - d[i + 3] + 8) >> 4); e[2 * i] = d[i + 2]; }
   }
   void intra(const Block& b, int p, int x, int y, int w, int h, bool left, bool up, bool upRight, bool downLeft, int mode, bool filtered) {
-    const int st = out_.stride[p], s = p > 0, maxX = (h_.miCols * 4 >> s) - 1, maxY = (h_.miRows * 4 >> s) - 1, n = w + h, mid = 1 << (bd_ - 1);
+    const int st = out_.stride[p], s = p > 0, maxX = (h_.miCols * 4 >> h_.sx(p)) - 1, maxY = (h_.miRows * 4 >> h_.sy(p)) - 1, n = w + h, mid = 1 << (bd_ - 1);
     P* d = plane(p) + (size_t)y * st + x;
     P am[288], lm[288]; P *a = am + 16, *l = lm + 16;
     if (up) {
@@ -175,9 +175,11 @@ class Drawer {
   void fromLuma(const Block&, P* d, int st, int x, int y, int w, int h, int alpha) const {
     int16_t v[32 * 32]; int sum = 0;
     const int ls = out_.stride[0];
+    const int sx = h_.subX, sy = h_.subY;
     for (int j = 0; j < h; j++) {
-      const P* q = plane(0) + (size_t)std::min((y + j) * 2, lumaH_ - 2) * ls;
-      for (int i = 0; i < w; i++) { const int c = std::min((x + i) * 2, lumaW_ - 2); sum += v[j * w + i] = (q[c] + q[c + 1] + q[c + ls] + q[c + ls + 1]) * 2; }
+      const P* q = plane(0) + (size_t)std::min((y + j) << sy, lumaH_ - (1 << sy)) * ls;
+      if (sx && sy) for (int i = 0; i < w; i++) { const int c = std::min((x + i) * 2, lumaW_ - 2); sum += v[j * w + i] = (q[c] + q[c + 1] + q[c + ls] + q[c + ls + 1]) * 2; }
+      else for (int i = 0; i < w; i++) { const int c = std::min((x + i) << sx, lumaW_ - (1 << sx)); sum += v[j * w + i] = (sx ? q[c] + q[c + 1] : q[c]) << (3 - sx); }
     }
     const int sh = msb(w) + msb(h), mean = (sum + (1 << (sh - 1))) >> sh;
     for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { const int c = alpha * (v[j * w + i] - mean); P& o = d[(ptrdiff_t)j * st + i]; o = clip(o + (c < 0 ? -((-c + 32) >> 6) : (c + 32) >> 6)); }

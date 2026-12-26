@@ -12,17 +12,17 @@ class Finish {
     for (int pass = 0; pass < 2; pass++) pool.rows((h_.miRows + 15) >> 4, [&](int y) {
       for (int c = 0; c < (h_.mono ? 1 : 3); c++) {
         if (c ? !h_.lfLevel[1 + c] : !h_.lfLevel[0] && !h_.lfLevel[1]) continue;
-        const int s = c > 0;
-        for (int r = y * 16; r < std::min(h_.miRows, y * 16 + 16); r += 1 << s) if (r * 4 < h_.h) edgeRow(v, c, pass, r);
+        for (int r = y * 16; r < std::min(h_.miRows, y * 16 + 16); r += 1 << h_.sy(c)) if (r * 4 < h_.h) edgeRow(v, c, pass, r);
       }
     });
   }
 
   // ---- Ringing around sharp edges. Writes 64 rows of `to`.
   void ringing(const View& from, const View& to, int y64) {
+    static const uint8_t kTurn[2][8] = {{0, 1, 2, 3, 4, 5, 6, 7}, {7, 0, 2, 4, 5, 6, 6, 6}};  // 4:2:2 samples are not square
     const int r1 = std::min(h_.miRows, y64 * 16 + 16);
     for (int c = 0; c < (h_.mono ? 1 : 3); c++) {
-      const int s = c > 0, w = h_.miCols * 4 >> s;
+      const int s = h_.sy(c), w = h_.miCols * 4 >> h_.sx(c);
       for (int y = y64 * 64 >> s; y < r1 * 4 >> s; y++) memcpy((P*)to.p[c] + (size_t)y * to.stride[c], (const P*)from.p[c] + (size_t)y * from.stride[c], w * sizeof(P));
     }
     for (int r = y64 * 16; r < r1; r += 2) for (int c = 0; c < h_.miCols; c += 2) {
@@ -37,13 +37,13 @@ class Finish {
         const int vs = var >> 6 ? std::min(msb(var >> 6), 12) : 0, pri = var ? ((yp << up_) * (4 + vs) + 8) >> 4 : 0;
         ring(from, to, 0, r, c, pri, (ys == 3 ? 4 : ys) << up_, h_.cdefDamping + up_, yp ? dir : 0);
       }
-      if (h_.cdefUv[idx] && !h_.mono) for (int p = 1; p < 3; p++) ring(from, to, p, r, c, cp << up_, (cs == 3 ? 4 : cs) << up_, h_.cdefDamping + up_ - 1, cp ? dir : 0);
+      if (h_.cdefUv[idx] && !h_.mono) for (int p = 1; p < 3; p++) ring(from, to, p, r, c, cp << up_, (cs == 3 ? 4 : cs) << up_, h_.cdefDamping + up_ - 1, cp ? kTurn[h_.subX != h_.subY][dir] : 0);
     }
   }
 
   // ---- A picture coded narrower than it is shown
   void widen(const View& from, const View& to, int c, int y) const {
-    const int s = c > 0, dw = (h_.w + s) >> s, uw = (h_.upW + s) >> s;
+    const int s = h_.sx(c), dw = (h_.w + s) >> s, uw = (h_.upW + s) >> s;
     const int step = ((dw << 14) + uw / 2) / uw, err = uw * step - (dw << 14);
     const int first = ((-((uw - dw) << 13) + uw / 2) / uw + 128 - err / 2) & 16383, last = (h_.miCols * 4 >> s) - 1;
     const P* q = (const P*)from.p[c] + (size_t)y * from.stride[c]; P* o = (P*)to.p[c] + (size_t)y * to.stride[c];
@@ -59,7 +59,7 @@ class Finish {
   int stripes() const { return (h_.h + 8 + 63) >> 6; }
   void restore(const View& plain, const View& from, const View& to, int n) {
     for (int c = 0; c < (h_.mono ? 1 : 3); c++) {
-      const int s = c > 0, W = (h_.upW + s) >> s, H = (h_.h + s) >> s, y0 = std::max(0, (n * 64 - 8) >> s), y1 = std::min(H, ((n + 1) * 64 - 8) >> s);
+      const int s = h_.sy(c), sx = h_.sx(c), W = (h_.upW + sx) >> sx, H = (h_.h + s) >> s, y0 = std::max(0, (n * 64 - 8) >> s), y1 = std::min(H, ((n + 1) * 64 - 8) >> s);
       if (y0 >= y1) continue;
       const P* f = (const P*)from.p[c]; P* o = (P*)to.p[c];
       for (int y = y0; y < y1; y++) memcpy(o + (size_t)y * to.stride[c], f + (size_t)y * from.stride[c], W * sizeof(P));
@@ -103,27 +103,27 @@ class Finish {
     return h_.deltaLf ? strength(b.seg, ref, mode, i, b.lf[h_.deltaLfMulti ? i : 0]) : level_[b.seg][ref][mode][i];
   }
   void edgeRow(const View& v, int c, int pass, int row) {
-    const int s = c > 0, st = v.stride[c], mapSt = k_.stride >> s, i = c ? c + 1 : pass;
-    const uint8_t* map = k_.lfTx[s].data() + (size_t)(row >> s) * mapSt;
+    const int sx = h_.sx(c), sy = h_.sy(c), st = v.stride[c], mapSt = k_.stride >> sx, i = c ? c + 1 : pass;
+    const uint8_t* map = k_.lfTx[c > 0].data() + (size_t)(row >> sy) * mapSt;
     if (pass && !row) return;
-    P* line = (P*)v.p[c] + (size_t)(row >> s) * 4 * st;
-    const int my = row | s;
+    P* line = (P*)v.p[c] + (size_t)(row >> sy) * 4 * st;
+    const int my = row | sy;
     for (int col = 0; col < h_.miCols;) {
       if (col * 4 >= h_.w) break;
-      const int t = map[col >> s], tw = kTxW[t] >> 2, th = kTxH[t] >> 2, step = pass ? 1 << s : tw << s;
-      const int xp = col >> s, yp = row >> s;
-      if (pass ? (yp & (th - 1)) != 0 : !col || (xp & (tw - 1)) != 0) { col += pass ? step : 1 << s; continue; }
-      const int mx = col | s;
+      const int t = map[col >> sx], tw = kTxW[t] >> 2, th = kTxH[t] >> 2, step = pass ? 1 << sx : tw << sx;
+      const int xp = col >> sx, yp = row >> sy;
+      if (pass ? (yp & (th - 1)) != 0 : !col || (xp & (tw - 1)) != 0) { col += pass ? step : 1 << sx; continue; }
+      const int mx = col | sx;
       const Block& b = *at(my, mx);
-      const int pr = pass ? my - (1 << s) : my, pc = pass ? mx : mx - (1 << s);
+      const int pr = pass ? my - (1 << sy) : my, pc = pass ? mx : mx - (1 << sx);
       const Block& q = *at(pr, pc);
-      const int ps = kSubsampled[b.size][s][s];
+      const int ps = kSubsampled[b.size][sx][sy];
       const bool blockEdge = pass ? !(yp & (kH4[ps] - 1)) : !(xp & (kW4[ps] - 1));
       if (blockEdge || !b.skip || b.ref[0] <= 0) {
         int l = level(b, i);
         if (!l) l = level(q, i);
         if (l) {
-          const int t2 = k_.lfTx[s][(size_t)(pr >> s) * mapSt + (pc >> s)], size = std::min<int>(c ? 8 : 16, pass ? std::min(kTxH[t], kTxH[t2]) : std::min(kTxW[t], kTxW[t2]));
+          const int t2 = k_.lfTx[c > 0][(size_t)(pr >> sy) * mapSt + (pc >> sx)], size = std::min<int>(c ? 8 : 16, pass ? std::min(kTxH[t], kTxH[t2]) : std::min(kTxW[t], kTxW[t2]));
           P* d = line + xp * 4;
           if (pass) smooth(d, st, 1, size, c > 0, l); else smooth(d, 1, st, size, c > 0, l);
         }
@@ -209,10 +209,10 @@ class Finish {
     if (!pri && !sec) return;
     typedef int16_t V8 __attribute__((vector_size(16)));
     constexpr int kFar = 30000;
-    const int s = c > 0, n = 8 >> s, st = from.stride[c], x0 = c4 * 4 >> s, y0 = r4 * 4 >> s, W = h_.miCols * 4 >> s, H = h_.miRows * 4 >> s;
+    const int sx = h_.sx(c), sy = h_.sy(c), n = 8 >> sx, m = 8 >> sy, st = from.stride[c], x0 = c4 * 4 >> sx, y0 = r4 * 4 >> sy, W = h_.miCols * 4 >> sx, H = h_.miRows * 4 >> sy;
     // The block with two more samples on every side; outside the picture nothing counts.
     int16_t in[12][16];
-    for (int j = 0; j < n + 4; j++) {
+    for (int j = 0; j < m + 4; j++) {
       const int y = y0 + j - 2;
       if (y < 0 || y >= H) { for (int i = 0; i < 16; i++) in[j][i] = kFar; continue; }
       const P* q = (const P*)from.p[c] + (ptrdiff_t)y * st;
@@ -223,7 +223,7 @@ class Finish {
     const int ps = pri ? std::max(0, damping - msb(pri)) : 0, ss = sec ? std::max(0, damping - msb(sec)) : 0;
     const int odd = pri >> up_ & 1; const int pt[2] = {odd ? 3 : 4, odd ? 3 : 2};
     auto pickV = [](V8 m, V8 a, V8 b) { return (a & m) | (b & ~m); };
-    for (int j = 0; j < n; j++) {
+    for (int j = 0; j < m; j++) {
       V8 x; memcpy(&x, &in[j + 2][2], 16);
       V8 sum = {}, most = x, least = x;
       auto taste = [&](int dy, int dx, int str, int shift, int w) {
@@ -318,7 +318,7 @@ class Finish {
 template <class P>
 class Grain {
  public:
-  Grain(const GrainInfo& g, int w, int h, int depth, bool mono, bool identity) : g_(g), w_(w), h_(h), bd_(depth), mono_(mono), identity_(identity) {
+  Grain(const GrainInfo& g, int w, int h, int depth, bool mono, bool identity, int sx, int sy) : sx_(sx), sy_(sy), g_(g), w_(w), h_(h), bd_(depth), mono_(mono), identity_(identity) {
     const int c = 128 << (bd_ - 8); lo_ = -c; hi_ = (256 << (bd_ - 8)) - 1 - c;
     noise(y_, 73, 82, g.seed, g.count[0] > 0);
     const int L = g.lag;
@@ -329,12 +329,16 @@ class Grain {
     }
     if (!mono) for (int p = 0; p < 2; p++) {
       auto& u = uv_[p];
-      noise(u, 38, 44, g.seed ^ (p ? 0x49d8 : 0xb524), g.count[1 + p] > 0 || g.fromLuma);
+      noise(u, sy_ ? 38 : 73, sx_ ? 44 : 82, g.seed ^ (p ? 0x49d8 : 0xb524), g.count[1 + p] > 0 || g.fromLuma);
       if (!g.count[1 + p] && !g.fromLuma) continue;
-      for (int y = 3; y < 38; y++) for (int x = 3; x < 41; x++) {
+      for (int y = 3; y < (sy_ ? 38 : 73); y++) for (int x = 3; x < (sx_ ? 41 : 79); x++) {
         int s = 0, k = 0;
         for (int r = -L; r <= 0; r++) for (int q = -L; q <= L && (r || q); q++) s += u[y + r][x + q] * g.ar[1 + p][k++];
-        if (g.count[0]) { const int a = (y - 3) * 2 + 3, b = (x - 3) * 2 + 3; s += ((y_[a][b] + y_[a][b + 1] + y_[a + 1][b] + y_[a + 1][b + 1] + 2) >> 2) * g.ar[1 + p][k]; }
+        if (g.count[0]) {
+          const int a = ((y - 3) << sy_) + 3, b = ((x - 3) << sx_) + 3, sh = sx_ + sy_; int l = 0;
+          for (int i = 0; i <= sy_; i++) for (int j = 0; j <= sx_; j++) l += y_[a + i][b + j];
+          s += ((l + (sh ? 1 << (sh - 1) : 0)) >> sh) * g.ar[1 + p][k];
+        }
         u[y][x] = clip3(lo_, hi_, u[y][x] + ((s + (1 << (g.arShift - 1))) >> g.arShift));
       }
     }
@@ -350,12 +354,11 @@ class Grain {
   int stripes() const { return (h_ + 31) >> 5; }
   // Adds noise to 32 rows.
   void add(const View& from, const View& to, int n) const {
-    const int cw = (w_ + 1) >> 1;
     std::vector<int16_t> now((size_t)(w_ + 64) * 34), before(n && g_.overlap ? now.size() : 0);
     const int yMin = g_.limited ? 16 << (bd_ - 8) : 0, yMax = g_.limited ? 235 << (bd_ - 8) : (256 << (bd_ - 8)) - 1, cMax = g_.limited ? (identity_ ? 235 : 240) << (bd_ - 8) : yMax, sh = g_.scaleShift, half = 1 << (sh - 1), top = (1 << bd_) - 1;
     auto look = [&](int p, int v) { const int s = bd_ - 8, x = v >> s; if (!s || x == 255) return (int)scale_[p][x]; return scale_[p][x] + (((scale_[p][x + 1] - scale_[p][x]) * (v - (x << s)) + (1 << (s - 1))) >> s); };
     for (int p = 0; p < (mono_ ? 1 : 3); p++) {
-      const int s = p > 0, w = s ? cw : w_, h = (h_ + s) >> s, size = 32 >> s, y0 = n * size, y1 = std::min(h, y0 + size);
+      const int s = p ? sy_ : 0, sx = p ? sx_ : 0, w = (w_ + sx) >> sx, h = (h_ + s) >> s, size = 32 >> s, y0 = n * size, y1 = std::min(h, y0 + size);
       const bool on = p ? g_.count[p] > 0 || g_.fromLuma : g_.count[0] > 0;
       const P* f = (const P*)from.p[p] + (size_t)y0 * from.stride[p]; P* o = (P*)to.p[p] + (size_t)y0 * to.stride[p];
       if (!on) { for (int y = y0; y < y1; y++, f += from.stride[p], o += to.stride[p]) memcpy(o, f, w * sizeof(P)); continue; }
@@ -371,7 +374,7 @@ class Grain {
           const int q = e ? clip3(lo_, hi_, (e[x] * a + z[x] * b + 16) >> 5) : z[x];
           int at = f[x];
           if (p) {
-            const int m = (l[x * 2] + l[std::min(x * 2 + 1, w_ - 1)] + 1) >> 1;
+            const int m = sx ? (l[x * 2] + l[std::min(x * 2 + 1, w_ - 1)] + 1) >> 1 : l[x];
             at = g_.fromLuma ? m : clip3(0, top, ((m * g_.lumaMult[p - 1] + f[x] * g_.mult[p - 1]) >> 6) + g_.offset[p - 1] * (1 << (bd_ - 8)));
           }
           o[x] = clip3(yMin, p ? cMax : yMax, f[x] + ((look(p, at) * q + half) >> sh));
@@ -387,11 +390,11 @@ class Grain {
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y][x] = on ? (kGauss[random(seed, 11)] + half) >> s : 0;
   }
   void stripe(int p, int n, int16_t* o, int st) const {
-    const int s = p > 0, size = 34 >> s;
+    const int s = p ? sx_ : 0, sy = p ? sy_ : 0, size = 34 >> s, tall = 34 >> sy;
     uint32_t r = (uint32_t)g_.seed ^ ((n * 37 + 178) & 255) << 8 ^ ((n * 173 + 105) & 255);
     for (int x = 0; x < (w_ + 1) / 2; x += 16) {
-      const int q = random(r, 8), ox = q >> 4, oy = q & 15, X = s ? 6 + ox : 9 + ox * 2, Y = s ? 6 + oy : 9 + oy * 2, at = s ? x : x * 2;
-      for (int i = 0; i < size; i++) for (int j = 0; j < size; j++) {
+      const int q = random(r, 8), ox = q >> 4, oy = q & 15, X = s ? 6 + ox : 9 + ox * 2, Y = sy ? 6 + oy : 9 + oy * 2, at = s ? x : x * 2;
+      for (int i = 0; i < tall; i++) for (int j = 0; j < size; j++) {
         int g = p ? uv_[p - 1][Y + i][X + j] : y_[Y + i][X + j];
         int16_t& z = o[(size_t)i * st + at + j];
         if (x && g_.overlap && j < 2 >> s) g = clip3(lo_, hi_, ((s ? z * 23 + g * 22 : j ? z * 17 + g * 27 : z * 27 + g * 17) + 16) >> 5);
@@ -399,7 +402,8 @@ class Grain {
       }
     }
   }
+  const int sx_, sy_;
   const GrainInfo& g_; const int w_, h_, bd_; const bool mono_, identity_;
   int lo_, hi_, scale_[3][257];
-  int16_t y_[73][82], uv_[2][38][44];
+  int16_t y_[73][82], uv_[2][73][82];
 };
