@@ -28,6 +28,23 @@ C = {  # name: (size, seconds, x264 params, extra ffmpeg args)
  "cropped": ("350x270", 1, "bframes=2", []),
  "intra_refresh": ("352x288", 2, "intra-refresh=1:keyint=20:bframes=0", []),
  "slow_everything": ("640x360", 2, "ref=16:bframes=8:me=umh:subme=10:trellis=2:partitions=all:b-pyramid=strict", ["-preset", "veryslow"]),
+ # Special formats: mixed frame and field pairs, 10 bits
+ "mixed_cavlc": ("352x288", 2, "interlaced=1:tff=1:cabac=0:bframes=2:partitions=all", []),
+ "mixed_spatial": ("352x288", 2, "interlaced=1:tff=1:bframes=3:direct=spatial:weightb=1:ref=4:partitions=all", []),
+ "mixed_temporal": ("352x288", 2, "interlaced=1:bff=1:bframes=3:direct=temporal:weightb=1:ref=4:partitions=all", []),
+ "mixed_slices": ("352x288", 1, "interlaced=1:tff=1:slices=3:bframes=2:constrained-intra=1", []),
+ "mixed_weighted": ("352x288", 2, "interlaced=1:tff=1:bframes=0:weightp=2:ref=3", ["-vf", "fade=in:0:40"]),
+ "mixed_pcm": ("176x160", .4, "interlaced=1:tff=1:qp=1:bframes=1", ["-vf", "geq=lum='random(1)*255':cb='random(1)*255':cr='random(1)*255'"]),
+ "mixed_cropped": ("350x260", 1, "interlaced=1:tff=1:bframes=2", []),
+ "ten_bit": ("352x288", 2, "bframes=3:weightb=1:ref=4:partitions=all", ["-pix_fmt", "yuv420p10le"]),
+ "ten_bit_cavlc": ("352x288", 1, "bframes=2:cabac=0:direct=temporal:partitions=all", ["-pix_fmt", "yuv420p10le"]),
+ "ten_bit_low_qp": ("176x144", 1, "qp=1:bframes=2", ["-pix_fmt", "yuv420p10le"]),
+ "ten_bit_high_qp": ("352x288", 1, "qp=50:bframes=2", ["-pix_fmt", "yuv420p10le"]),
+ "ten_bit_mixed": ("352x288", 1, "interlaced=1:tff=1:bframes=3:weightb=1:ref=4", ["-pix_fmt", "yuv420p10le"]),
+ "ten_bit_fade": ("352x288", 2, "bframes=2:weightp=2", ["-vf", "fade=in:0:40", "-pix_fmt", "yuv420p10le"]),
+ "grey": ("352x288", 1, "bframes=2", ["-pix_fmt", "gray"]),  # these are full range
+ "grey_cavlc": ("352x288", 1, "bframes=2:cabac=0", ["-pix_fmt", "gray"]),
+ "grey_ten_bit": ("352x288", 1, "bframes=2", ["-pix_fmt", "gray10le"]),
  "hd": ("1280x720", 1, "", ["-preset", "medium"]),
 }
 bad = 0
@@ -35,8 +52,9 @@ with tempfile.TemporaryDirectory() as t:
     for name, (size, dur, params, extra) in C.items():
         f = f"{t}/{name}.h264"
         src = [a.format(s=size, d=dur) for a in SRC]
+        deep = any("10le" in a for a in extra); fmt = "yuv420p10le" if deep else "yuvj420p" if "gray" in extra else "yuv420p"
         subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-pix_fmt", "yuv420p", "-c:v", "libx264", *extra, "-x264-params", "log=-1" + (":" + params if params else ""), f], check=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", f"{t}/ref"], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", fmt, f"{t}/ref"], check=True)
         res = {}
         for th in (1, 4, -4):
             r = subprocess.run([CLI, "h264", f, "-o", f"{t}/out", "-t", str(abs(th)), "-vary", str(int(th < 0))], capture_output=True, text=True)
@@ -44,7 +62,7 @@ with tempfile.TemporaryDirectory() as t:
             if r.returncode: res[th] = f"crash {r.returncode}"
             elif a == b: res[th] = "exact"
             else:
-                w, h = map(int, size.split("x")); fs = w * h * 3 // 2
+                w, h = map(int, size.split("x")); fs = w * h * 3 // 2 * (1 + deep)
                 k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
                 res[th] = f"DIFF frame {k // fs} byte {k % fs} (row {k % fs // w} col {k % fs % w}) len {len(a)//fs}/{len(b)//fs}"
         ok = all(v == "exact" for v in res.values()); bad += not ok

@@ -31,13 +31,14 @@ object Coverage {
     data class Entry(val format: String, val detail: String, val own: Boolean)
 
     val entries = listOf(
-        Entry("H.264 / AVC", "Baseline, Main and High; 8-bit, progressive", true),
+        Entry("H.264 / AVC", "Baseline, Main, High and High 10; interlaced and black-and-white too", true),
         Entry("H.265 / HEVC", "Main and Main 10, with HDR10 and HLG shown on an ordinary screen", true),
         Entry("VP9", "Profiles 0 and 2 (8 to 12 bits per sample)", true),
+        Entry("AV1", "Main; 8 to 12 bits per sample, with film grain", true),
         Entry("Motion JPEG", "4:2:0, 4:2:2 and 4:4:4", true),
-        Entry("H.264 interlaced or 10-bit", "Android decoder", false),
+        Entry("H.264 with 4:2:2 or 4:4:4 colour", "Android decoder", false),
         Entry("H.265 with tiles or 4:2:2 colour", "Android decoder", false),
-        Entry("AV1", "Android decoder", false),
+        Entry("AV1 with 4:4:4 colour", "Android decoder", false),
         Entry("MPEG-2 and MPEG-4", "Android decoder", false),
         Entry("Protected video (DRM)", "Android decoder", false),
     )

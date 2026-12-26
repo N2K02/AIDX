@@ -22,7 +22,7 @@ jobs:
       - name: NPU runtime against a simulated device
         run: ctest --test-dir build/core --output-on-failure
       - name: Byte-for-byte comparison with FFmpeg
-        run: python3 core/tests/conformance.py build/core/aidx_cli
+        run: python3 core/tests/conformance.py build/core/aidx_cli && python3 core/tests/fields.py build/core/aidx_cli
       - name: Byte-for-byte comparison of H.265
         run: python3 core/tests/hevc.py build/core/aidx_cli
       - name: Byte-for-byte comparison of VP9

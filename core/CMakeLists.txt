@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 find_package(Threads REQUIRED)
-add_library(aidx_core STATIC src/h264.cpp src/hevc.cpp src/vp9.cpp src/av1.cpp src/mjpeg.cpp)
+add_library(aidx_core STATIC src/h264.cpp src/h264x.cpp src/hevc.cpp src/vp9.cpp src/av1.cpp src/mjpeg.cpp)
 target_include_directories(aidx_core PUBLIC src)
 target_compile_options(aidx_core PRIVATE -O3 -Wall -Wextra -Wno-unused-parameter -Wno-psabi -fwrapv)  # damaged coefficients may overflow; that must stay harmless
 set_target_properties(aidx_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

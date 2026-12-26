@@ -25,6 +25,7 @@ uniform vec4 look;    // brightness, contrast, saturation, gamma
 uniform vec4 fix;     // AI colour: black, white, colour cast u, v
 uniform vec2 fix2;    // AI colour: gamma, saturation
 uniform float detail; // 1 when a network supplied what enlarging adds
+uniform bool weave;   // two moments in alternating lines (interlaced video)
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
 uniform vec2 pick;    // joins the low and high byte of deep samples, on the 8-bit scale
@@ -55,21 +56,41 @@ float luma(vec2 p) {
        + dot(texture(ty, vec2(a.x, b.y)).rg, pick) * w0.x * w12.y + dot(texture(ty, vec2(b.x, b.y)).rg, pick) * w12.x * w12.y + dot(texture(ty, vec2(d.x, b.y)).rg, pick) * w3.x * w12.y
        + dot(texture(ty, vec2(a.x, d.y)).rg, pick) * w0.x * w3.y + dot(texture(ty, vec2(b.x, d.y)).rg, pick) * w12.x * w3.y + dot(texture(ty, vec2(d.x, d.y)).rg, pick) * w3.x * w3.y;
 }
+float row(float n) { return dot(texture(ty, vec2(uv.x, (n + 0.5) / size.y)).rg, pick); }
+// Interlaced video: where a line fits the lines two away but not its neighbours, something moved between the
+// two fields. Only there it is replaced by its neighbours. x: brightness, y: how much was replaced.
+vec2 unweave() {
+  float p = uv.y * size.y - 0.5, r = floor(p), f = p - r;
+  bool low = mod(r, 2.0) > 0.5;
+  float n = low ? r : r + 1.0;
+  float a = row(n - 1.0), b = row(n + 1.0), c = row(n), d = c - a, e = c - b;
+  float comb = d * e > 0.0 ? min(abs(d), abs(e)) : 0.0;
+  float own = 0.5 * (abs(c - row(n - 2.0)) + abs(c - row(n + 2.0)));
+  float k = smoothstep(0.015, 0.05, comb - own);
+  c = mix(c, 0.5 * (a + b), k);
+  return vec2(low ? mix(c, b, f) : mix(a, c, f), k);
+}
 void main() {
-  float y = luma(uv * size);
-  if (sharpen > 0.0) {
+  float y = luma(uv * size), still = 1.0;
+  vec2 cv = vec2(0.0);
+  if (weave) {
+    vec2 w = unweave();
+    y = mix(y, w.x, w.y); still = 1.0 - w.y;
+    cv.y = w.y / size.y;  // half a colour line up and down mixes both fields
+  }
+  if (sharpen > 0.0 && still > 0.0) {
     vec2 o = 1.0 / size;
     float n = dot(texture(ty, uv + vec2(o.x, 0.0)).rg, pick) + dot(texture(ty, uv - vec2(o.x, 0.0)).rg, pick) + dot(texture(ty, uv + vec2(0.0, o.y)).rg, pick) + dot(texture(ty, uv - vec2(0.0, o.y)).rg, pick);
-    y += sharpen * (y - 0.25 * n);
+    y += still * sharpen * (y - 0.25 * n);
   }
-  if (detail > 0.0) y += texture(td, uv).r - 128.0 / 255.0;
+  if (detail > 0.0) y += still * (texture(td, uv).r - 128.0 / 255.0);
   bool plain = gl_FragCoord.x < split;
   vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look, a = plain ? vec4(0.0, 1.0, 0.0, 0.0) : fix;
   vec2 b = plain ? vec2(1.0) : fix2;
   y = (y - range.x) * range.y;
   y = (y - a.x) / (a.y - a.x);
   if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
-  float u = ((dot(texture(tu, uv).rg, pick) - 128.0 / 255.0) * range.z - a.z) * b.y * k.z, v = ((dot(texture(tv, uv).rg, pick) - 128.0 / 255.0) * range.z - a.w) * b.y * k.z;
+  float u = ((dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick) - 128.0 / 255.0) * range.z - a.z) * b.y * k.z, v = ((dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick) - 128.0 / 255.0) * range.z - a.w) * b.y * k.z;
   y = (y - 0.5) * k.y + 0.5 + k.x;
   vec3 rgb = clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0);
   if (curve > 0) rgb = toScreen(rgb);
@@ -184,6 +205,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform4f(glGetUniformLocation(prog_, "fix"), x.black, x.white, x.u, x.v);
   glUniform2f(glGetUniformLocation(prog_, "fix2"), x.gamma, x.saturation);
   glUniform1f(glGetUniformLocation(prog_, "detail"), f.detail ? 1.f : 0.f);
+  glUniform1i(glGetUniformLocation(prog_, "weave"), f.interlaced);
   glUniform1f(glGetUniformLocation(prog_, "split"), look.compare > 0 ? (float)(sw / 2) : 0.f);
   glUniformMatrix3fv(glGetUniformLocation(prog_, "grade"), 1, GL_TRUE, look.grade);
   glUniformMatrix2fv(glGetUniformLocation(prog_, "turn"), 1, GL_FALSE, t.m);

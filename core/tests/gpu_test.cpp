@@ -58,6 +58,20 @@ int main() {
   const bool half = std::abs(l[0] - 128) <= 1 && std::abs(r[0] - 179) <= 2;
   printf("%s comparison: %d and %d, wanted 128 and 179\n", half ? "ok  " : "FAIL", l[0], r[0]);
   bad += !half;
+  // Interlaced: movement between the fields is repaired, real thin lines stay, other video is untouched.
+  auto lines = [&](const char* name, bool interlaced, bool comb, int want0, int want1) {
+    Picture p(8, 63, 128, 128, 2, 1);
+    for (int y = 0; y < 64; y++) if (comb ? y & 1 : y == 31) for (int x = 0; x < 64; x++) p.mem[y * 64 + x] = 189;
+    p.f.interlaced = interlaced;
+    uint8_t a[4] = {}, b[4] = {};
+    if (g.draw(p.f, 0, 0, 0, Look())) { glReadPixels(32, 63 - 30, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, a); glReadPixels(32, 63 - 31, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b); }
+    const bool ok = std::abs(a[0] - want0) <= 2 && std::abs(b[0] - want1) <= 2;
+    printf("%s %s: %d and %d, wanted %d and %d\n", ok ? "ok  " : "FAIL", name, a[0], b[0], want0, want1);
+    bad += !ok;
+  };
+  lines("interlaced movement", true, true, 55, 55);
+  lines("interlaced thin line", true, false, 55, 201);
+  lines("progressive stripes", false, true, 55, 201);
   printf(bad ? "gpu test FAILED\n" : "gpu test passed\n");
   return bad > 0;
 }

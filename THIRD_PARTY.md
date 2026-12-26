@@ -63,6 +63,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+`core/src/av1_tables.h` holds constant tables defined by the AV1 bitstream specification, Copyright 2018, The Alliance for Open Media. Licensing information: <http://aomedia.org/license/>. The materials are provided "as is", without warranties of any kind.
+
+The two small picture models were trained by the scripts in `training/`, whose README lists the free photos they used.
+
 The app also uses AndroidX, Media3 and Kotlin libraries under the Apache License 2.0. Network folders use smbj (Apache 2.0) with Bouncy Castle (MIT-style), and casting uses Google's Cast SDK.
 
 Automatic subtitles use whisper.cpp (MIT, ggml-org) and the Whisper models (MIT, OpenAI), which the app downloads from Hugging Face only when the user asks.

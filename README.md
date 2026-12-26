@@ -5,25 +5,28 @@ An Android video player with its **own video decoders**, written from scratch in
 | Processor | Work |
 | --- | --- |
 | CPU | Reads up to four pictures of compressed data at the same time and rebuilds finished ones, with their rows spread over several cores |
-| GPU | Colour conversion, high-quality scaling, sharpening (OpenGL ES 3) |
-| NPU | Sharpening through AIDX's own small NNAPI runtime, on its own thread beside the decoder |
+| GPU | Colour conversion, high-quality scaling, sharpening, AI colour, deinterlacing (OpenGL ES 3) |
+| NPU | Predicts the fine detail that enlarging a small video loses, or sharpens, through AIDX's own small NNAPI runtime on its own thread |
 
 A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause.
 
 The decoder has its own controller. It measures the processor time each picture costs and gives the video that many threads. If pictures still run late it uses every allowed core, and only then saves work: first the smoothing of pictures nothing else refers to, then those pictures themselves. Full quality returns when there is time to spare. A small model learns, video by video, how much work a picture is from its compressed size. The next pictures are already in memory, so a heavy scene gets its cores before it arrives.
 
-Above it sits the **brain**, which learns on the phone. It knows four plans: CPU with NPU sharpening, CPU with GPU sharpening, CPU alone, and the video chip. For each it keeps a small regression model (a weight vector and an uncertainty matrix) of battery current and late pictures against resolution, frame rate, heat and screen brightness. Every steady 20 seconds of playback off the charger corrects the model. The plan with the best mix of power, smoothness and picture wins, with a margin so near-equal plans do not flicker. With **AIDX or video chip** selected it also picks the decoder before the first picture and may move it later without rebuilding the player, at most every five minutes, sooner when the phone is hot. The decoding step itself can only run on the CPU (AIDX) or the video chip; the GPU and NPU do the picture work around it. Nothing it learns leaves the phone.
+Above it sits the **brain**, which learns on the phone. It knows five plans: CPU with NPU detail, CPU with NPU sharpening, CPU with GPU sharpening, CPU alone, and the video chip. For each it keeps a small regression model (a weight vector and an uncertainty matrix) of battery current and late pictures against resolution, frame rate, heat and screen brightness. Every steady 20 seconds of playback off the charger corrects the model. The plan with the best mix of power, smoothness and picture wins, with a margin so near-equal plans do not flicker. With **AIDX or video chip** selected it also picks the decoder before the first picture and may move it later without rebuilding the player, at most every five minutes, sooner when the phone is hot. The decoding step itself can only run on the CPU (AIDX) or the video chip; the GPU and NPU do the picture work around it. Nothing it learns leaves the phone.
 
 **Settings > Processors** lists what it has learned and the latest decisions with their reasons.
 
 ## What AIDX decodes itself
 
-- **H.264**: Baseline (without FMO/ASO), Main and High, 8-bit 4:2:0, progressive
+- **H.264**: Baseline (without FMO/ASO), Main, High and High 10; progressive, interlaced (field pictures and mixed pairs) and black-and-white
 - **H.265 / HEVC**: Main and Main 10, including HDR10 and HLG, which are converted for an ordinary screen
 - **VP9**: profiles 0 and 2
+- **AV1**: Main profile, 8, 10 and 12 bits, with film grain, scaled references and super-resolution
 - **Motion JPEG**: baseline, 4:2:0, 4:2:2 and 4:4:4
 
-Everything else (AV1, interlaced or 10-bit H.264, H.265 with tiles, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. A video is never handed over for being heavy, unless **AIDX or video chip** is selected. The live figures over the video always name the decoder and processors really in use.
+Interlaced H.264 is repaired on the GPU, only where something moved between the two fields.
+
+Everything else (H.264 with 4:2:2 or 4:4:4 colour, H.265 with tiles or 4:2:2 colour, AV1 with 4:4:4 colour, MPEG-2, MPEG-4, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. A video is never handed over for being heavy, unless **AIDX or video chip** is selected. The live figures over the video always name the decoder and processors really in use.
 
 AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX first (the default), AIDX or video chip, and Android first.
 
@@ -32,7 +35,8 @@ AIDX's decoder runs on the CPU, so it uses more battery than the phone's video c
 - **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then, if it may be used, hands decoding to the video chip
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
-- **Automatic colour correction**, colour presets and help for colour-weak eyes
+- **AI colour**: a small model corrects black level, brightness and colour casts scene by scene, and learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
+- Colour presets and help for colour-weak eyes
 - **What did they say?** goes back to the start of the last line and shows it
 
 ## Player
@@ -59,8 +63,10 @@ AIDX's decoder runs on the CPU, so it uses more battery than the phone's video c
 cmake -S core -B build/core -G Ninja && cmake --build build/core
 ctest --test-dir build/core                                  # NPU runtime, simulated device
 python3 core/tests/conformance.py build/core/aidx_cli        # byte-for-byte against FFmpeg
+python3 core/tests/fields.py build/core/aidx_cli             # H.264 field pictures
 python3 core/tests/hevc.py build/core/aidx_cli               # the same for H.265
 python3 core/tests/vp9.py build/core/aidx_cli                # and for VP9
+python3 core/tests/av1.py build/core/aidx_cli                # and for AV1, against dav1d
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```
