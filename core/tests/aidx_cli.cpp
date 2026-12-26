@@ -1,4 +1,4 @@
-// Test tool: aidx_cli h264|hevc|vp9|av1|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
+// Test tool: aidx_cli h264|hevc|vp9|av1|mpeg2|mpeg4|mjpeg input [-o out.yuv] [-t threads] [-fuzz seed]
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +10,7 @@ using namespace aidx;
 
 int main(int n, char** v) {
   if (n < 3) return 2;
-  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc"), av1 = !strcmp(v[1], "av1"), ivf = av1 || !strcmp(v[1], "vp9");
+  bool jpeg = !strcmp(v[1], "mjpeg"), hevc = !strcmp(v[1], "hevc"), av1 = !strcmp(v[1], "av1"), ivf = av1 || !strcmp(v[1], "vp9"), m2 = !strcmp(v[1], "mpeg2"), m4 = !strcmp(v[1], "mpeg4");
   std::ifstream in(v[2], std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
   FILE* out = nullptr;
@@ -23,7 +23,7 @@ int main(int n, char** v) {
     if (!strcmp(v[i], "-fuzz")) seed = atoi(v[i + 1]);
   }
   if (seed) { srand(seed); for (size_t i = 0; i < d.size() / 2000 + 3; i++) d[(size_t)rand() * 7919u % d.size()] = rand(); }
-  auto dec = createDecoder(jpeg ? Codec::kMjpeg : av1 ? Codec::kAv1 : ivf ? Codec::kVp9 : hevc ? Codec::kHevc : Codec::kH264, threads);
+  auto dec = createDecoder(m2 ? Codec::kMpeg2 : m4 ? Codec::kMpeg4 : jpeg ? Codec::kMjpeg : av1 ? Codec::kAv1 : ivf ? Codec::kVp9 : hevc ? Codec::kHevc : Codec::kH264, threads);
   dec->setEase(ease);
   // Split into access units: JPEG by SOI, H.264 before AUD/SPS/first slice.
   std::vector<size_t> cut, len;
@@ -32,6 +32,12 @@ int main(int n, char** v) {
   for (size_t i = 0; !ivf && i + 4 < d.size(); i++) {
     if (jpeg) { if (d[i] == 0xFF && d[i + 1] == 0xD8 && d[i + 2] == 0xFF) cut.push_back(i); continue; }
     if (d[i] || d[i + 1] || d[i + 2] != 1) continue;
+    if (m2 || m4) {  // pictures with the headers before them
+      const int c = d[i + 3]; const bool pic = m2 ? c == 0 : c == 0xB6, head = m2 ? c == 0xB3 || c == 0xB8 : c <= 0x2F || c == 0xB0 || c == 0xB3 || c == 0xB5;
+      if (cut.empty() || (vcl && (pic || head))) { cut.push_back(i); vcl = false; }
+      vcl |= pic;
+      continue;
+    }
     int t = hevc ? d[i + 3] >> 1 & 63 : d[i + 3] & 31;
     bool slice = hevc ? t < 32 : t == 1 || t == 5;
     if (cut.empty() || (vcl && ((hevc ? t >= 32 && t <= 39 : t >= 6 && t <= 9) || (slice && d[i + (hevc ? 5 : 4)] & 0x80)))) { cut.push_back(i); vcl = false; }

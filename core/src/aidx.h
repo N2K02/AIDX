@@ -7,7 +7,7 @@
 
 namespace aidx {
 
-enum class Codec { kH264, kMjpeg, kHevc, kVp9, kAv1 };
+enum class Codec { kH264, kMjpeg, kHevc, kVp9, kAv1, kMpeg2, kMpeg4 };
 
 struct Frame {
   // Optional, twice the width and height: what a network adds to the brightness when enlarging. 128 is nothing.
