@@ -65,6 +65,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 `core/src/av1_tables.h` holds constant tables defined by the AV1 bitstream specification, Copyright 2018, The Alliance for Open Media. Licensing information: <http://aomedia.org/license/>. The materials are provided "as is", without warranties of any kind.
 
+`core/src/mpeg4_tables.h` holds the coefficient codes defined by the MPEG-4 part 2 standard, with values as published in the Android Open Source Project's m4v_h263 decoder, Copyright 1998-2009 PacketVideo, Apache License 2.0. Notice and licence: [licenses/m4v_h263-NOTICE.txt](licenses/m4v_h263-NOTICE.txt).
+
 The two small picture models were trained by the scripts in `training/`, whose README lists the free photos they used.
 
 The app also uses AndroidX, Media3 and Kotlin libraries under the Apache License 2.0. Network folders use smbj (Apache 2.0) with Bouncy Castle (MIT-style), and casting uses Google's Cast SDK.
