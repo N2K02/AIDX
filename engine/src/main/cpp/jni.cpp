@@ -63,11 +63,13 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
   if (s->win) ANativeWindow_release(s->win);
   delete s;
 }
-FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen) {
+FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look) {
+  jfloat k[4];
+  e->GetFloatArrayRegion(look, 0, 4, k);
   auto* s = as<Screen>(h);
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
-  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen);
+  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen, degrees, Look{k[0], k[1], k[2], k[3]});
   if (s->win) ANativeWindow_release(s->win);  // kept until the next frame so its address stays unique
   s->win = w;
   return ok ? nullptr : str(e, s->gpu.error());

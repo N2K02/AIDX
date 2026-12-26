@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
 internal enum class Screen(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Movie),
+    NETWORK("Network folders", Icons.Rounded.Lan),
     SETTINGS("Settings", Icons.Rounded.Settings),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
     DECODER("Decoder", Icons.Rounded.Tune),
@@ -80,7 +81,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         PlayQueue.set(queue)
         context.startActivity(PlayerActivity.intent(context, Uri.parse(uri)))
     }
-    BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS) Screen.HOME else Screen.SETTINGS }
+    BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS || page == Screen.NETWORK) Screen.HOME else Screen.SETTINGS }
 
     Scaffold(
         topBar = {
@@ -100,13 +101,13 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = page == Screen.HOME,
+                    selected = page == Screen.HOME || page == Screen.NETWORK,
                     onClick = { page = Screen.HOME },
                     icon = { Icon(Icons.Rounded.Movie, null) },
                     label = { Text("Home") },
                 )
                 NavigationBarItem(
-                    selected = page != Screen.HOME,
+                    selected = page != Screen.HOME && page != Screen.NETWORK,
                     onClick = { page = Screen.SETTINGS },
                     icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updaterState) { Icon(Icons.Rounded.Settings, null) } },
                     label = { Text("Settings") },
@@ -121,7 +122,11 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         },
     ) { padding ->
         if (page == Screen.HOME) {
-            HomePage(recent, Modifier.padding(padding), play = ::play, onRemove = { store.remove(it.uri); reload() })
+            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onRemove = { store.remove(it.uri); reload() })
+            return@Scaffold
+        }
+        if (page == Screen.NETWORK) {
+            NetworkPage(Modifier.padding(padding), play = ::play)
             return@Scaffold
         }
         Column(
@@ -129,7 +134,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (page) {
-                Screen.HOME -> Unit
+                Screen.HOME, Screen.NETWORK -> Unit
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
                     SettingsLink(Screen.DECODER, "Which decoder plays a video first") { page = it }

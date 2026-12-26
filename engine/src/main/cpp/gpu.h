@@ -4,6 +4,7 @@
 #include <GLES3/gl3.h>
 #include <string>
 #include "aidx.h"
+#include "view.h"
 
 namespace aidx {
 
@@ -11,7 +12,7 @@ namespace aidx {
 class Gpu {
  public:
   ~Gpu() { release(); }
-  bool draw(const Frame& f, EGLNativeWindowType window, float sharpen);
+  bool draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look);
   void release();  // also frees the surface for another decoder
   const std::string& error() const { return err_; }
 

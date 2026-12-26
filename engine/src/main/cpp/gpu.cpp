@@ -5,9 +5,10 @@ namespace {
 
 const char* kVertex = R"(#version 300 es
 out vec2 uv;
+uniform mat2 turn;
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  uv = vec2(p.x, 1.0 - p.y);
+  uv = turn * (vec2(p.x, 1.0 - p.y) - 0.5) + 0.5;
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 })";
 
@@ -19,6 +20,8 @@ uniform sampler2D ty, tu, tv;
 uniform vec2 size;
 uniform float sharpen;
 uniform vec4 matrix;  // r from v, g from u, g from v, b from u
+uniform vec3 range;   // black level, brightness scale, colour scale
+uniform vec4 look;    // brightness, contrast, saturation, gamma
 in vec2 uv;
 out vec4 color;
 float luma(vec2 p) {
@@ -37,9 +40,11 @@ void main() {
     float n = texture(ty, uv + vec2(o.x, 0.0)).r + texture(ty, uv - vec2(o.x, 0.0)).r + texture(ty, uv + vec2(0.0, o.y)).r + texture(ty, uv - vec2(0.0, o.y)).r;
     y += sharpen * (y - 0.25 * n);
   }
-  y = (y - 16.0 / 255.0) * (255.0 / 219.0);
-  float u = (texture(tu, uv).r - 128.0 / 255.0) * (255.0 / 224.0), v = (texture(tv, uv).r - 128.0 / 255.0) * (255.0 / 224.0);
-  color = vec4(clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0), 1.0);
+  y = (y - range.x) * range.y;
+  float u = (texture(tu, uv).r - 128.0 / 255.0) * range.z * look.z, v = (texture(tv, uv).r - 128.0 / 255.0) * range.z * look.z;
+  y = (y - 0.5) * look.y + 0.5 + look.x;
+  vec3 rgb = clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0);
+  color = vec4(look.w == 1.0 ? rgb : pow(rgb, vec3(1.0 / look.w)), 1.0);
 })";
 
 GLuint shader(GLenum type, const char* src, std::string* err) {
@@ -69,7 +74,7 @@ bool Gpu::setup() {
   return ctx_ != EGL_NO_CONTEXT || fail("no EGL context");
 }
 
-bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen) {
+bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look) {
   if (ctx_ == EGL_NO_CONTEXT && !setup()) return false;
   if (win_ != window || surf_ == EGL_NO_SURFACE) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -119,9 +124,13 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen) {
   glBindVertexArray(vao_);
   glUniform2f(glGetUniformLocation(prog_, "size"), (float)w_, (float)h_);
   glUniform1f(glGetUniformLocation(prog_, "sharpen"), sharpen);
-  bool hd = f.colorspace == 2 || (f.colorspace == 0 && f.height >= 720);
-  if (hd) glUniform4f(glGetUniformLocation(prog_, "matrix"), 1.5748f, 0.1873f, 0.4681f, 1.8556f);
-  else glUniform4f(glGetUniformLocation(prog_, "matrix"), 1.402f, 0.3441f, 0.7141f, 1.772f);
+  Matrix c = matrix(f.colorspace, f.width, f.height);
+  Range r = range(f.fullRange);
+  Turn t = turn(degrees);
+  glUniform4f(glGetUniformLocation(prog_, "matrix"), c.rv, c.gu, c.gv, c.bu);
+  glUniform3f(glGetUniformLocation(prog_, "range"), r.offset, r.luma, r.chroma);
+  glUniform4f(glGetUniformLocation(prog_, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
+  glUniformMatrix2fv(glGetUniformLocation(prog_, "turn"), 1, GL_FALSE, t.m);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (!eglSwapBuffers(dpy_, surf_)) return fail("the screen surface went away");
   return true;

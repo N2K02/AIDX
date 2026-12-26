@@ -27,7 +27,8 @@ struct Sps {
   bool deltaPicZero = false, gaps = false, frameOnly = true, direct8 = false;
   int offNonRef = 0, offTopBottom = 0;
   std::vector<int> offRef;
-  int refs = 0, mbW = 0, mbH = 0, crop[4] = {}, reorder = -1, matrix = 0;
+  int refs = 0, mbW = 0, mbH = 0, crop[4] = {}, reorder = -1, matrix = 0, colorspace = 0;
+  bool fullRange = false;
   uint8_t s4[6][16], s8[2][64];
 };
 struct Pps {
@@ -255,7 +256,14 @@ Sps parseSps(Bits& b, int* id) {
   if (b.bit()) {  // VUI: only the reorder depth matters here
     if (b.bit() && b.get(8) == 255) b.get(32);
     if (b.bit()) b.bit();
-    if (b.bit()) { b.get(4); if (b.bit()) b.get(24); }
+    if (b.bit()) {
+      b.get(3); s.fullRange = b.bit();
+      if (b.bit()) {
+        b.get(16);
+        int m = b.get(8);  // matrix_coefficients
+        s.colorspace = m == 1 ? 2 : m == 5 || m == 6 ? 1 : m == 9 || m == 10 ? 3 : 0;
+      }
+    }
     if (b.bit()) { b.ue(); b.ue(); }
     if (b.bit()) { b.get(32); b.get(32); b.bit(); }
     auto hrd = [&] { int n = b.ue() + 1; b.get(8); for (int i = 0; i < n && i < 32; i++) { b.ue(); b.ue(); b.bit(); } b.get(20); };
@@ -370,7 +378,7 @@ class H264 final : public VideoDecoder {
       f->stride[i] = p->px->stride[i];
       f->plane[i] = p->px->p[i] + (cropY_ >> sh) * f->stride[i] + (cropX_ >> sh);
     }
-    f->pts = p->pts; f->corrupt = p->corrupt; f->colorspace = 0;
+    f->pts = p->pts; f->corrupt = p->corrupt; f->colorspace = active_->colorspace; f->fullRange = active_->fullRange;
     f->owner = p->px;
     return true;
   }

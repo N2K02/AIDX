@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aidx.engine.PictureLook
 
 /** Everything the overlay shows. The activity writes it, Compose reads it. */
 internal class PlayerUi {
@@ -36,6 +37,13 @@ internal class PlayerUi {
     var canBoost by mutableStateOf(false)
     var boost by mutableIntStateOf(0)
     var subtitlePercent by mutableIntStateOf(100)
+    var audioDelay by mutableIntStateOf(0)
+    var subtitleDelay by mutableIntStateOf(0)
+    var look by mutableStateOf(PictureLook())
+    var bookmarks by mutableStateOf(emptyList<Long>())
+    var castDevices by mutableStateOf(emptyList<CastDevice>())
+    var castNote by mutableStateOf("")
+    var casting by mutableStateOf(false)
 }
 
 internal interface PlayerActions {
@@ -51,6 +59,15 @@ internal interface PlayerActions {
     fun preset(index: Int)
     fun boost(percent: Int)
     fun subtitlePercent(percent: Int)
+    fun audioDelay(ms: Int)
+    fun subtitleDelay(ms: Int)
+    fun look(value: PictureLook)
+    fun jump(ms: Long)
+    fun bookmark()
+    fun removeBookmark(ms: Long)
+    fun findDevices()
+    fun cast(device: CastDevice)
+    fun stopCast()
     fun addSubtitle()
     fun screenshot()
     fun rotate()
@@ -110,6 +127,32 @@ private fun MoreSheet(ui: PlayerUi, actions: PlayerActions) {
                 Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
                 Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
             }
+            Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
+            Stepper("Subtitle delay", ui.subtitleDelay, actions::subtitleDelay)
+            Jump(actions::jump)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Bookmarks", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = actions::bookmark) { Text("Add here") }
+            }
+            if (ui.bookmarks.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ui.bookmarks.forEach { at ->
+                    InputChip(
+                        selected = false, onClick = { actions.jump(at) }, label = { Text(TimeText.clock(at)) },
+                        trailingIcon = { IconButton(onClick = { actions.removeBookmark(at) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Rounded.Close, "Remove ${TimeText.clock(at)}") } },
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Cast to TV", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = if (ui.casting) actions::stopCast else actions::findDevices) { Text(if (ui.casting) "Stop casting" else "Find devices") }
+            }
+            if (!ui.casting) {
+                if (ui.castNote.isNotEmpty()) Text(ui.castNote, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (ui.castDevices.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ui.castDevices.forEach { d -> OutlinedButton(onClick = { actions.cast(d) }) { Text(d.name) } }
+                }
+            }
+            LookControls(ui.look, actions::look)
             val sizes = listOf(75, 100, 130, 170)
             Chips("Subtitle size", listOf("Small", "Normal", "Large", "Largest"), sizes.indexOf(ui.subtitlePercent)) { actions.subtitlePercent(sizes[it]) }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -132,3 +175,43 @@ private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (I
         labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
     }
 }
+
+@Composable
+private fun Stepper(title: String, ms: Int, change: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text("$title  $ms ms", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    IconButton(onClick = { change((ms - 50).coerceAtLeast(-5000)) }) { Icon(Icons.Rounded.Remove, "$title earlier") }
+    IconButton(onClick = { change((ms + 50).coerceAtMost(5000)) }) { Icon(Icons.Rounded.Add, "$title later") }
+    TextButton(enabled = ms != 0, onClick = { change(0) }) { Text("Reset") }
+}
+
+@Composable
+private fun Jump(go: (Long) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val at = TimeInput.parse(text)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Jump to time") }, placeholder = { Text("1:02:03") })
+        Button(enabled = at != null, onClick = { at?.let(go) }) { Text("Go") }
+    }
+}
+
+@Composable
+private fun LookControls(look: PictureLook, change: (PictureLook) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Picture adjustments", style = MaterialTheme.typography.titleMedium)
+            Text("For videos decoded by AIDX", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(enabled = look.changed, onClick = { change(PictureLook()) }) { Text("Reset") }
+    }
+    LookSlider("Brightness", look.brightness, -0.5f..0.5f) { change(look.copy(brightness = it)) }
+    LookSlider("Contrast", look.contrast, 0f..2f) { change(look.copy(contrast = it)) }
+    LookSlider("Saturation", look.saturation, 0f..3f) { change(look.copy(saturation = it)) }
+    LookSlider("Gamma", look.gamma, 0.3f..3f) { change(look.copy(gamma = it)) }
+}
+
+@Composable
+private fun LookSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
+        Slider(value, change, Modifier.weight(1f), valueRange = range)
+    }

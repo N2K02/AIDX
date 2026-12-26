@@ -1,0 +1,26 @@
+package com.aidx.app
+
+import android.content.Context
+
+/** Bookmarks inside videos and favourite videos. */
+internal object MarkRules {
+    const val PER_VIDEO = 50
+
+    fun add(marks: List<Long>, atMs: Long): List<Long> =
+        if (marks.any { kotlin.math.abs(it - atMs) < 1000 }) marks else (marks + atMs.coerceAtLeast(0)).sorted().takeLast(PER_VIDEO)
+
+    fun encode(marks: List<Long>): String = marks.joinToString(",")
+    fun decode(text: String): List<Long> = text.split(',').mapNotNull { it.toLongOrNull() }.filter { it >= 0 }.sorted()
+    fun toggle(set: Set<String>, uri: String): Set<String> = if (uri in set) set - uri else set + uri
+}
+
+internal class Marks(context: Context) {
+    private val bookmarks = context.applicationContext.getSharedPreferences("aidx_bookmarks", Context.MODE_PRIVATE)
+    private val favourites = context.applicationContext.getSharedPreferences("aidx_favourites", Context.MODE_PRIVATE)
+
+    fun bookmarks(uri: String): List<Long> = MarkRules.decode(bookmarks.getString(uri, "").orEmpty())
+    fun setBookmarks(uri: String, list: List<Long>) =
+        bookmarks.edit().apply { if (list.isEmpty()) remove(uri) else putString(uri, MarkRules.encode(list)) }.apply()
+    fun favourites(): Set<String> = favourites.getStringSet("uris", emptySet()).orEmpty().toSet()
+    fun setFavourites(set: Set<String>) = favourites.edit().putStringSet("uris", set).apply()
+}

@@ -37,10 +37,11 @@ int main(int n, char** v) {
   auto t0 = std::chrono::steady_clock::now();
   int frames = 0, corrupt = 0;
   int64_t last = -1;
+  int space = 0, full = 0;
   auto pull = [&] {
     Frame f;
     while (dec->next(&f)) {
-      frames++; corrupt += f.corrupt; last = f.pts;
+      frames++; corrupt += f.corrupt; last = f.pts; space = f.colorspace; full = f.fullRange;
       if (out) for (int c = 0; c < 3; c++) for (int y = 0; y < (c ? (f.height + 1) / 2 : f.height); y++) fwrite(f.plane[c] + y * f.stride[c], 1, c ? (f.width + 1) / 2 : f.width, out);
     }
   };
@@ -49,6 +50,6 @@ int main(int n, char** v) {
   dec->drain(); pull();
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   if (out) fclose(out);
-  printf("frames=%d corrupt=%d fps=%.1f %s\n", frames, corrupt, frames / s, dec->error().c_str());
+  printf("frames=%d corrupt=%d colour=%d range=%d last=%lld fps=%.1f %s\n", frames, corrupt, space, full, (long long)last, frames / s, dec->error().c_str());
   return 0;
 }

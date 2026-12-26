@@ -164,7 +164,9 @@ internal class AidxDecoder(
                 } else {
                     outputs.addLast(newBuffer().apply {
                         init(info[2], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null)
-                        initForPrivateFrame(info[0].toInt(), info[1].toInt())
+                        val f = this@AidxDecoder.format
+                        val (w, h) = DisplayShape.size(info[0].toInt(), info[1].toInt(), f.pixelWidthHeightRatio, f.rotationDegrees)
+                        initForPrivateFrame(w, h)
                         format = this@AidxDecoder.format
                         decoderPrivate = frame
                         skippedOutputBufferCount = takeSkipped()

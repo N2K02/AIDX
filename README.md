@@ -24,6 +24,9 @@ AIDX's decoder runs on the CPU, so it uses more battery than the phone's video c
 - Files, and HTTP, HLS, DASH and RTSP links
 - Swipes for seek, brightness and volume; double-tap to skip; hold for 2x
 - Speed 0.25x to 4x, audio and subtitle tracks, added subtitle files (SRT, VTT, ASS, TTML), subtitle size
+- Shared folders (SMB 2 and 3) and casting to Chromecast devices, with Android 17's local network permission
+- Audio and subtitle delay, jump to time, bookmarks, favourites
+- Brightness, contrast, saturation and gamma on the GPU, for videos AIDX decodes
 - Equalizer presets, volume boost, sleep timer, A-B repeat, crop and stretch, saved pictures
 
 ## Layout

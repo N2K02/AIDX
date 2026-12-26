@@ -48,6 +48,13 @@ with tempfile.TemporaryDirectory() as t:
                 res[th] = f"DIFF frame {k // fs} byte {k % fs} (row {k % fs // w} col {k % fs % w}) len {len(a)//fs}/{len(b)//fs}"
         ok = all(v == "exact" for v in res.values()); bad += not ok
         print(("ok   " if ok else "FAIL ") + name, "" if ok else res, r.stdout.strip())
+    # Colour information must reach the screen stage.
+    for params, want in (("colormatrix=bt709:fullrange=on", "colour=2 range=1"), ("colormatrix=smpte170m", "colour=1 range=0"), ("", "colour=0 range=0")):
+        f = f"{t}/colour.h264"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=0.2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-x264-params", "log=-1" + (":" + params if params else ""), f], check=True)
+        r = subprocess.run([CLI, "h264", f], capture_output=True, text=True)
+        ok = want in r.stdout; bad += not ok
+        print("ok   " if ok else "FAIL ", "colour", params or "unspecified", r.stdout.strip())
     # Motion JPEG: transforms may round differently, so require very high similarity instead.
     for fmt in ("yuvj420p", "yuvj422p", "yuvj444p"):
         f = f"{t}/{fmt}.mjpeg"

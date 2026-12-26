@@ -22,7 +22,7 @@ internal object AidxNative {
 
     external fun screenCreate(): Long
     external fun screenDestroy(screen: Long)
-    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float): String?
+    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray): String?
 
     external fun npuName(): String
     external fun npuOpen(width: Int, height: Int, why: Array<String?>): Long

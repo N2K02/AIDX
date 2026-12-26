@@ -218,39 +218,69 @@ inline void chromaMc(uint8_t* d, int ds, const uint8_t* r, int rs, int w, int h,
 }
 
 // ---- Deblocking. `dx` steps across the edge, `dy` along it.
-inline void edgeLuma(uint8_t* p, int dx, int dy, int alpha, int beta, const uint8_t* tc0, const uint8_t* bs) {
+// Normal smoothing (strength 1 to 3) for all 16 pixels at once, written so the compiler can vectorise it.
+inline void edgeLumaNormal(uint8_t* p, int dx, int dy, int alpha, int beta, const uint8_t* tc0, const uint8_t* bs) {
+  int16_t v[6][16], t0[16];
+  for (int i = 0; i < 16; i++) t0[i] = bs[i >> 2] ? tc0[bs[i >> 2] - 1] : -1;
+  if (dy == 1) for (int k = 0; k < 6; k++) { const uint8_t* s = p + (k - 3) * dx; for (int i = 0; i < 16; i++) v[k][i] = s[i]; }
+  else for (int i = 0; i < 16; i++) { const uint8_t* s = p + i * dy - 3; for (int k = 0; k < 6; k++) v[k][i] = s[k]; }
+  int16_t on[16], any = 0;
+  const int16_t A = alpha, B = beta;
+  for (int i = 0; i < 16; i++) {
+    int16_t a = v[2][i] - v[3][i], b = v[1][i] - v[2][i], c = v[4][i] - v[3][i];
+    a = a < 0 ? -a : a; b = b < 0 ? -b : b; c = c < 0 ? -c : c;
+    on[i] = -(int16_t)((a < A) & (b < B) & (c < B) & (t0[i] >= 0));
+    any |= on[i];
+  }
+  if (!any) return;
+  int16_t o[4][16];
+  for (int i = 0; i < 16; i++) {
+    int16_t p2 = v[0][i], p1 = v[1][i], p0 = v[2][i], q0 = v[3][i], q1 = v[4][i], q2 = v[5][i], t = t0[i], n = -t0[i];
+    int16_t dp = p2 - p0, dq = q2 - q0;
+    dp = dp < 0 ? -dp : dp; dq = dq < 0 ? -dq : dq;
+    int16_t ap = -(int16_t)(dp < B), aq = -(int16_t)(dq < B), tc = t - ap - aq, nc = -tc;
+    int16_t D = ((q0 - p0) * 4 + p1 - q1 + 4) >> 3, m = (p0 + q0 + 1) >> 1;
+    D = D < nc ? nc : D; D = D > tc ? tc : D;
+    int16_t x = (p2 + m - 2 * p1) >> 1, y = (q2 + m - 2 * q1) >> 1;
+    x = x < n ? n : x; x = x > t ? t : x; y = y < n ? n : y; y = y > t ? t : y;
+    int16_t P = p0 + (D & on[i]), Q = q0 - (D & on[i]);
+    P = P < 0 ? 0 : P; P = P > 255 ? 255 : P; Q = Q < 0 ? 0 : Q; Q = Q > 255 ? 255 : Q;
+    o[0][i] = p1 + (x & ap & on[i]); o[1][i] = P; o[2][i] = Q; o[3][i] = q1 + (y & aq & on[i]);
+  }
+  if (dy == 1) for (int k = 0; k < 4; k++) { uint8_t* s = p + (k - 2) * dx; for (int i = 0; i < 16; i++) s[i] = (uint8_t)o[k][i]; }
+  else for (int i = 0; i < 16; i++) { uint8_t* s = p + i * dy - 2; for (int k = 0; k < 4; k++) s[k] = (uint8_t)o[k][i]; }
+}
+
+// Strong smoothing (strength 4) at the borders of intra macroblocks.
+inline void edgeLumaStrong(uint8_t* p, int dx, int dy, int alpha, int beta) {
   for (int i = 0; i < 16; i++, p += dy) {
-    int b = bs[i >> 2];
-    if (!b) continue;
     int p0 = p[-dx], p1 = p[-2 * dx], q0 = p[0], q1 = p[dx];
     if (abs(p0 - q0) >= alpha || abs(p1 - p0) >= beta || abs(q1 - q0) >= beta) continue;
     int p2 = p[-3 * dx], q2 = p[2 * dx];
-    bool ap = abs(p2 - p0) < beta, aq = abs(q2 - q0) < beta;
-    if (b < 4) {
-      int t0 = tc0[b - 1], tc = t0 + ap + aq;
-      int D = clip3(-tc, tc, (((q0 - p0) * 4) + (p1 - q1) + 4) >> 3);
-      if (ap) p[-2 * dx] = p1 + clip3(-t0, t0, (p2 + ((p0 + q0 + 1) >> 1) - 2 * p1) >> 1);
-      if (aq) p[dx] = q1 + clip3(-t0, t0, (q2 + ((p0 + q0 + 1) >> 1) - 2 * q1) >> 1);
-      p[-dx] = clip(p0 + D); p[0] = clip(q0 - D);
-    } else {
-      bool strong = abs(p0 - q0) < (alpha >> 2) + 2;
-      if (ap && strong) {
-        int p3 = p[-4 * dx];
-        p[-dx] = (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3;
-        p[-2 * dx] = (p2 + p1 + p0 + q0 + 2) >> 2;
-        p[-3 * dx] = (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3;
-      } else p[-dx] = (2 * p1 + p0 + q1 + 2) >> 2;
-      if (aq && strong) {
-        int q3 = p[3 * dx];
-        p[0] = (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3;
-        p[dx] = (p0 + q0 + q1 + q2 + 2) >> 2;
-        p[2 * dx] = (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3;
-      } else p[0] = (2 * q1 + q0 + p1 + 2) >> 2;
-    }
+    bool strong = abs(p0 - q0) < (alpha >> 2) + 2;
+    if (strong && abs(p2 - p0) < beta) {
+      int p3 = p[-4 * dx];
+      p[-dx] = (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3;
+      p[-2 * dx] = (p2 + p1 + p0 + q0 + 2) >> 2;
+      p[-3 * dx] = (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3;
+    } else p[-dx] = (2 * p1 + p0 + q1 + 2) >> 2;
+    if (strong && abs(q2 - q0) < beta) {
+      int q3 = p[3 * dx];
+      p[0] = (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3;
+      p[dx] = (p0 + q0 + q1 + q2 + 2) >> 2;
+      p[2 * dx] = (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3;
+    } else p[0] = (2 * q1 + q0 + p1 + 2) >> 2;
   }
 }
 
+inline void edgeLuma(uint8_t* p, int dx, int dy, int alpha, int beta, const uint8_t* tc0, const uint8_t* bs) {
+  if (!alpha || !beta) return;
+  if (bs[0] == 4) edgeLumaStrong(p, dx, dy, alpha, beta);  // strength 4 always covers a whole edge here
+  else edgeLumaNormal(p, dx, dy, alpha, beta, tc0, bs);
+}
+
 inline void edgeChroma(uint8_t* p, int dx, int dy, int alpha, int beta, const uint8_t* tc0, const uint8_t* bs) {
+  if (!alpha || !beta) return;
   for (int i = 0; i < 8; i++, p += dy) {
     int b = bs[i >> 1];
     if (!b) continue;

@@ -48,6 +48,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -55,7 +56,8 @@ import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EngineStats
-import com.aidx.engine.EnhanceMode
+import com.aidx.engine.PictureLook
+import com.aidx.engine.Tuning
 import com.aidx.engine.FallbackPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,15 +88,23 @@ class PlayerActivity : ComponentActivity() {
     private var lengthMs = 0L
     private var playWhenReady = true
     private var ticks = 0
-    @Volatile private var enhance = EnhanceMode.AUTO
+    private val tuning = Tuning()
+    private lateinit var marks: Marks
+    private var cast: CastControl? = null
+    private var onNetworkAllowed: (() -> Unit)? = null
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
     private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attachSubtitle(uri) }
+    private val askNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onNetworkAllowed?.invoke() else ui.castNote = getString(R.string.network_blocked)
+        onNetworkAllowed = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
         recents = RecentVideos(this)
+        marks = Marks(this)
         audio = getSystemService(AudioManager::class.java)
         view = GestureVideoView(this, touch).apply {
             setBackgroundColor(Color.BLACK)
@@ -122,6 +132,7 @@ class PlayerActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.action == ACTION_RETURN && player != null) return
         setIntent(intent)
+        endCast()
         stop()
         forceAndroid = false
         ab.clear(); ui.abLabel = ab.label
@@ -132,28 +143,32 @@ class PlayerActivity : ComponentActivity() {
     private fun open(intent: Intent) {
         val uri = intent.data?.toString() ?: run { finish(); return }
         val waiting = PlayQueue.take(uri)
-        remember = waiting != null
+        remember = waiting != null || recents.find(uri) != null // also true when Android restores the screen
         queue = waiting?.first ?: listOf(RecentVideo(uri, displayName(this, intent.data!!)))
         index = waiting?.second ?: 0
         positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
         playWhenReady = true
         ui.title = queue[index].title
+        ui.bookmarks = marks.bookmarks(uri)
     }
 
     // ---- Lifecycle
     override fun onStart() {
         super.onStart()
         val p = player
+        if (cast?.active == true) return
         if (p != null) showVideo(p, true) else if (!isFinishing) start()
     }
 
     override fun onStop() {
         val p = player
+        if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else stop()
         super.onStop()
     }
 
     override fun onDestroy() {
+        endCast()
         stop()
         super.onDestroy()
     }
@@ -168,10 +183,11 @@ class PlayerActivity : ComponentActivity() {
 
     private fun start() {
         if (player != null || queue.isEmpty()) return
-        enhance = settings.enhance
+        tuning.enhance = settings.enhance
         policy.reset()
         decoder = ""
-        val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, usingAidx) { enhance })
+        val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, usingAidx, tuning))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(this)))
             .setSeekBackIncrementMs(SEEK_MS).setSeekForwardIncrementMs(SEEK_MS).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         p.setHandleAudioBecomingNoisy(true)
@@ -236,6 +252,7 @@ class PlayerActivity : ComponentActivity() {
             index = new.mediaItemIndex
             lengthMs = 0
             ui.title = queue.getOrNull(index)?.title.orEmpty()
+            ui.bookmarks = queue.getOrNull(index)?.let { marks.bookmarks(it.uri) }.orEmpty()
             ab.clear(); ui.abLabel = ab.label
             policy.reset()
         }
@@ -284,6 +301,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         val p = player ?: return
+        if (cast?.active == true) { ui.stats = ""; return }
         val now = SystemClock.elapsedRealtime()
         ab.jump(p.currentPosition)?.let { if (p.isPlaying) p.seekTo(it) }
         if (sleep.fired(now)) p.pause()
@@ -310,7 +328,7 @@ class PlayerActivity : ComponentActivity() {
         val area = Rect()
         if (view.videoSurfaceView?.getGlobalVisibleRect(area) == true) b.setSourceRectHint(area)
         if (Build.VERSION.SDK_INT >= 31) {
-            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip, player?.isPlaying == true, ui.locked))
+            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip, player?.isPlaying == true, ui.locked) && cast?.active != true)
             b.setSeamlessResizeEnabled(true)
         }
         return b.build()
@@ -344,7 +362,7 @@ class PlayerActivity : ComponentActivity() {
         private var level = 0f
         private var from = 0L
         private var target = 0L
-        override val enabled get() = settings.gestures && !ui.locked && player != null
+        override val enabled get() = settings.gestures && !ui.locked && player != null && cast?.active != true
 
         override fun tap() {
             if (ui.locked) { ui.controls = !ui.controls; return }
@@ -431,12 +449,81 @@ class PlayerActivity : ComponentActivity() {
             settings.subtitlePercent = percent
             view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * percent / 100f)
         }
+        override fun audioDelay(ms: Int) {
+            ui.audioDelay = ms
+            tuning.audioDelayMs = ms
+            player?.let { it.seekTo(it.currentPosition) } // restarts the clock with the new offset
+        }
+        override fun subtitleDelay(ms: Int) { ui.subtitleDelay = ms; tuning.subtitleDelayMs = ms }
+        override fun look(value: PictureLook) { ui.look = value; tuning.look = value }
+        override fun jump(ms: Long) { (view.player ?: return).seekTo(if (lengthMs > 0) ms.coerceAtMost(lengthMs) else ms) }
+        override fun bookmark() {
+            val v = queue.getOrNull(index) ?: return
+            setMarks(v.uri, MarkRules.add(ui.bookmarks, player?.currentPosition ?: return))
+        }
+        override fun removeBookmark(ms: Long) { queue.getOrNull(index)?.let { setMarks(it.uri, ui.bookmarks - ms) } }
+        private fun setMarks(uri: String, list: List<Long>) { ui.bookmarks = list; marks.setBookmarks(uri, list) }
+        override fun findDevices() {
+            if (LocalNetwork.needed(this@PlayerActivity)) {
+                onNetworkAllowed = { this@PlayerActivity.findDevices() }
+                askNetwork.launch(LocalNetwork.PERMISSION)
+            } else this@PlayerActivity.findDevices()
+        }
+        override fun cast(device: CastDevice) { cast?.connect(device) }
+        override fun stopCast() { cast?.disconnect() }
         override fun addSubtitle() = pickSubtitle.launch(arrayOf("*/*"))
         override fun screenshot() = savePicture()
         override fun rotate() {
             val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+    }
+
+    // ---- Cast
+    private fun findDevices() {
+        val c = cast ?: CastControl(
+            this,
+            devices = { ui.castDevices = it; ui.castNote = if (it.isEmpty()) getString(R.string.cast_searching) else "" },
+            connected = { remote ->
+                val p = player
+                val v = queue.getOrNull(index)
+                if (p != null && v != null) {
+                    p.pause()
+                    save(index, p.currentPosition, lengthMs)
+                    if (cast?.play(v.uri, v.title, p.currentPosition) == true) {
+                        view.player = remote
+                        session?.player = remote // keeps the app alive while it streams to the TV
+                        startService(Intent(this, PlaybackService::class.java))
+                        ui.casting = true
+                        updatePip()
+                    } else {
+                        ui.castNote = getString(R.string.cast_failed)
+                        cast?.disconnect()
+                    }
+                }
+            },
+            ended = { at ->
+                ui.casting = false
+                val p = player
+                if (p != null) {
+                    session?.player = p
+                    view.player = p
+                    if (at > 0) p.seekTo(at)
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) stop()
+                }
+            },
+        ).also { cast = it }
+        ui.castNote = getString(R.string.cast_searching)
+        c.search { ui.castNote = getString(R.string.cast_unavailable) }
+    }
+
+    private fun endCast() {
+        val c = cast ?: return
+        cast = null
+        if (ui.casting) player?.let { session?.player = it; view.player = it }
+        c.release()
+        ui.casting = false
+        ui.castDevices = emptyList()
     }
 
     private fun savePicture() {

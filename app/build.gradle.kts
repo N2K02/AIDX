@@ -34,6 +34,8 @@ android {
     }
 
     buildFeatures { compose = true }
+    packaging { resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint { disable += "UnsafeOptInUsageError" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -49,9 +51,12 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp").forEach { implementation("androidx.media3:media3-$it:1.8.0") }
+    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast").forEach { implementation("androidx.media3:media3-$it:1.8.0") }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.mediarouter:mediarouter:1.8.1")
+    implementation("com.hierynomus:smbj:0.14.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18")
 }
 
 // Shared updater compatibility contract: every Android build must use a pinned

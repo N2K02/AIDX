@@ -16,6 +16,7 @@ struct Frame {
   int64_t pts = 0;
   bool corrupt = false;
   int colorspace = 0;            // 0 unknown, 1 BT.601, 2 BT.709, 3 BT.2020
+  bool fullRange = false;        // brightness uses 0-255 instead of 16-235
   std::shared_ptr<void> owner;   // keeps the planes alive
 };
 

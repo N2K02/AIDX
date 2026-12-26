@@ -161,6 +161,14 @@ jobs:
             exit 1
           }
 
+      - name: Prove the shrunk stable build still compiles
+        if: github.event_name == 'pull_request'
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+
       - name: Build APK
         env:
           SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}

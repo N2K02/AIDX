@@ -7,4 +7,8 @@
     <string name="subtitle_unsupported">Use an SRT, VTT, ASS or TTML subtitle file</string>
     <string name="picture_saved">Picture saved in Pictures/AIDX</string>
     <string name="picture_failed">The picture could not be saved</string>
+    <string name="network_blocked">Allow local network access to find devices</string>
+    <string name="cast_searching">Looking for Cast devices…</string>
+    <string name="cast_unavailable">Casting needs Google Play services</string>
+    <string name="cast_failed">Connect the phone to the same Wi-Fi as the TV</string>
 </resources>

@@ -32,7 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onRemove: (RecentVideo) -> Unit) {
+internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onRemove: (RecentVideo) -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
     var allowed by remember { mutableStateOf(library.allowed()) }
@@ -44,8 +44,13 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
+    val marks = remember(context) { Marks(context) }
+    var favourites by remember { mutableStateOf(marks.favourites()) }
+    var onlyFavourites by rememberSaveable { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf(false) }
-    val shown = remember(all, folder, query, sort) { LibraryRules.view(all, folder?.takeIf { f -> all.any { it.folder == f } }, query, sort) }
+    val shown = remember(all, folder, query, sort, onlyFavourites, favourites) {
+        LibraryRules.view(if (onlyFavourites) all.filter { it.uri in favourites } else all, folder?.takeIf { f -> all.any { it.folder == f } }, query, sort)
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -63,6 +68,11 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                 FilledTonalButton(onClick = { link = true }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Link, null); Spacer(Modifier.width(8.dp)); Text("Open link")
                 }
+            }
+        }
+        item {
+            FilledTonalButton(onClick = onNetwork, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Lan, null); Spacer(Modifier.width(8.dp)); Text("Network folders")
             }
         }
         if (recent.isNotEmpty()) {
@@ -98,6 +108,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                     onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] },
                     label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.Sort, "Sort by") },
                 )
+                FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") })
                 FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All folders") })
                 LibraryRules.folders(all).forEach { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
             }
@@ -108,6 +119,12 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                 headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(LibraryRules.detail(v)) },
                 leadingContent = { Thumbnail(context, v.uri) },
+                trailingContent = {
+                    val on = v.uri in favourites
+                    IconButton(onClick = { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) }) {
+                        Icon(if (on) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (on) "Remove from favourites" else "Add to favourites")
+                    }
+                },
                 modifier = Modifier.clickable { play(shown.map { RecentVideo(it.uri, it.title) }, v.uri) },
             )
         }
