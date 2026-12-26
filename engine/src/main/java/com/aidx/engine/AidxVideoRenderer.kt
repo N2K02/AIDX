@@ -103,6 +103,7 @@ class AidxVideoRenderer(
             MimeTypes.VIDEO_H264 -> AidxNative.CODEC_H264
             MimeTypes.VIDEO_H265 -> AidxNative.CODEC_HEVC
             MimeTypes.VIDEO_VP9 -> AidxNative.CODEC_VP9
+            MimeTypes.VIDEO_AV1 -> AidxNative.CODEC_AV1
             MimeTypes.VIDEO_MJPEG -> AidxNative.CODEC_MJPEG
             else -> null
         }
@@ -115,6 +116,7 @@ class AidxVideoRenderer(
             when (codec) {
                 AidxNative.CODEC_H264 -> configOf(format)?.let(AidxNative::probeH264)
                 AidxNative.CODEC_HEVC -> configOf(format)?.let(AidxNative::probeHevc)
+                AidxNative.CODEC_AV1 -> configOf(format)?.let(AidxNative::probeAv1)
                 AidxNative.CODEC_VP9 -> FileColour.vp9Gap(format.codecs)
                 else -> null
             }

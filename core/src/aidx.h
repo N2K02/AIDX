@@ -7,7 +7,7 @@
 
 namespace aidx {
 
-enum class Codec { kH264, kMjpeg, kHevc, kVp9 };
+enum class Codec { kH264, kMjpeg, kHevc, kVp9, kAv1 };
 
 struct Frame {
   // Optional, twice the width and height: what a network adds to the brightness when enlarging. 128 is nothing.
@@ -51,5 +51,6 @@ std::unique_ptr<VideoDecoder> createDecoder(Codec codec, int threads);
 Support probeH264(const uint8_t* config, size_t size);
 // Empty when the configuration is covered (or tells nothing), otherwise the reason.
 std::string probeHevc(const uint8_t* config, size_t size);
+std::string probeAv1(const uint8_t* config, size_t size);
 
 }  // namespace aidx

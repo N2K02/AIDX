@@ -19,7 +19,7 @@ jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str())
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_AidxNative_##name
 
 FN(jlong, create)(JNIEnv* e, jobject, jint codec, jint threads, jbyteArray config) {
-  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : codec == 3 ? Codec::kVp9 : Codec::kH264, threads);
+  auto d = createDecoder(codec == 1 ? Codec::kMjpeg : codec == 2 ? Codec::kHevc : codec == 3 ? Codec::kVp9 : codec == 4 ? Codec::kAv1 : Codec::kH264, threads);
   if (config) {
     jsize n = e->GetArrayLength(config);
     std::vector<uint8_t> c(n);
@@ -60,6 +60,13 @@ FN(jstring, probeHevc)(JNIEnv* e, jobject, jbyteArray config) {
   std::vector<uint8_t> c(n);
   e->GetByteArrayRegion(config, 0, n, reinterpret_cast<jbyte*>(c.data()));
   std::string s = probeHevc(c.data(), c.size());
+  return s.empty() ? nullptr : str(e, s);
+}
+FN(jstring, probeAv1)(JNIEnv* e, jobject, jbyteArray config) {
+  jsize n = e->GetArrayLength(config);
+  std::vector<uint8_t> c(n);
+  e->GetByteArrayRegion(config, 0, n, reinterpret_cast<jbyte*>(c.data()));
+  std::string s = probeAv1(c.data(), c.size());
   return s.empty() ? nullptr : str(e, s);
 }
 // Null when the stream is covered, otherwise the reason.
