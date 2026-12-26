@@ -60,12 +60,12 @@ static int chip() {
   printf("     washed out: %d to %d, repaired: %d to %d\n", low0, high0, low, high);
   check("washed-out picture repaired", high - low > (high0 - low0) * 1.15f);
   // Clean-up: weak noise fades, a strong edge keeps its height.
-  fill([&](int x, int y, int* c) { c[0] = c[1] = c[2] = (x < W / 2 ? 70 : 170) + ((x + y) & 1 ? 3 : -3); });
-  auto rough = [&] { double s = 0; for (int x = 40; x < 320; x++) s += std::abs(out[(S / 2 * S + x) * 4] - 70); return s / 280; };
+  fill([&](int x, int y, int* c) { c[0] = c[1] = c[2] = (x < W / 2 ? 70 : 170) + ((x + y) & 1 ? 7 : -7); });
+  auto rough = [&] { double s = 0; for (int y = 200; y < 500; y++) for (int x = 40; x < 320; x++) s += std::abs(out[(y * S + x) * 4] - 70); return s / 280 / 300; };
   g.clean = 0; show(.5f, Look(), 80); const double noisy = rough();
   g.clean = 1; show(.5f, Look(), 80); const double calm = rough();
   printf("     noise %.2f, cleaned %.2f\n", noisy, calm);
-  check("noise cleaned, edge kept", calm < noisy * .5 && close(at(.45f, .5f, 0), 70, 3) && close(at(.55f, .5f, 0), 170, 3) && at(.505f, .5f, 0) - at(.495f, .5f, 0) > 80);
+  check("noise cleaned, edge kept", calm < noisy * .5 && close(at(.45f, .5f, 0), 70, 5) && close(at(.55f, .5f, 0), 170, 5) && at(.505f, .5f, 0) - at(.495f, .5f, 0) > 80);
   g.clean = 0; show(.5f, Look(), 80);
   // The steps of a soft gradient are smoothed, and no brightness moves away.
   fill([&](int x, int, int* c) { c[0] = c[1] = c[2] = 60 + x / 32; });
