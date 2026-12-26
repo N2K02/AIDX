@@ -1,8 +1,11 @@
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
+#include <thread>
 #include "../../engine/src/main/cpp/npu.h"
 #include "../../engine/src/main/cpp/grade.h"
 #include "../../engine/src/main/cpp/view.h"
+#include "clean_check.h"
 #include "upscale_check.h"
 using namespace aidx;
 #define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); return 1; } } while (0)
@@ -33,6 +36,29 @@ int main() {
   int off = 0, changed = 0;
   for (int i = 0; i < 48 * 64; i++) { off = std::max(off, std::abs(detail[i] - kCheckOut[i])); changed += detail[i] != 128; }
   CHECK(off <= 1 && changed > 500);
+  // The network that judges compression damage: NPU, processor and training script agree.
+  auto examiner = Npu::open(64, 64, Npu::kJudgePicture, &why);
+  CHECK(examiner && examiner->outSize() == 16);
+  uint8_t said[16], same[16];
+  CHECK(examiner->run(kCleanIn, 64, said));
+  std::vector<uint8_t> seen(64 * 64);
+  fine(kCleanIn, 64, 64, 64, seen.data());
+  judgeCpu(seen.data(), 64, 64, same);
+  for (int i = 0; i < 16; i++) CHECK(std::abs(said[i] - kCleanOut[i]) <= 1 && said[i] == same[i]);
+  CHECK(!Npu::open(40, 40, Npu::kJudgePicture, &why));
+  {  // On its own thread. A flat picture needs no cleaning, and nobody waits.
+    Judge j;
+    CHECK(j.strength() == -1);
+    j.submit(std::vector<uint8_t>(100), 64);  // wrong size: ignored
+    std::vector<uint8_t> piece(256 * 256);
+    for (int i = 0; i < 256 * 256; i++) piece[i] = kCleanIn[i / 256 % 64 * 64 + i % 64];
+    const auto t = std::chrono::steady_clock::now();
+    j.submit(piece, 256);
+    CHECK(std::chrono::steady_clock::now() - t < std::chrono::milliseconds(20));
+    for (int i = 0; i < 500 && j.count() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(j.count() == 1 && j.onNpu() && j.strength() >= 0 && j.strength() <= 1 && j.ms() > 0);
+    printf("judge: strength %.2f\n", j.strength());
+  }
   // Screen top-left must show the right corner of the stored picture for each turn.
   auto corner = [](int deg, float& u, float& v) { Turn t = turn(deg); u = t.m[0] * -.5f + t.m[2] * -.5f + .5f; v = t.m[1] * -.5f + t.m[3] * -.5f + .5f; };
   float u, v;

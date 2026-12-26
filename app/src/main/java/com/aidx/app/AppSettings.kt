@@ -1,9 +1,6 @@
 package com.aidx.app
 
 import android.content.Context
-import com.aidx.engine.DecoderOrder
-import com.aidx.engine.EnhanceMode
-import com.aidx.engine.Goal
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -13,11 +10,6 @@ internal inline fun <reified T : Enum<T>> parseEnum(name: String?, default: T): 
 internal class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aidx_settings", Context.MODE_PRIVATE)
 
-    var order: DecoderOrder
-        get() = prefs.getString("order2", null)?.let { parseEnum(it, DecoderOrder.MIX) }
-            // Before the mix existed "AIDX first" was the default, so it was not always a choice.
-            ?: parseEnum(prefs.getString("order", null), DecoderOrder.MIX).let { if (it == DecoderOrder.AIDX_FIRST) DecoderOrder.MIX else it }
-        set(v) = prefs.edit().putString("order2", v.name).apply()
     /** Which kinds of video AIDX can keep up with on this phone. */
     var mix: String
         get() = prefs.getString("mix2", null).orEmpty()
@@ -26,9 +18,10 @@ internal class AppSettings(context: Context) {
     var plays: String
         get() = prefs.getString("plays", null).orEmpty()
         set(v) = prefs.edit().putString("plays", v).apply()
-    var goal: Goal
-        get() = parseEnum(prefs.getString("goal", null), Goal.BALANCED)
-        set(v) = prefs.edit().putString("goal", v.name).apply()
+    /** What the GPU manages on top of the video chip. */
+    var chip: String
+        get() = prefs.getString("chip", null).orEmpty()
+        set(v) = prefs.edit().putString("chip", v).apply()
     /** What a picture of each format costs on this phone. The 2: measured since AV1 runs on dav1d. */
     var costs: String
         get() = prefs.getString("costs2", null).orEmpty()
@@ -41,16 +34,13 @@ internal class AppSettings(context: Context) {
     var taste: String
         get() = prefs.getString("taste", null).orEmpty()
         set(v) = prefs.edit().putString("taste", v).apply()
-    /** Lets AIDX decide everything by itself while a video plays. */
+    /** The brain improves and corrects while a video plays. */
     var autopilot by flag("autopilot", true)
     /** Which of its decisions helped on this phone. */
     var experience: String
         get() = prefs.getString("experience", null).orEmpty()
         set(v) = prefs.edit().putString("experience", v).apply()
     var aiColour by flag("aiColour", true)
-    var enhance: EnhanceMode
-        get() = parseEnum(prefs.getString("enhance", null), EnhanceMode.AUTO)
-        set(v) = prefs.edit().putString("enhance", v.name).apply()
     var showStats: Boolean
         get() = prefs.getBoolean("showFigures", false)
         set(v) = prefs.edit().putBoolean("showFigures", v).apply()
@@ -77,4 +67,7 @@ internal class AppSettings(context: Context) {
         override fun getValue(thisRef: Any?, property: KProperty<*>) = prefs.getBoolean(name, default)
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) = prefs.edit().putBoolean(name, value).apply()
     }
+
+    /** Everything learned about this phone. The taste in colours stays, it is about the user. */
+    fun forgetLessons() { brain = ""; experience = ""; costs = ""; mix = ""; chip = "" }
 }

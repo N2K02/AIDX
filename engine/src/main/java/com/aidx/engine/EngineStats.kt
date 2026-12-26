@@ -39,6 +39,10 @@ object EngineStats {
     @Volatile var bars: FloatArray? = null
     /** What AI colour measured in the current scene. */
     @Volatile var scene: FloatArray? = null
+    /** What AIDX adds to the video chip's pictures; null while the chip draws by itself or does not play. */
+    @Volatile var chip: ChipWork? = null
+    /** Strength of the clean-up (-1: not judged yet), milliseconds the judge needed, and 1 when the NPU did it. */
+    @Volatile var judge = floatArrayOf(-1f, 0f, 0f)
     /** False once the NPU refused or failed in this video. */
     @Volatile var npuUsable = true
 
@@ -46,7 +50,7 @@ object EngineStats {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         readMs = 0f; drawMs = 0f; screenMs = 0f; placement = Placement.ANYWHERE; video = ""
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
-        npuTask = NpuTask.SHARPEN; scene = null; bars = null; fps = 0f
+        npuTask = NpuTask.SHARPEN; scene = null; bars = null; fps = 0f; judge = floatArrayOf(-1f, 0f, 0f)
     }
     fun damaged() { corrupt.incrementAndGet() }
     fun event(nowMs: Long, text: String) {

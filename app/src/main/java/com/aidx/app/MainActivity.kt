@@ -19,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -30,18 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.Coverage
-import com.aidx.engine.Brain
-import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EngineStats
-import com.aidx.engine.EnhanceMode
 import com.aidx.engine.Experience
-import com.aidx.engine.Goal
-import com.aidx.engine.Plan
 import com.aidx.engine.Processors
-import com.aidx.engine.Situation
 import com.aidx.engine.SpeedClips
 import com.aidx.engine.SpeedTest
 import dev.n2k02.updater.N2K02UpdateScreen
@@ -72,10 +64,8 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Movie),
     NETWORK("Network folders", Icons.Rounded.Lan),
     SETTINGS("Settings", Icons.Rounded.Settings),
-    AUTOPILOT("Autopilot", Icons.Rounded.AutoAwesome),
+    BRAIN("Brain", Icons.Rounded.AutoAwesome),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
-    DECODER("Decoder", Icons.Rounded.Tune),
-    PROCESSORS("Processors", Icons.Rounded.Memory),
     FORMATS("Formats", Icons.Rounded.VideoFile),
     UPDATES("About & updates", Icons.Rounded.Info),
 }
@@ -155,10 +145,8 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             when (screen) {
                 Screen.HOME, Screen.NETWORK -> Unit
                 Screen.SETTINGS -> {
-                    SettingsLink(Screen.AUTOPILOT, "AIDX runs the player by itself") { page = it }
+                    SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
                     SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
-                    SettingsLink(Screen.DECODER, "Which decoder plays a video first") { page = it }
-                    SettingsLink(Screen.PROCESSORS, "How the CPU, GPU and NPU share the work") { page = it }
                     SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
                     HorizontalDivider(Modifier.padding(top = 8.dp))
                     ListItem(
@@ -170,9 +158,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                     )
                 }
                 Screen.PLAYBACK -> PlaybackPage(settings)
-                Screen.AUTOPILOT -> AutopilotPage(settings)
-                Screen.DECODER -> DecoderPage(settings)
-                Screen.PROCESSORS -> ProcessorsPage(settings)
+                Screen.BRAIN -> BrainPage(settings)
                 Screen.FORMATS -> Coverage.entries.forEach {
                     ListItem(
                         headlineContent = { Text(it.format) },
@@ -204,24 +190,30 @@ private fun SettingsLink(target: Screen, detail: String, open: (Screen) -> Unit)
     modifier = Modifier.clickable { open(target) },
 )
 
+/** Nothing to choose: what works on a video, what was learned, and what was decided last. */
 @Composable
-private fun AutopilotPage(settings: AppSettings) {
-    var on by remember { mutableStateOf(settings.autopilot) }
-    var known by remember { mutableStateOf(settings.experience) }
-    val lessons = remember(known) { Experience().apply { load(known) }.lessons() }
-    Toggle("Autopilot", "Watches every video, looks ahead, decides, and takes back what does not help", on) { on = it; settings.autopilot = it }
-    listOf(
-        "Processors" to "Cores, threads and the NPU follow what the next pictures need. Extras pause before the phone gets hot.",
-        "Picture" to "Sharpness fits the size on your screen and the quality of the file. Colours are repaired scene by scene. Black bars inside a video are cut off when the picture gets larger.",
-        "Screen" to "The refresh rate follows the video.",
-        "Sound" to "Quiet speech comes up and sudden noise down, more so at night or at low volume.",
-        "Subtitles" to "Switched on when a video speaks a language your phone is not set to.",
-    ).forEach { (name, detail) -> ListItem(headlineContent = { Text(name) }, supportingContent = { Text(detail) }) }
-    Text("What you change yourself while watching stays as you set it.", style = MaterialTheme.typography.bodyMedium)
-    if (lessons.isEmpty()) return
-    Text("What it learned on this phone", style = MaterialTheme.typography.titleMedium)
-    lessons.forEach { (what, helped, tried) -> Text("$what: helped $helped of $tried times", style = MaterialTheme.typography.bodyMedium) }
-    TextButton(onClick = { settings.experience = ""; known = "" }) { Text("Forget this") }
+private fun BrainPage(settings: AppSettings) {
+    val cores = Runtime.getRuntime().availableProcessors()
+    var lessons by remember { mutableStateOf(Experience().apply { load(settings.experience) }.lessons()) }
+    var learned by remember { mutableStateOf(listOf(settings.brain, settings.experience, settings.costs, settings.mix, settings.chip).any { it.isNotEmpty() }) }
+    val events = remember { EngineStats.history() }
+    Text("The brain watches every video and gives each part of the work to whatever does it best on this phone. There is nothing to set.", style = MaterialTheme.typography.bodyMedium)
+    Node("CPU", "AIDX's own decoders, on up to $cores cores. Also listens for automatic subtitles.", Color(0xFF4FC3F7))
+    Node("Chip", "The phone's video chip decodes what is too heavy for the processor.", Color(0xFFCE93D8))
+    Node("GPU", "Lifts haze, revives dull colours, cleans compression damage, sharpens and enlarges, whoever decoded the picture.", Color(0xFF81C784))
+    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and adds missing detail to small videos when it is fast enough.", Color(0xFFFFB74D))
+    if (lessons.isNotEmpty()) {
+        Text("What it learned", style = MaterialTheme.typography.titleMedium)
+        lessons.forEach { (what, helped, tried) -> Text("$what: helped $helped of $tried times", style = MaterialTheme.typography.bodyMedium) }
+    }
+    if (events.isNotEmpty()) {
+        Text("Latest decisions", style = MaterialTheme.typography.titleMedium)
+        val now = remember { android.os.SystemClock.elapsedRealtime() }
+        events.take(8).forEach { Text("${TimeText.clock(now - it.atMs)} ago   ${it.text}", style = MaterialTheme.typography.bodyMedium) }
+    }
+    if (learned) TextButton(onClick = { settings.forgetLessons(); lessons = emptyList(); learned = false }) { Text("Forget what it learned") }
+    HorizontalDivider()
+    SpeedTestCard()
 }
 
 @Composable
@@ -239,41 +231,11 @@ private fun PlaybackPage(settings: AppSettings) {
     }
     var plan by remember { mutableStateOf(settings.batteryPlan) }
     var glow by remember { mutableStateOf(settings.ambient) }
-    Toggle("Finish on battery", "If the battery would not last to the end, pause extras. If the video chip may be used, it takes over next.", plan) { plan = it; settings.batteryPlan = it }
+    Toggle("Finish on battery", "If the battery would not last to the end, pause extras, then let the video chip do everything", plan) { plan = it; settings.batteryPlan = it }
     Toggle("Ambient light", "Fill the empty bars with the colours of the picture", glow) { glow = it; settings.ambient = it }
     Toggle("Gestures", "Swipe to seek or change brightness and volume, double-tap to skip, hold for 2×", gestures) { gestures = it; settings.gestures = it }
     Toggle("Resume", "Continue a video where you stopped", resume) { resume = it; settings.resume = it }
     Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
-}
-
-@Composable
-private fun DecoderPage(settings: AppSettings) {
-    var order by remember { mutableStateOf(settings.order) }
-    var goal by remember { mutableStateOf(settings.goal) }
-    Choice("AIDX + video chip", "AIDX decodes everything this phone can keep up with. The video chip helps with videos that are too heavy.", order == DecoderOrder.MIX) {
-        order = DecoderOrder.MIX; settings.order = order
-    }
-    Choice("AIDX only", "AIDX decodes every video it can, however heavy, and shares the work between CPU, GPU and NPU", order == DecoderOrder.AIDX_FIRST) {
-        order = DecoderOrder.AIDX_FIRST; settings.order = order
-    }
-    Choice("Save power", "Measures what AIDX and the video chip cost on this phone and picks the better one, before and during a video", order == DecoderOrder.AUTOMATIC) {
-        order = DecoderOrder.AUTOMATIC; settings.order = order
-    }
-    Choice("Video chip only", "The phone's video chip decodes everything. Best for battery.", order == DecoderOrder.ANDROID_FIRST) {
-        order = DecoderOrder.ANDROID_FIRST; settings.order = order
-    }
-    HorizontalDivider()
-    SpeedTestCard()
-    if (order != DecoderOrder.AUTOMATIC) return
-    HorizontalDivider()
-    Text("Aim for", style = MaterialTheme.typography.titleMedium)
-    Goal.entries.forEach { g ->
-        Choice(g.label, when (g) {
-            Goal.BATTERY -> "The cheapest way wins, usually the video chip"
-            Goal.BALANCED -> "AIDX's picture while it is worth the power"
-            Goal.QUALITY -> "AIDX's picture unless the phone gets hot"
-        }, goal == g) { goal = g; settings.goal = g }
-    }
 }
 
 /** Decodes public clips in every format and shows whether this phone is fast enough for them. */
@@ -303,34 +265,6 @@ private fun SpeedTestCard() {
 }
 
 @Composable
-private fun ProcessorsPage(settings: AppSettings) {
-    var mode by remember { mutableStateOf(settings.enhance) }
-    val cores = Runtime.getRuntime().availableProcessors()
-    val events = remember { EngineStats.history() }
-    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. It reads several pictures at the same time, learns what a picture costs from its size and uses only as many cores as the next ones need.", Color(0xFF4FC3F7))
-    Node("GPU", "Converts colours, scales, applies AI colour, and sharpens whenever the NPU does not.", Color(0xFF81C784))
-    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Adds the detail a small video lacks on this screen, and can sharpen others. When it is too slow or the phone is hot the GPU takes over. (${Processors.npuName})", Color(0xFFFFB74D))
-    Text("Picture enhancement", style = MaterialTheme.typography.titleMedium)
-    Choice("Automatic", "The brain moves it between NPU and GPU while a video plays", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
-    Choice("GPU only", "Never use the NPU", mode == EnhanceMode.GPU) { mode = EnhanceMode.GPU; settings.enhance = mode }
-    Choice("Off", "Show the picture as decoded", mode == EnhanceMode.OFF) { mode = EnhanceMode.OFF; settings.enhance = mode }
-    var known by remember { mutableStateOf(settings.brain) }
-    val brain = remember(known) { Brain().apply { load(known) } }
-    Text("What the brain knows", style = MaterialTheme.typography.titleMedium)
-    Text("Battery use for a 1080p video with 30 pictures a second at half brightness. Learned only on this phone, while it is not charging.", style = MaterialTheme.typography.bodyMedium)
-    Plan.entries.forEach { p ->
-        val n = brain.samples(p)
-        Text("${p.label}: ${Math.round(brain.amps(p, Situation(1920, 1080, 30f, 0, 0.5f, 1f, false)) * 1000)} mA, " + if (n == 0) "estimate" else "$n measurements", style = MaterialTheme.typography.bodyMedium)
-    }
-    TextButton(enabled = known.isNotEmpty(), onClick = { settings.brain = ""; known = "" }) { Text("Start learning again") }
-    if (events.isNotEmpty()) {
-        Text("Latest decisions", style = MaterialTheme.typography.titleMedium)
-        val now = remember { android.os.SystemClock.elapsedRealtime() }
-        events.take(12).forEach { Text("${TimeText.clock(now - it.atMs)} ago   ${it.text}", style = MaterialTheme.typography.bodyMedium) }
-    }
-}
-
-@Composable
 private fun Node(name: String, work: String, colour: Color) = Card(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(colour), contentAlignment = Alignment.Center) { Text(name, color = Color.Black, style = MaterialTheme.typography.labelLarge) }
@@ -338,14 +272,6 @@ private fun Node(name: String, work: String, colour: Color) = Card(shape = Round
         Text(work, style = MaterialTheme.typography.bodyMedium)
     }
 }
-
-@Composable
-private fun Choice(title: String, detail: String, selected: Boolean, onSelect: () -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = { Text(detail) },
-    leadingContent = { RadioButton(selected = selected, onClick = null) },
-    modifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
-)
 
 @Composable
 private fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(

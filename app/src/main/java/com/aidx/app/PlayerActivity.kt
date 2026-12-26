@@ -46,6 +46,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -63,14 +64,14 @@ import com.aidx.engine.Autopilot
 import com.aidx.engine.Experience
 import com.aidx.engine.Taste
 import com.aidx.engine.NpuTask
-import com.aidx.engine.DecoderOrder
+import com.aidx.engine.ChipWork
+import com.aidx.engine.Goal
 import com.aidx.engine.Effort
 import com.aidx.engine.LagWatch
 import com.aidx.engine.Mix
 import com.aidx.engine.BatteryReading
 import com.aidx.engine.Brain
 import com.aidx.engine.EngineStats
-import com.aidx.engine.EnhanceMode
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.Pilot
 import com.aidx.engine.Processors
@@ -85,7 +86,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Full-screen player. Starts with the chosen decoder and switches to Android's when AIDX cannot keep up. */
+/** Full-screen player. The brain decides who decodes and who improves the picture, and changes its mind when needed. */
 class PlayerActivity : ComponentActivity() {
     private lateinit var settings: AppSettings
     private lateinit var recents: RecentVideos
@@ -181,7 +182,8 @@ class PlayerActivity : ComponentActivity() {
         tuning.costs.load(settings.costs)
         taste.load(settings.taste)
         experience.load(settings.experience)
-        ui.autopilot = settings.autopilot
+        ui.brainOn = settings.autopilot; tuning.brainOn = ui.brainOn
+        tuning.chip.load(settings.chip)
         mix.load(settings.mix)
         tuning.accepts = { pilot.accepts(it) }
         models = SpeechModels(this)
@@ -222,7 +224,7 @@ class PlayerActivity : ComponentActivity() {
         forceAndroid = false
         memory.forget()
         readPhone()
-        pilot.newVideo(settings.order, adaptive())
+        pilot.newVideo(adaptive = adaptive())
         meter.reset()
         showItem(queue[index])
         ui.touch()
@@ -241,6 +243,7 @@ class PlayerActivity : ComponentActivity() {
         freshColours()
         playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; toldNet = false; lag.reset()
         autopilot.newVideo()
+        tuning.chip.newVideo()
         obey(Autopilot.Orders())
         ownSubtitles = false
         preview?.close()
@@ -264,6 +267,7 @@ class PlayerActivity : ComponentActivity() {
         settings.costs = tuning.costs.save()
         settings.experience = experience.save()
         settings.mix = mix.save()
+        settings.chip = tuning.chip.save()
         report()
         learnTaste()
         val p = player
@@ -288,11 +292,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Player
-    private val usingAidx get() = !forceAndroid && settings.order != DecoderOrder.ANDROID_FIRST
+    private val usingAidx get() = !forceAndroid
 
     private fun start() {
         if (player != null || queue.isEmpty()) return
-        tuning.enhance = settings.enhance
         policy.reset()
         decoder = ""
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, usingAidx, tuning))
@@ -483,8 +486,12 @@ class PlayerActivity : ComponentActivity() {
         val dropped = counters?.droppedBufferCount ?: 0
         ui.aidx = decoder == "AIDX"
         ui.stage = EngineStats.stage
+        ui.chip = if (ui.aidx) null else EngineStats.chip
+        ui.judging = EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
+        speech?.busy = ui.aidx && EngineStats.threads >= 5
+        pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
-            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask)
+            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge)
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
@@ -504,30 +511,30 @@ class PlayerActivity : ComponentActivity() {
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); lag.reset(); return }
         share(p, now, shown.toLong(), dropped.toLong())
-        if (ui.aidx && settings.order == DecoderOrder.AUTOMATIC && EngineStats.ease == 2 && policy.tooSlow(now, shown.toLong(), dropped.toLong())) moveToChip(R.string.switched_slow)
     }
 
     // ---- AIDX and the video chip share the videos
     /** Hands the video to the chip without a word as soon as AIDX cannot keep up. */
     private fun share(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
         val f = p.videoFormat ?: return
-        if (settings.order != DecoderOrder.MIX || decoder.isEmpty()) return
+        if (decoder.isEmpty()) return
         if (!ui.aidx) {
             if (!toldMix && pilot.gaveToChip(f.width, f.height, f.frameRate)) { toldMix = true; autopilot.tell(now, "Video chip decodes this heavy video") }
             return
         }
         val need = EngineStats.workMs * Effort.SPARE / Processors.frameMs(realFps(f.frameRate))
-        if (lag.lagging(now, need, Processors.maxThreads(Runtime.getRuntime().availableProcessors()), EngineStats.ease, EngineStats.ready, shown, dropped)) {
+        if (lag.lagging(now, need, mostThreads(f.sampleMimeType) - pilot.reserved, EngineStats.ease, EngineStats.ready, shown, dropped)) {
             report(p, shown.toInt(), dropped.toInt()) // keeps what AIDX managed
             if (!pilot.lags(f.width, f.height, f.frameRate)) { lag.reset(); return }
             toldMix = true
             autopilot.tell(now, "Video chip took over, too heavy for the processor")
-            EngineStats.event(now, "Mix: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
+            EngineStats.event(now, "Brain: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
             playId++; lastPlay = "" // the chip's figures get their own line
             p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
             lag.reset(); policy.reset()
         } else if (lag.smooth) pilot.runsWell(f.width, f.height, f.frameRate)
     }
+    private fun mostThreads(mime: String?): Int { val n = Runtime.getRuntime().availableProcessors(); return if (mime == MimeTypes.VIDEO_AV1) n else Processors.maxThreads(n) }
     private val lag = LagWatch()
     private var toldMix = false
     private var toldNet = false
@@ -535,9 +542,10 @@ class PlayerActivity : ComponentActivity() {
     /** One line of figures per playback, kept so that a problem can still be examined later. */
     private fun report(p: ExoPlayer? = null, shown: Int = 0, dropped: Int = 0) {
         val f = p?.videoFormat
-        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms, network %d kbit/s".format(
+        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms, network %d kbit/s, picture %s, clean %.2f by %s in %.1f ms".format(
             java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, if (ui.aidx) EngineStats.workMs else 0f, if (ui.aidx) EngineStats.threads else 0,
-            if (ui.aidx) EngineStats.ease else 0, if (ui.aidx) EngineStats.ready else 0, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration, meter.speed())
+            if (ui.aidx) EngineStats.ease else 0, if (ui.aidx) EngineStats.ready else 0, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration, meter.speed(),
+            ui.chip?.name ?: if (ui.aidx) "AIDX" else "DIRECT", EngineStats.judge[0], if (EngineStats.judge[2] > 0f) "NPU" else "CPU", EngineStats.judge[1])
         if (lastPlay.isEmpty()) return
         settings.plays = PlayBook.add(settings.plays, playId, lastPlay)
         if (p == null) lastPlay = ""
@@ -559,7 +567,7 @@ class PlayerActivity : ComponentActivity() {
         ownLook = false; colourAsked = false
         EngineStats.scene = null
         ui.compare = false; tuning.compare = false
-        setLook(PictureLook(automatic = settings.aiColour, help = ui.look.help))
+        setLook(PictureLook(automatic = settings.aiColour && ui.brainOn, help = ui.look.help))
     }
     private fun setLook(value: PictureLook) { ui.look = value; tuning.look = value }
     private fun learnTaste() {
@@ -580,8 +588,8 @@ class PlayerActivity : ComponentActivity() {
         val light = if (own >= 0f) own else Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         pilot.phone(
             Situation(0, 0, 0f, tuning.thermal, light.coerceIn(0f, 1f), charge, charging),
-            Brain.Rules(settings.goal, npuPossible = settings.enhance == EnhanceMode.AUTO && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
-                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = settings.enhance != EnhanceMode.OFF, needsColour = colourAsked),
+            Brain.Rules(Goal.BALANCED, npuPossible = EngineStats.npuTask == NpuTask.DETAIL && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
+                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = true, needsColour = colourAsked),
         )
     }
 
@@ -606,28 +614,28 @@ class PlayerActivity : ComponentActivity() {
     // ---- The autopilot: looks at everything once a second and corrects what can be better
     private fun fly(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
         val f = p.videoFormat ?: return
-        if (!ui.autopilot || !p.isPlaying || ui.pip || decoder.isEmpty()) return
+        if (!ui.brainOn || !p.isPlaying || ui.pip || decoder.isEmpty()) return
         if (Build.VERSION.SDK_INT >= 30 && now - headroomAtMs >= 10_000) { // Android answers only now and then
             headroomAtMs = now
             headroom = getSystemService(PowerManager::class.java).getThermalHeadroom(20).takeIf { it.isFinite() && it > 0f }
         }
         val m = Autopilot.Moment(
-            now, ui.aidx, f.width, f.height, realFps(f.frameRate), f.bitrate, EngineStats.screenWidth, EngineStats.screenHeight, tuning.thermal, headroom,
-            EngineStats.stage != EnhanceStage.NONE, shown, dropped, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+            now, ui.picture, f.width, f.height, realFps(f.frameRate), f.bitrate, EngineStats.screenWidth, EngineStats.screenHeight, tuning.thermal, headroom,
+            if (ui.aidx) EngineStats.stage != EnhanceStage.NONE else ui.chip == ChipWork.FULL, shown, dropped, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
             audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
             EngineStats.bars, f.rotationDegrees % 360 != 0, f.pixelWidthHeightRatio, if (view.height > 0) view.width.toFloat() / view.height else 0f,
         )
         obey(autopilot.step(m))
         val notes = autopilot.notes()
         val first = notes.firstOrNull()
-        if (first != null && first != ui.decisions.firstOrNull()) EngineStats.event(now, "Autopilot: ${PlaybackText.decision(first)}")
+        if (first != null && first != ui.decisions.firstOrNull()) EngineStats.event(now, "Brain: ${PlaybackText.decision(first)}")
         ui.decisions = notes
     }
     private var headroom: Float? = null
     private var headroomAtMs = 0L
 
     private fun obey(o: Autopilot.Orders) {
-        tuning.sharpness = o.sharpness
+        tuning.sharpness = if (ui.brainOn) o.sharpness else 0f
         tuning.leveller.strength = o.loudness
         tuning.restWhy = o.why
         tuning.rest = o.rest
@@ -644,7 +652,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Subtitles come on by themselves when the sound is in a language the phone's owner has not set. */
     private fun helpToRead(tracks: Tracks) {
-        if (!ui.autopilot || ownSubtitles || ui.speechOn || ui.textTracks.isEmpty() || ui.textTracks.any { it.selected }) return
+        if (!ui.brainOn || ownSubtitles || ui.speechOn || ui.textTracks.isEmpty() || ui.textTracks.any { it.selected }) return
         val spoken = ui.audioTracks.firstOrNull { it.selected } ?: return
         val list = resources.configuration.locales
         val languages = (0 until list.size()).map { list[it].language }
@@ -663,7 +671,7 @@ class PlayerActivity : ComponentActivity() {
         // Some phones report discharge as negative, others as positive.
         val drain = kotlin.math.abs(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE).takeIf { it != 0 && it != Int.MIN_VALUE }
             ?: manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW).takeIf { it != Int.MIN_VALUE } ?: 0)
-        val changed = battery.update(now, manager.isCharging, manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), drain, left)
+        val changed = battery.update(now, charging || manager.isCharging, manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), drain, left)
         ui.batteryText = when {
             battery.hoursLeft == null -> ""
             battery.step != BatteryPlanner.Step.FULL -> "Saving battery to reach the end"
@@ -672,7 +680,7 @@ class PlayerActivity : ComponentActivity() {
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
         if (changed) {
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx && settings.order in listOf(DecoderOrder.AUTOMATIC, DecoderOrder.MIX)) moveToChip(R.string.switched_battery)
+            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) moveToChip(R.string.switched_battery)
         }
     }
 
@@ -815,8 +823,9 @@ class PlayerActivity : ComponentActivity() {
                 Aspect.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
         }
-        override fun autopilot(on: Boolean) {
-            ui.autopilot = on; settings.autopilot = on
+        override fun brain(on: Boolean) {
+            ui.brainOn = on; settings.autopilot = on; tuning.brainOn = on
+            setLook(ui.look.copy(automatic = on && settings.aiColour))
             if (!on) obey(Autopilot.Orders())
         }
         override fun showBars() = hands(Autopilot.Part.BARS, undoes = true)
@@ -1020,6 +1029,7 @@ class PlayerActivity : ComponentActivity() {
     private fun toast(text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     companion object {
+        private const val SPEECH_CORES = 2
         private const val SEEK_MS = 10_000L
         private const val ACTION_RETURN = "com.aidx.app.RETURN"
 

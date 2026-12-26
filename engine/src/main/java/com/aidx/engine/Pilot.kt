@@ -28,13 +28,16 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
     private var lastText = ""
 
     /** [adaptive] streams offer one picture in many sizes, so all sizes must go to the same decoder. */
-    @Synchronized fun newVideo(order: DecoderOrder, adaptive: Boolean) {
+    @Synchronized fun newVideo(order: DecoderOrder = DecoderOrder.MIX, adaptive: Boolean) {
         this.order = order; this.adaptive = adaptive
         mix.newVideo(); asked.clear(); noChip.clear(); aidx.clear(); chipOnly = false; movedAt = null; urgent = false; lastText = ""
     }
 
     /** The latest state of the phone and the user's limits. Size and speed of the picture are ignored here. */
     @Synchronized fun phone(s: Situation, r: Brain.Rules) { now = s; rules = r }
+
+    /** Cores that automatic subtitles need while a video plays. */
+    @Volatile var reserved = 0
 
     /** For the rest of this video, for example because AIDX was too slow. */
     @Synchronized fun useChip() { chipOnly = true }
@@ -56,7 +59,7 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
         return aidx.getOrPut(k) {
             val frameMs = Processors.frameMs(a.fps)
             val bytes = if (a.bitrate > 0) a.bitrate / 8000f * frameMs else a.width * a.height * 0.0125f
-            adaptive || mix.aidxCan(a.codec, a.width, a.height, a.fps, a.bitrate, costs.expect(a.codec, a.width, a.height, bytes), threads)
+            adaptive || mix.aidxCan(a.codec, a.width, a.height, a.fps, a.bitrate, costs.expect(a.codec, a.width, a.height, bytes), (if (a.codec == AidxNative.CODEC_AV1) threads + 1 else threads) - reserved)
         }
     }
 

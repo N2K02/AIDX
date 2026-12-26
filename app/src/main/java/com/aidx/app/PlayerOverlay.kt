@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aidx.engine.Autopilot
+import com.aidx.engine.ChipWork
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.PictureLook
 import com.aidx.engine.SpokenLine
@@ -73,7 +74,14 @@ internal class PlayerUi {
     /** Why the current processors were chosen. */
     var brain by mutableStateOf("")
     var stage by mutableStateOf(EnhanceStage.NONE)
-    var autopilot by mutableStateOf(true)
+    /** The brain improves pictures, sound and subtitles by itself. */
+    var brainOn by mutableStateOf(true)
+    /** What AIDX adds to the video chip's pictures; null when it does not play or draws by itself. */
+    var chip by mutableStateOf<ChipWork?>(null)
+    /** The NPU is judging this video. */
+    var judging by mutableStateOf(false)
+    /** AIDX draws the picture, whoever decodes it. */
+    val picture get() = aidx || chip != null
     /** What it did lately, newest first. */
     var decisions by mutableStateOf(emptyList<Autopilot.Note>())
     /** Black bars inside the video are cut off right now. */
@@ -133,7 +141,7 @@ internal interface PlayerActions {
     fun lock(on: Boolean)
     fun rotate()
     fun stats(on: Boolean)
-    fun autopilot(on: Boolean)
+    fun brain(on: Boolean)
     fun showBars()
     fun aspect(next: Aspect)
     fun speed(value: Float)
@@ -243,10 +251,9 @@ private fun TopRow(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) = Row(
 @Composable
 private fun ProcessorBadge(ui: PlayerUi) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
     if (ui.casting) { Text("Playing on TV", color = Color(0xFFB3E5FC), style = MaterialTheme.typography.labelSmall); return@Row }
-    if (!ui.aidx) { Text("Video chip", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelSmall); return@Row }
-    Chip("CPU", true, Color(0xFF4FC3F7))
-    Chip("GPU", true, Color(0xFF81C784))
-    Chip("NPU", ui.stage == EnhanceStage.NPU, Color(0xFFFFB74D))
+    if (ui.aidx) Chip("CPU", true, Color(0xFF4FC3F7)) else Chip("Video chip", true, Color(0xFFCE93D8))
+    Chip("GPU", ui.picture, Color(0xFF81C784))
+    Chip("NPU", ui.judging || ui.stage == EnhanceStage.NPU, Color(0xFFFFB74D))
 }
 
 @Composable

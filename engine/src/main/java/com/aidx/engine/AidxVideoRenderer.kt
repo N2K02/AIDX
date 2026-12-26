@@ -3,7 +3,6 @@
 package com.aidx.engine
 
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
@@ -27,6 +26,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.DecoderVideoRenderer
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -65,7 +65,7 @@ class AidxVideoRenderer(
         val codec = codecOf(format.sampleMimeType) ?: throw DecoderException("Unexpected format")
         uncovered(codec, format)?.let { throw DecoderException("Not covered by AIDX: $it") }
         val cores = Runtime.getRuntime().availableProcessors()
-        val most = Processors.maxThreads(cores)
+        val most = Processors.maxThreads(cores, codec)
         val frameMs = Processors.frameMs(format.frameRate)
         val bytes = if (format.bitrate > 0) format.bitrate / 8000f * frameMs else format.width * format.height * 0.0125f
         val known = tuning.costs.expect(codec, format.width, format.height, bytes)
@@ -88,8 +88,8 @@ class AidxVideoRenderer(
             val ms = (android.os.SystemClock.elapsedRealtimeNanos() - began) / 1e6f
             EngineStats.screenMs = if (EngineStats.screenMs == 0f) ms else EngineStats.screenMs * 0.95f + ms * 0.05f
             EngineStats.gpuNote = note
-            if (pictures++ % 12 == 0L) lookAtScreen()
-            matchScreen(surface)
+            if (pictures++ % 12 == 0L) lookAtScreen(screen, size)
+            matcher.match(surface, EngineStats.fps)
             if (guard.broken(note)) throw DecoderException("GPU stage failed: $note")
         } finally {
             outputBuffer.release()
@@ -98,31 +98,14 @@ class AidxVideoRenderer(
 
     private var pictures = 0L
     private val size = IntArray(2)
-    private fun lookAtScreen() {
-        val scene = FloatArray(11)
-        val bars = FloatArray(5)
-        val seen = AidxNative.screenSeen(screen, size, scene, bars)
-        EngineStats.bars = bars
-        EngineStats.screenWidth = size[0]; EngineStats.screenHeight = size[1]
-        if (seen) EngineStats.scene = scene
-    }
-
-    /** Tells Android how many pictures a second are coming, so the screen can refresh in step with them. */
-    private fun matchScreen(surface: Surface) {
-        val fps = EngineStats.fps
-        if (Build.VERSION.SDK_INT < 30 || fps < 1f || fps == matchedFps && surface === matched) return
-        matched = surface; matchedFps = fps
-        runCatching { surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
-    }
-    private var matched: Surface? = null
-    private var matchedFps = 0f
+    private val matcher = ScreenMatcher()
 
     override fun onDisabled() {
         super.onDisabled()
         // Detach from the surface so Android's decoder can use it next.
         if (screen != 0L) AidxNative.screenDestroy(screen)
         screen = 0L
-        matched = null
+        matcher.forget()
     }
 
     companion object {
@@ -196,7 +179,7 @@ private class DelayedTextRenderer(private val inner: Renderer, private val tunin
     override fun release() = inner.release()
 }
 
-/** Puts AIDX ahead of Android's decoder. Formats it does not cover fall through automatically. */
+/** Puts AIDX ahead of the video chip, whose pictures AIDX draws as well. Formats it does not cover fall through automatically. */
 class AidxRenderersFactory(
     context: Context,
     private val useAidx: Boolean,
@@ -228,7 +211,13 @@ class AidxRenderersFactory(
         out: ArrayList<Renderer>,
     ) {
         if (useAidx) out.add(AidxVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))
-        super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
-            eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+        out.add(
+            ChipRenderer(
+                MediaCodecVideoRenderer.Builder(context).setCodecAdapterFactory(codecAdapterFactory).setMediaCodecSelector(mediaCodecSelector)
+                    .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs).setEnableDecoderFallback(enableDecoderFallback)
+                    .setEventHandler(eventHandler).setEventListener(eventListener).setMaxDroppedFramesToNotify(50),
+                tuning,
+            ),
+        )
     }
 }

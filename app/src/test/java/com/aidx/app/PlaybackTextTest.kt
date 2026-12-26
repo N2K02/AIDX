@@ -20,8 +20,11 @@ class PlaybackTextTest {
 
     @Test fun androidDecoderIsNamedHonestly() {
         val t = text(false)
-        assertTrue(t.startsWith("Android decoder · c2.test"))
-        assertFalse(t.contains("AIDX"))
+        assertTrue(t.startsWith("Video chip · c2.test"))
+        assertTrue(t.contains("the chip draws directly"))
+        assertFalse(t.contains("AIDX") || t.contains("NPU"))
+        val both = PlaybackText.stats(false, "c2.test", 0, 0f, 0, EnhanceStage.NONE, 0f, "", 0, 0, "", 10, 1, 0, chip = com.aidx.engine.ChipWork.FULL, judge = floatArrayOf(0.3f, 2f, 1f))
+        assertTrue(both.contains("GPU: AI colour, clean-up, sharpening") && both.contains("NPU: judging the picture 2.0 ms · clean-up 30 %"))
     }
 
     @Test fun unknownSettingsFallBackToDefaults() {

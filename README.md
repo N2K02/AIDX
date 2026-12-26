@@ -5,30 +5,34 @@ An Android video player with its **own video decoders**, written from scratch in
 | Processor | Work |
 | --- | --- |
 | CPU | Reads up to four pictures of compressed data at the same time and rebuilds finished ones, with their rows spread over several cores |
-| GPU | Colour conversion, high-quality scaling, sharpening, AI colour, deinterlacing (OpenGL ES 3) |
-| NPU | Predicts the fine detail that enlarging a small video loses, or sharpens, through AIDX's own small NNAPI runtime on its own thread |
+| Video chip | Decodes what is too heavy for the processor. AIDX still draws its pictures |
+| GPU | AI colour, haze removal, clean-up of compression damage, sharpening, high-quality scaling, deinterlacing (OpenGL ES 3), whoever decoded the picture |
+| NPU | Judges about twice a second how damaged the video is, beside the playback, and predicts the fine detail that enlarging a small video loses when it is fast enough. AIDX's own small NNAPI runtime |
 
 A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause.
 
 The decoder has its own controller. It measures the processor time each picture costs and gives the video that many threads. If pictures still run late it uses every allowed core, and only then saves work: first the smoothing of pictures nothing else refers to, then those pictures themselves. Full quality returns when there is time to spare. A small model learns, video by video, how much work a picture is from its compressed size. The next pictures are already in memory, so a heavy scene gets its cores before it arrives.
 
-Above it sits the **brain**, which learns on the phone. It knows five plans: CPU with NPU detail, CPU with NPU sharpening, CPU with GPU sharpening, CPU alone, and the video chip. For each it keeps a small regression model (a weight vector and an uncertainty matrix) of battery current and late pictures against resolution, frame rate, heat and screen brightness. Every steady 20 seconds of playback off the charger corrects the model. The plan with the best mix of power, smoothness and picture wins, with a margin so near-equal plans do not flicker. With **Save power** selected it also picks the decoder before the first picture and may move it later without rebuilding the player, at most every five minutes, sooner when the phone is hot. The decoding step itself can only run on the CPU (AIDX) or the video chip; the GPU and NPU do the picture work around it. Nothing it learns leaves the phone.
+## The brain
 
-## Autopilot
+There is no decoder or processor to choose. One brain gives each part of the work to whatever does it best on this phone, learns from what really happened, and keeps everything it learns on the phone. **Settings > Brain** shows the parts, the lessons and the latest decisions. In the player it can be switched off, which shows the video as it is.
 
-On by default. Once a second it looks at the video, the screen, the sound and the phone, decides, and then **checks whether the decision helped**. What did not help is taken back, and a kind of decision that keeps failing on this phone is not made again for ten videos.
-
-- **Heat**: uses Android's own forecast to pause picture extras before the phone slows down
-- **Late pictures**: pauses the extras; if as many pictures are late afterwards, they were not the cause and come back
+- **Who decodes**: AIDX where the processor keeps up with room to spare, the video chip for the rest; see below
+- **Picture**: once a second it checks sharpness, black bars, heat and late pictures, and then **whether its decision helped**. What did not help is taken back, and a kind of decision that keeps failing on this phone is not made again for ten videos
 - **Black bars** inside a video are cut off once they are steady and the picture really gets larger. Anything that appears in them, such as subtitles, brings the whole picture back
-- **Sharpness** fits the enlargement on this screen and how strongly the file is compressed
+- **Heat and late pictures**: extras pause before the phone slows down and come back afterwards
 - **Sound**: quiet speech up, sudden noise down, more at night or at low volume; it never clips
-- **Subtitles** come on when a video speaks a language the phone is not set to
+- **Subtitles** come on when a video speaks a language the phone is not set to. Automatic subtitles get more cores while the video chip decodes, and heavy videos leave the processor to them
 - **Frame rate**: measured from the time stamps, because WebM files often do not state it, and passed to the screen
 
 What the user changes by hand stays that way for the rest of the video.
 
-**Settings > Processors** lists what it has learned and the latest decisions with their reasons.
+## A better picture
+
+- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Dull colours gain more than strong ones, skin gains less, and black-and-white films stay that way. On nine photos with haze and faded colour added, every one came closer to its original, by 1.4 to 9 dB, while the untouched photos stayed nearly the same
+- **Clean-up before sharpening**: a small network trained on pictures damaged by five real encoders says how strongly to clean, so sharpening brings out the picture and not the compression
+- **Colour steps** in skies and shadows are smoothed and finely dithered, up to Full HD
+- HDR and protected videos go from the chip straight to the screen, as Android shows them best
 
 ## What AIDX decodes itself
 
@@ -50,19 +54,18 @@ Web files are loaded over up to four connections at once, because one connection
 
 ### Sharing with the video chip
 
-**AIDX + video chip** is the default. AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it. Sharpening, colours and cutting off black bars only work while AIDX decodes.
- The live figures over the video always name the decoder and processors really in use.
+AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it.
 
-AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. **Settings > Decoder** offers AIDX + video chip (the default), AIDX only, Save power, and Video chip only.
+The chip's pictures arrive as GPU textures, so colours, clean-up, sharpening and cutting off black bars work there too. If they reach the screen late, extras go first, and then the chip draws directly; that is remembered for this size and speed. The live figures over the video always name the parts really in use.
 
 ## What makes it different
 
 - **Learns the cores**: tries which processor cores finish pictures soonest, tells Android ahead of time how fast they must run, and remembers what each format costs on this phone
-- **Speed test** (Settings > Decoder): decodes public clips in every format and shows pictures a second against what each needs
-- **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then, if it may be used, hands decoding to the video chip
+- **Speed test** (Settings > Brain): decodes public clips in every format and shows pictures a second against what each needs
+- **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
-- **AI colour**: a small model corrects black level, brightness and colour casts scene by scene, and learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
+- **AI colour** learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
 - **What did they say?** goes back to the start of the last line and shows it
 
@@ -75,7 +78,7 @@ AIDX's decoder runs on the CPU, so it uses more battery than the phone's video c
 - Speed 0.25x to 4x, audio and subtitle tracks, added subtitle files (SRT, VTT, ASS, TTML), subtitle size
 - Shared folders (SMB 2 and 3) and casting to Chromecast devices, with Android 17's local network permission
 - Audio and subtitle delay, jump to time, bookmarks, favourites
-- Brightness, contrast, saturation and gamma on the GPU, for videos AIDX decodes
+- Brightness, contrast, saturation and gamma on the GPU
 - Equalizer presets, volume boost, sleep timer, A-B repeat, crop and stretch, saved pictures
 
 ## Layout

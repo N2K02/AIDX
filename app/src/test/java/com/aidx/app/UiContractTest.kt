@@ -51,12 +51,12 @@ class UiContractTest {
         assertFalse(src("app/src/main/java/com/aidx/app/AppLog.kt").contains("appendText("))
     }
 
-    @Test fun autopilotIsOnByDefaultAndGivesWayToTheUser() {
+    @Test fun theBrainIsOnByDefaultAndGivesWayToTheUser() {
         assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("flag(\"autopilot\", true)"))
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         for (part in listOf("BARS", "SOUND", "SUBTITLES")) assertTrue(part, player.contains("hands(Autopilot.Part.$part"))
         assertTrue("switching it off undoes its changes", player.contains("if (!on) obey(Autopilot.Orders())"))
-        assertTrue(main.contains("SettingsLink(Screen.AUTOPILOT"))
+        assertTrue(main.contains("SettingsLink(Screen.BRAIN"))
     }
 
     @Test fun playbackFiguresKeepTheLastFewAndNoAddresses() {
@@ -68,9 +68,29 @@ class UiContractTest {
         assertTrue("no names", !report.contains("title") && !report.contains("uri"))
     }
 
-    @Test fun aidxSharesHeavyVideosByDefault() {
+    @Test fun thereIsNothingToChooseAboutDecodersAndProcessors() {
         val s = src("app/src/main/java/com/aidx/app/AppSettings.kt")
-        assertTrue(s.contains("prefs.getString(\"order\", null), DecoderOrder.MIX"))
-        assertTrue(main.contains("AIDX + video chip"))
+        for (old in listOf("DecoderOrder", "EnhanceMode", "Goal")) { assertFalse(old, s.contains(old)); assertFalse(old, main.contains(old)) }
+        assertFalse(main.contains("RadioButton(") || main.contains("\"Decoder\"") || main.contains("\"Processors\""))
+        val brain = main.substringAfter("private fun BrainPage(").substringBefore("private fun PlaybackPage(")
+        assertTrue("one page shows every processor", listOf("CPU", "Chip", "GPU", "NPU").all { brain.contains("Node(\"$it\"") })
+        assertFalse("no switches on it", brain.contains("Toggle("))
+        assertTrue(s.substringAfter("fun forgetLessons()").let { f -> listOf("brain", "experience", "costs", "mix", "chip").all { f.contains("$it = \"\"") } && !f.contains("taste =") })
+    }
+
+    @Test fun aPhoneOnTheChargerNeverSavesBattery() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.contains("battery.update(now, charging || manager.isCharging,"))
+        assertTrue("the plug counts, not only a rising battery", player.contains("charging = (state?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0"))
+    }
+
+    @Test fun theChipLetsGoOfTheScreenBeforeItDisappears() {
+        val chip = src("engine/src/main/java/com/aidx/engine/ChipRenderer.kt")
+        val gone = chip.substringAfter("if (real == null) {").substringBefore("} else route()")
+        assertTrue(gone.indexOf("give(null)") in 0 until gone.indexOf("screen?.detach()"))
+        assertTrue(chip.substringAfter("override fun onDisabled()").substringBefore("override fun onReset()").contains("screen?.detach()"))
+        // The decoder must leave the screen before the GPU may use it.
+        assertTrue(chip.indexOf("give(s.input)") in 0 until chip.indexOf("s.attach(to"))
+        assertTrue(chip.contains("if (output !== to) { screen?.detach(); give(to) }"))
     }
 }

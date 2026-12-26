@@ -2,7 +2,7 @@ package com.aidx.engine
 
 enum class ColourHelp(val label: String) { NONE("Off"), PROTAN("Red-weak"), DEUTAN("Green-weak"), TRITAN("Blue-weak") }
 
-/** Picture adjustments done on the GPU. They apply to videos decoded by AIDX. */
+/** Picture adjustments done on the GPU. They apply to every picture AIDX draws. */
 data class PictureLook(
     val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val gamma: Float = 1f,
     val automatic: Boolean = false, val temperature: Float = 0f, val tint: Float = 0f, val help: ColourHelp = ColourHelp.NONE,
@@ -56,6 +56,10 @@ class Tuning {
     /** What each format costs on this phone, kept between videos. */
     val costs = CostBook()
     @Volatile var look = PictureLook()
+    /** What the GPU manages on top of the video chip, kept between videos. */
+    val chip = ChipBook()
+    /** The brain may improve pictures. */
+    @Volatile var brainOn = true
     /** Shows the untouched picture on the left half. */
     @Volatile var compare = false
     /** Android's heat level, 0 (cool) to 6 (shutting down). */

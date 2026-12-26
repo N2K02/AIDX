@@ -36,6 +36,12 @@ class SpeechEngine private constructor(private val handle: Long) : Closeable {
 }
 
 object SpeechRules {
+    /** Threads for listening. [busy]: AIDX's own decoder needs most of the processor at the same time. */
+    fun threads(cores: Int, thermal: Int, busy: Boolean): Int = when {
+        thermal >= 2 || busy -> 2
+        else -> cores / 2 + 1
+    }.coerceIn(1, 5.coerceAtMost(cores))
+
     fun capable(cpuInfo: String): Boolean =
         cpuInfo.lineSequence().filter { it.startsWith("Features") }.toList().let { l -> l.isNotEmpty() && l.all { "asimddp" in it && "asimdhp" in it } }
 

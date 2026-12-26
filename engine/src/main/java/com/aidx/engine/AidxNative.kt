@@ -43,6 +43,13 @@ internal object AidxNative {
     external fun screenDestroy(screen: Long)
     external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int): String?
 
+    /** The texture that receives the video chip's pictures, or 0. All chip calls belong to one thread. */
+    external fun chipOpen(screen: Long): Int
+    external fun chipDraw(screen: Long, texture: Int, place: FloatArray, width: Int, height: Int, surface: Surface, sharpen: Float, look: FloatArray, showAtNs: Long, extras: Boolean): String?
+    external fun chipPark(screen: Long)
+    /** Fills [out] with the strength of the clean-up (-1: not judged yet), the milliseconds judging took, and 1 when the NPU did it. */
+    external fun screenJudge(screen: Long, out: FloatArray)
+
     /** The picture's size on the screen, what AI colour measured in the scene (false: nothing yet), and the black [bars] inside the video. */
     external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray, bars: FloatArray): Boolean
 

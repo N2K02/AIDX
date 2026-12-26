@@ -11,6 +11,7 @@ internal class BatteryPlanner {
     var step = Step.FULL; private set
     var hoursLeft: Float? = null; private set
     private var average = 0f
+    private var samples = 0
     private var lastChangeMs = Long.MIN_VALUE
 
     /**
@@ -18,9 +19,10 @@ internal class BatteryPlanner {
      * Returns true when [step] changed.
      */
     fun update(nowMs: Long, charging: Boolean, chargeUah: Int, drainUa: Int, remainingMs: Long): Boolean {
-        if (charging) { average = 0f; hoursLeft = null; return change(Step.FULL, nowMs, urgent = true) }
+        if (charging) { average = 0f; samples = 0; hoursLeft = null; return change(Step.FULL, nowMs, urgent = true) }
         if (chargeUah <= 0 || drainUa <= 0) return false // this phone does not report it
         average = if (average == 0f) drainUa.toFloat() else average * 0.9f + drainUa * 0.1f
+        if (++samples < ENOUGH) return false // starting a video costs more than playing it
         val hours = chargeUah * USABLE / average
         hoursLeft = hours
         val need = remainingMs / 3_600_000f
@@ -41,7 +43,7 @@ internal class BatteryPlanner {
         return true
     }
 
-    companion object { const val USABLE = 0.93f; const val SETTLE_MS = 90_000L }
+    companion object { const val USABLE = 0.93f; const val SETTLE_MS = 90_000L; const val ENOUGH = 6 }
 }
 
 /** Speeds for reaching the end at a chosen time. Dialogue stays natural as long as that is possible. */

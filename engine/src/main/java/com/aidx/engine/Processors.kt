@@ -23,6 +23,8 @@ object Processors {
         return wanted.coerceAtMost(maxThreads(cores))
     }
     fun maxThreads(cores: Int): Int = (cores - 2).coerceIn(1, 8)
+    /** The AV1 engine shares small pieces of work among its team, so slow cores help too and all may join in. */
+    fun maxThreads(cores: Int, codec: Int): Int = if (codec == AidxNative.CODEC_AV1) cores.coerceIn(1, 16) else maxThreads(cores)
 
     /** Time available per frame; 25 fps is assumed when the file does not say. */
     fun frameMs(fps: Float): Float = 1000f / if (fps.isFinite() && fps in 1f..240f) fps else 25f

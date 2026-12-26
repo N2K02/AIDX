@@ -11,7 +11,18 @@
 using namespace aidx;
 
 namespace {
-struct Screen { Gpu gpu; ANativeWindow* win = nullptr; };
+struct Screen {
+  Gpu gpu;
+  Judge judge;
+  ANativeWindow* win = nullptr;
+  std::vector<uint8_t> piece;
+  // Between two pictures: the last verdict in, a new piece out.
+  void consult(bool wanted) {
+    gpu.clean = wanted ? std::max(0.f, judge.strength()) : 0;
+    if (gpu.tile(&piece) && wanted) judge.submit(piece, Gpu::kTile);
+  }
+  void keep(ANativeWindow* w) { if (win) ANativeWindow_release(win); win = w; }  // so its address stays unique
+};
 struct NpuStage { std::unique_ptr<Npu> npu; std::vector<std::shared_ptr<std::vector<uint8_t>>> pool; };
 template <class T> T* as(jlong h) { return reinterpret_cast<T*>(h); }
 jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str()); }
@@ -111,10 +122,36 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
   Frame f = *as<Frame>(frame);
   if (!f.colorspace) f.colorspace = space;  // some formats leave this to the file around them
   if (f.transfer == 0 || f.transfer == 2) f.transfer = transfer;
+  s->consult(sharpen > 0);
   bool ok = s->gpu.draw(f, w, sharpen, degrees, k);
-  if (s->win) ANativeWindow_release(s->win);  // kept until the next frame so its address stays unique
-  s->win = w;
+  s->keep(w);
   return ok ? nullptr : str(e, s->gpu.error());
+}
+
+// The video chip's pictures. chipOpen returns the texture they arrive in, 0 when the GPU cannot be used.
+FN(jint, chipOpen)(JNIEnv*, jobject, jlong h) { auto& g = as<Screen>(h)->gpu; return g.open() ? (jint)g.chipTexture() : 0; }
+FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray place, jint width, jint height, jobject surface, jfloat sharpen, jfloatArray look, jlong showAt, jboolean extras) {
+  Look k;
+  e->GetFloatArrayRegion(look, 0, 19, &k.brightness);
+  ChipPicture p;
+  e->GetFloatArrayRegion(place, 0, 16, p.matrix);
+  p.texture = texture; p.width = width; p.height = height; p.showAtNs = showAt;
+  auto* s = as<Screen>(h);
+  ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
+  if (!w) return str(e, "no screen surface");
+  s->consult(extras && sharpen > 0);
+  const bool ok = s->gpu.draw(p, w, sharpen, k, extras);
+  s->keep(w);
+  return ok ? nullptr : str(e, s->gpu.error());
+}
+// Lets go of the screen, so the chip or AIDX's decoder can use it.
+FN(void, chipPark)(JNIEnv*, jobject, jlong h) { auto* s = as<Screen>(h); s->gpu.park(); s->keep(nullptr); }
+
+// How strongly the picture is cleaned (-1: not judged yet), milliseconds the judge needed, and 1 when it ran on the NPU.
+FN(void, screenJudge)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
+  const Judge& j = as<Screen>(h)->judge;
+  const jfloat v[3] = {j.strength(), j.ms(), j.onNpu() ? 1.f : 0.f};
+  e->SetFloatArrayRegion(out, 0, 3, v);
 }
 
 // Fills size with the screen's pixels, scene with what AI colour measured and bars with the black borders inside the

@@ -2,45 +2,69 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include "aidx.h"
 #include "colour_model.h"
 
 namespace aidx {
 
 // Undoes the faults: y = ((y - black) / (white - black)) ^ gamma, colour = (colour - cast) * saturation.
-struct Correction { float black = 0, white = 1, u = 0, v = 0, gamma = 1, saturation = 1; };
+// `clarity` lifts the haze by strengthening each area against its surroundings, `vivid` gives dull colours more life
+// and leaves strong ones alone.
+struct Correction { float black = 0, white = 1, u = 0, v = 0, gamma = 1, saturation = 1, clarity = 0, vivid = 0; };
 
 // Brightness at 1, 10, 50, 90 and 99 % of the pixels, its mean, mean and 90 % saturation, colour cast u and v
 // of the nearly grey areas, and the share of those areas.
-struct Features { float v[11] = {}; bool ok = false; };
+// `local` is how much brightness differs from its surroundings, on average: low in hazy, flat pictures.
+struct Features { float v[11] = {}; float local = 0; bool ok = false; };
 
-// Measures one picture from a sparse grid. Cheap: about 1/256 of the pixels. Black bars do not count.
+// Mean distance of each sample from the average of its surroundings, an eighth of the picture's width across.
+inline float local(const std::vector<float>& g, int cols) {
+  const int rows = cols > 0 ? (int)g.size() / cols : 0, r = std::max(1, cols / 16);
+  if (rows < 3 || cols < 3) return 0;
+  std::vector<double> sum((size_t)(cols + 1) * (rows + 1));
+  for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++)
+    sum[(size_t)(y + 1) * (cols + 1) + x + 1] = g[(size_t)y * cols + x] + sum[(size_t)y * (cols + 1) + x + 1] + sum[(size_t)(y + 1) * (cols + 1) + x] - sum[(size_t)y * (cols + 1) + x];
+  double all = 0;
+  for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
+    const int a = std::max(0, y - r), b = std::min(rows, y + r + 1), c = std::max(0, x - r), d = std::min(cols, x + r + 1);
+    const double m = (sum[(size_t)b * (cols + 1) + d] - sum[(size_t)a * (cols + 1) + d] - sum[(size_t)b * (cols + 1) + c] + sum[(size_t)a * (cols + 1) + c]) / ((b - a) * (d - c));
+    all += std::fabs(g[(size_t)y * cols + x] - m);
+  }
+  return (float)(all / g.size());
+}
+
+// Measures one picture from a sparse grid. Cheap: about 1/256 of the pixels, more of small ones. Black bars do not count.
 inline Features features(const Frame& f) {
   Features r;
+  const int g = f.width >= 1000 ? 16 : f.width >= 600 ? 8 : 4, h = g / 2;  // distance between samples
   const int down = f.depth - 8;
   const bool direct = f.colorspace == 4;  // green, blue, red
   auto at = [&](int c, int x, int y) { const size_t i = (size_t)y * f.stride[c] + x; return down ? std::min(255, ((const uint16_t*)f.plane[c])[i] >> down) : f.plane[c][i]; };
   const int o = f.fullRange ? 0 : 16, bar = o + 5;
   const float s = f.fullRange ? 255 : 219, cs = f.fullRange ? 255 : 224;
-  auto dark = [&](int y) { for (int x = 8; x < f.width; x += 16) if (at(0, x, y) > bar) return false; return true; };
-  auto darkColumn = [&](int x, int a, int b) { for (int y = a; y < b; y += 16) if (at(0, x, y) > bar) return false; return true; };
-  int top = 8, bottom = f.height, left = 8, right = f.width;
-  while (top < bottom && dark(top)) top += 16;
+  auto dark = [&](int y) { for (int x = h; x < f.width; x += g) if (at(0, x, y) > bar) return false; return true; };
+  auto darkColumn = [&](int x, int a, int b) { for (int y = a; y < b; y += g) if (at(0, x, y) > bar) return false; return true; };
+  int top = h, bottom = f.height, left = h, right = f.width;
+  while (top < bottom && dark(top)) top += g;
   if (top >= bottom) return r;  // a black picture says nothing
   int last = top;
-  for (int y = top; y < f.height; y += 16) if (!dark(y)) last = y;
+  for (int y = top; y < f.height; y += g) if (!dark(y)) last = y;
   bottom = last + 1;
-  while (left < right && darkColumn(left, top, bottom)) left += 16;
+  while (left < right && darkColumn(left, top, bottom)) left += g;
   last = left;
-  for (int x = left; x < f.width; x += 16) if (!darkColumn(x, top, bottom)) last = x;
+  for (int x = left; x < f.width; x += g) if (!darkColumn(x, top, bottom)) last = x;
   right = last + 1;
   int light[256] = {}, vivid[256] = {}, n = 0, grey = 0;
   double sy = 0, ss = 0, su = 0, sv = 0;
-  for (int y = top; y < bottom; y += 16) for (int x = left; x < right; x += 16) {
+  const int cols = (right - left + g - 1) / g;
+  std::vector<float> grid;
+  for (int y = top; y < bottom; y += g) for (int x = left; x < right; x += g) {
     float l = (at(0, x, y) - o) / s, u = at(1, x >> f.ssx, y >> f.ssy), v = at(2, x >> f.ssx, y >> f.ssy);
     if (direct) { u = (u - o) / s; v = (v - o) / s; l = .7152f * l + .0722f * u + .2126f * v; u = (u - l) / 1.8556f; v = (v - l) / 1.5748f; }
     else { u = (u - 128) / cs; v = (v - 128) / cs; }
     l = std::max(0.f, std::min(1.f, l));
+    grid.push_back(l);
     const float c = std::sqrt(u * u + v * v);
     light[(int)(l * 255)]++; vivid[std::min(255, (int)(c * 255))]++; n++;
     sy += l; ss += c;
@@ -51,6 +75,7 @@ inline Features features(const Frame& f) {
   const float share = (float)grey / n, trust = share > .02f ? 8 * std::min(1.f, share * 4) / grey : 0;
   const float x[11] = {quantile(light, .01f), quantile(light, .1f), quantile(light, .5f), quantile(light, .9f), quantile(light, .99f), (float)sy / n, (float)ss / n, quantile(vivid, .9f), (float)su * trust, (float)sv * trust, share};
   std::copy(x, x + 11, r.v);
+  r.local = local(grid, cols);
   r.ok = r.v[5] > .03f;  // fades to black say nothing either
   return r;
 }
@@ -96,6 +121,11 @@ inline Correction judge(const Features& f) {
   if (r.white > .985f) r.white = 1;
   if (std::fabs(r.gamma - 1) < .03f) r.gamma = 1;
   if (std::fabs(r.saturation - 1) < .03f) r.saturation = 1;
+  // What good photos show: brightness 5 to 6 % away from its surroundings, and a mean colourfulness near 0.09.
+  const float stretch = 1 / (r.white - r.black), flat = 1 - f.local * stretch / .055f, light = in(f.v[5] / .15f, 0, 1);
+  r.clarity = in(.18f + .6f * flat, .15f, .5f) * light;
+  const float colour = f.v[6] * r.saturation;
+  r.vivid = f.v[6] < .008f ? 0 : in((.105f - colour) / .1f * .95f, 0, .6f) * light;  // black-and-white films stay that way
   return r;
 }
 
@@ -104,24 +134,28 @@ class AutoGrade {
  public:
   Correction update(const Frame& f) {
     if (f.transfer == 16 || f.transfer == 18) return {};  // the network only knows ordinary video
-    if (count_ % 6 == 0) {
-      const Features x = features(f);
-      if (x.ok) {
-        float d = 0;
-        for (int i = 0; i < 8; i++) d += std::fabs(x.v[i] - seen_.v[i]);
-        goal_ = judge(x);
-        if (!seen_.ok || d > .6f) now_ = goal_;
-        seen_ = x;
-      }
-    }
-    count_++;
+    if (count_++ % 6 == 0) look(f);
+    return step();
+  }
+  /** Examines a picture. */
+  void look(const Frame& f) {
+    const Features x = features(f);
+    if (!x.ok) return;
+    float d = 0;
+    for (int i = 0; i < 8; i++) d += std::fabs(x.v[i] - seen_.v[i]);
+    goal_ = judge(x);
+    if (!seen_.ok || d > .6f) now_ = goal_;
+    seen_ = x;
+  }
+  /** Moves a little towards what the last picture needed. Once per picture shown. */
+  Correction step() {
     float *n = &now_.black, *g = &goal_.black;
-    for (int i = 0; i < 6; i++) n[i] += (g[i] - n[i]) * .04f;
+    for (int i = 0; i < 8; i++) n[i] += (g[i] - n[i]) * .04f;
     return now_;
   }
   const Features& seen() const { return seen_; }
  private:
-  static_assert(sizeof(Correction) == 6 * sizeof(float));
+  static_assert(sizeof(Correction) == 8 * sizeof(float));
   Correction now_, goal_;
   Features seen_;
   long count_ = 0;

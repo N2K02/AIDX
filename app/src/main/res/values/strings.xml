@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name" translatable="false">AIDX</string>
     <string name="switched_error">AIDX could not decode this video. Using Android\'s decoder.</string>
-    <string name="switched_slow">This video is too heavy for AIDX. Using Android\'s decoder.</string>
     <string name="cannot_play">This video cannot be played (%1$s)</string>
     <string name="subtitle_unsupported">Use an SRT, VTT, ASS or TTML subtitle file</string>
     <string name="picture_saved">Picture saved in Pictures/AIDX</string>

@@ -19,6 +19,7 @@ class PlansTest {
 
     @Test fun aTightBatteryGivesUpExtrasFirstThenTheDecoder() {
         val p = BatteryPlanner()
+        repeat(BatteryPlanner.ENOUGH - 1) { assertFalse("the start of a video says little", p.update(0, false, 1_000_000, 1_000_000, hour)) }
         assertTrue(p.update(0, false, 1_000_000, 1_000_000, hour))
         assertEquals(BatteryPlanner.Step.LEAN, p.step)
         assertFalse("needs time to take effect", p.update(30_000, false, 1_000_000, 1_000_000, hour))
@@ -28,14 +29,14 @@ class PlansTest {
 
     @Test fun aHopelessBatteryGoesStraightToTheVideoChip() {
         val p = BatteryPlanner()
-        p.update(0, false, 300_000, 1_000_000, hour)
+        repeat(BatteryPlanner.ENOUGH) { p.update(0, false, 300_000, 1_000_000, hour) }
         assertEquals(BatteryPlanner.Step.SAVER, p.step)
         repeat(50) { assertFalse(p.update(200_000L + it * 1000, false, 4_000_000, 300_000, hour)) } // no flip-flopping
     }
 
     @Test fun chargingRestoresQualityAndUnknownBatteriesAreLeftAlone() {
         val p = BatteryPlanner()
-        p.update(0, false, 300_000, 1_000_000, hour)
+        repeat(BatteryPlanner.ENOUGH) { p.update(0, false, 300_000, 1_000_000, hour) }
         assertTrue(p.update(1000, true, 300_000, 0, hour))
         assertEquals(BatteryPlanner.Step.FULL, p.step)
         assertNull(p.hoursLeft)

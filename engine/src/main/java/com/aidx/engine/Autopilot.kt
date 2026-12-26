@@ -120,9 +120,9 @@ class Autopilot(private val experience: Experience = Experience()) {
     enum class Outcome(val label: String) { WATCHING("checking"), HELPED("helped"), UNDONE("taken back"), DONE("") }
     data class Note(val atMs: Long, val text: String, val outcome: Outcome)
 
-    /** What is known in this second. [headroom] is Android's forecast of the heat: 1 means it will slow the phone down. */
+    /** What is known in this second. [drawn]: AIDX's GPU stage shows the picture, whoever decodes it. [headroom] is Android's forecast of the heat: 1 means it will slow the phone down. */
     data class Moment(
-        val nowMs: Long, val aidx: Boolean, val width: Int, val height: Int, val fps: Float, val bitrate: Int = 0,
+        val nowMs: Long, val drawn: Boolean, val width: Int, val height: Int, val fps: Float, val bitrate: Int = 0,
         val screenWidth: Int = 0, val screenHeight: Int = 0, val heat: Int = 0, val headroom: Float? = null, val extrasOn: Boolean = false,
         val shown: Long = 0, val dropped: Long = 0, val hour: Int = 12, val volume: Float = 0.6f,
         val bars: FloatArray? = null, val turned: Boolean = false, val pixelRatio: Float = 1f, val screenShape: Float = 0f,
@@ -195,13 +195,13 @@ class Autopilot(private val experience: Experience = Experience()) {
         val larger = maxOf(m.screenWidth, m.screenHeight).toFloat() / maxOf(m.width, m.height)
         val need = (0.15f + 0.35f * (larger - 0.75f)).coerceIn(0.1f, 0.7f)
         val bits = if (m.bitrate > 0 && m.fps > 0f) m.bitrate / (m.width.toFloat() * m.height * m.fps) else GOOD_BITS
-        val clean = (bits / GOOD_BITS).coerceIn(0.4f, 1f)
+        val clean = (bits / GOOD_BITS).coerceIn(0.6f, 1f) // the GPU removes compression damage first
         return Math.round(need * clean * 20) / 20f
     }
 
     // ---- Black bars inside the video
     private fun crop(m: Moment): Crop? {
-        if (Part.BARS in byHand || !m.aidx || m.turned || m.width <= 0 || m.height <= 0) return null
+        if (Part.BARS in byHand || !m.drawn || m.turned || m.width <= 0 || m.height <= 0) return null
         if (bars.crop == null && !experience.worthTrying(BARS)) return null
         val had = bars.crop
         if (bars.update(m.nowMs, m.bars, m.width * m.pixelRatio / m.height, m.screenShape)) {
@@ -246,7 +246,7 @@ class Autopilot(private val experience: Experience = Experience()) {
             if (calm && m.nowMs - (calmSince ?: m.nowMs) >= CALM_MS) { resting = false; why = ""; note(m.nowMs, "Picture extras back on", Outcome.DONE) }
             return resting
         }
-        if (!m.aidx || !m.extrasOn || m.nowMs < quietUntil) { warmth = room; return false }
+        if (!m.drawn || !m.extrasOn || m.nowMs < quietUntil) { warmth = room; return false }
         val rising = room > warmth
         warmth += (room - warmth) * 0.05f
         when {

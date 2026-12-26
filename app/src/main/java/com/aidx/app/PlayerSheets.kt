@@ -56,8 +56,8 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
 @Composable
 private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
     var clock by remember { mutableStateOf(false) }
-    Switcher("Autopilot", "Decides about processors, sharpness, black bars, sound and battery, and takes back what does not help. What you change yourself stays.", ui.autopilot, actions::autopilot)
-    if (ui.autopilot) ui.decisions.take(4).forEach { Text(PlaybackText.decision(it), style = MaterialTheme.typography.bodyMedium) }
+    Switcher("Brain", "Improves picture, sound and subtitles by itself, and takes back what does not help. What you change yourself stays. Off: the video as it is.", ui.brainOn, actions::brain)
+    if (ui.brainOn) ui.decisions.take(4).forEach { Text(PlaybackText.decision(it), style = MaterialTheme.typography.bodyMedium) }
     Text("Finish by a set time", style = MaterialTheme.typography.titleMedium)
     Text("Speeds up only the parts without dialogue when automatic subtitles are on. Otherwise the whole video plays a little faster.", style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -142,10 +142,10 @@ private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
 
 @Composable
 private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
-    if (!ui.aidx) Text("The video chip is decoding. Colours need AIDX's decoder, which is too slow for the heaviest videos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!ui.picture) Text("Android shows this video directly, for example because it is HDR or protected. Colours cannot be changed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
     Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
-    Switcher("AI colour", "Repairs pale pictures, dull colours and colour casts scene by scene, and learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }
+    Switcher("AI colour", "Lifts haze, brings dull and washed-out colours back to life and removes colour casts, scene by scene. Learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }
     Switcher("Compare", "Left half original, right half corrected", ui.compare, actions::compare)
     LookSlider("Warmth", look.temperature, -1f..1f) { actions.look(look.copy(temperature = it)) }
     LookSlider("Tint", look.tint, -1f..1f) { actions.look(look.copy(tint = it)) }

@@ -191,6 +191,8 @@ internal class AutoSubtitles(context: Context, private val sources: DataSource.F
     @Volatile var positionMs = 0L
     @Volatile var durationMs = 0L
     @Volatile var thermal = 0
+    /** AIDX's decoder needs most of the processor right now. While the video chip decodes, there is plenty of room. */
+    @Volatile var busy = false
     @Volatile var status = ""; private set
     @Volatile private var stopped = false
     @Volatile private var engine: SpeechEngine? = null
@@ -255,7 +257,7 @@ internal class AutoSubtitles(context: Context, private val sources: DataSource.F
         return if (language == "auto" && r.lines.size >= 3) r.language else language
     }
 
-    private fun threads() = if (thermal >= 2) 2 else (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+    private fun threads() = SpeechRules.threads(Runtime.getRuntime().availableProcessors(), thermal, busy)
 
     /** Returns at once; the native engine closes itself when its current step ends. */
     fun stop() { stopped = true; synchronized(this) { engine?.cancel() }; worker?.interrupt(); worker = null; status = "" }

@@ -33,7 +33,7 @@ internal class AidxDecoder(
     private val scheduler = StageScheduler(frameMs)
     private val effort = Effort(threads, maxThreads, frameMs)
     private val forecast = Forecast(frameMs)
-    private val chooser = CoreChooser(if (AidxNative.available) AidxNative.fastCores() else 0)
+    private val chooser = CoreChooser(if (AidxNative.available && codec != AidxNative.CODEC_AV1) AidxNative.fastCores() else 0)
     private val store = Pace.store(format.width, format.height, (format.colorInfo?.lumaBitdepth ?: 8) > 8)
     private val boost = AidxNative.boostCreate()
     private var handle = AidxNative.create(codec, maxThreads, config).also { AidxNative.setThreads(it, threads) }
@@ -333,7 +333,7 @@ internal class AidxDecoder(
             scheduler.newJob()
         }
         EngineStats.npuTask = npuTask
-        if (mode == EnhanceMode.AUTO && !npuTried && !deep) {
+        if (npuTask == NpuTask.DETAIL && mode == EnhanceMode.AUTO && !npuTried && !deep) {
             npuTried = true
             val why = arrayOfNulls<String>(1)
             npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, npuTask == NpuTask.DETAIL, why)
@@ -343,8 +343,9 @@ internal class AidxDecoder(
         }
         if (deep) EngineStats.npuUsable = false
         val before = scheduler.switches
-        val stage = scheduler.decide(now, mode, npu != 0L && !deep, tuning.thermal, synchronized(lock) { outputs.size },
-            if (tuning.saveBattery) "saving battery" else if (tuning.rest) tuning.restWhy else if (planned != null && tuning.enhance == EnhanceMode.AUTO) tuning.plannedWhy else "")
+        // Cleaning and sharpening belong together, and only the GPU does both in one step.
+        val stage = scheduler.decide(now, if (npuTask == NpuTask.SHARPEN && mode == EnhanceMode.AUTO) EnhanceMode.GPU else mode, npu != 0L && !deep, tuning.thermal, synchronized(lock) { outputs.size },
+            if (tuning.saveBattery) "saving battery" else if (tuning.rest) tuning.restWhy else if (npuTask == NpuTask.SHARPEN && mode == EnhanceMode.AUTO) "one step with the clean-up" else if (planned != null) tuning.plannedWhy else "")
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
             if (ms < 0f) EngineStats.npuUsable = false

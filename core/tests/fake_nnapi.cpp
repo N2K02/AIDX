@@ -27,7 +27,7 @@ int ANeuralNetworksModel_setOperandValue(void* m, int32_t i, const void* v, size
   o.v.assign((const uint8_t*)v, (const uint8_t*)v + n); o.constant = true; return 0;
 }
 int ANeuralNetworksModel_addOperation(void* m, int32_t t, uint32_t n, const uint32_t* i, uint32_t k, const uint32_t* o) {
-  if (k != 1 || !((t == 3 && n == 7) || (t == 5 && n == 2))) return 4;
+  if (k != 1 || !((t == 3 && (n == 7 || n == 10)) || (t == 5 && n == 2))) return 4;
   ((M*)m)->steps.push_back({t, {i, i + n}, *o}); return 0;
 }
 int ANeuralNetworksModel_identifyInputsAndOutputs(void* m, uint32_t n, const uint32_t* i, uint32_t k, const uint32_t* o) { M& q = *(M*)m; q.io = n == 1 && k == 1; q.in = *i; q.out = *o; return 0; }
@@ -40,7 +40,12 @@ int ANeuralNetworksModel_finish(void* p) {
     if (s.type == 3) {
       const Operand &w = m->op.at(s.in[1]), &b = m->op.at(s.in[2]);
       if (std::fabs(b.scale - a.scale * w.scale) > 1e-6 * b.scale || b.zero || o.scale <= a.scale * w.scale) return 4;
-      if (w.d[3] != a.d[3] || w.d[0] != o.d[3] || b.d[0] != w.d[0] || a.d[1] != o.d[1] || a.d[2] != o.d[2] || number(m->op.at(s.in[3])) != 1) return 4;
+      if (w.d[3] != a.d[3] || w.d[0] != o.d[3] || b.d[0] != w.d[0]) return 4;
+      if (s.in.size() == 10) {
+        for (int i = 3; i < 7; i++) if (number(m->op.at(s.in[i])) != 1) return 4;
+        const uint32_t step = number(m->op.at(s.in[7]));
+        if (!step || step != (uint32_t)number(m->op.at(s.in[8])) || o.d[1] != (a.d[1] - 1) / step + 1 || o.d[2] != (a.d[2] - 1) / step + 1) return 4;
+      } else if (a.d[1] != o.d[1] || a.d[2] != o.d[2] || number(m->op.at(s.in[3])) != 1) return 4;
     } else if (a.d[3] != 4 || o.d[1] != a.d[1] * 2 || o.d[2] != a.d[2] * 2 || o.d[3] != 1 || a.scale != o.scale || a.zero != o.zero) return 4;
   }
   m->done = true; return 0;
@@ -66,13 +71,14 @@ int ANeuralNetworksExecution_compute(void* e) {
     const int H = a.d[1], W = a.d[2], I = a.d[3], O = o.d[3];
     if (s.type == 5) { for (int y = 0; y < H * 2; y++) for (int c = 0; c < W * 2; c++) o.v[y * W * 2 + c] = a.v[(y / 2 * W + c / 2) * 4 + (y & 1) * 2 + (c & 1)]; continue; }
     const Operand &w = op[s.in[1]], &b = op[s.in[2]];
-    const bool relu = number(op[s.in[6]]) == 1;
+    const bool relu = number(op[s.in.back()]) == 1;
+    const int step = s.in.size() == 10 ? number(op[s.in[7]]) : 1, h = o.d[1], w2 = o.d[2];
     const double f = (double)a.scale * w.scale / o.scale;
-    for (int y = 0; y < H; y++) for (int c = 0; c < W; c++) for (int k = 0; k < O; k++) {
+    for (int y = 0; y < h; y++) for (int c = 0; c < w2; c++) for (int k = 0; k < O; k++) {
       int32_t t; memcpy(&t, &b.v[k * 4], 4);
-      for (int q = 0; q < 9; q++) { const int j = y + q / 3 - 1, i = c + q % 3 - 1; if (j >= 0 && i >= 0 && j < H && i < W) for (int z = 0; z < I; z++) t += (w.v[(k * 9 + q) * I + z] - w.zero) * (a.v[(j * W + i) * I + z] - a.zero); }
+      for (int q = 0; q < 9; q++) { const int j = y * step + q / 3 - 1, i = c * step + q % 3 - 1; if (j >= 0 && i >= 0 && j < H && i < W) for (int z = 0; z < I; z++) t += (w.v[(k * 9 + q) * I + z] - w.zero) * (a.v[(j * W + i) * I + z] - a.zero); }
       const uint8_t v = clamp(std::floor(t * f + .5) + o.zero);
-      o.v[(y * W + c) * O + k] = relu && v < o.zero ? o.zero : v;
+      o.v[(y * w2 + c) * O + k] = relu && v < o.zero ? o.zero : v;
     }
   }
   memcpy(x->o, op[x->c->m->out].v.data(), bytes(op[x->c->m->out])); return 0;

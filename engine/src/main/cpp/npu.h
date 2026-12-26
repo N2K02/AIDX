@@ -1,9 +1,13 @@
 // AIDX NPU runtime: runs a picture filter on the phone's neural processor through NNAPI.
 // No Google SDK and no model file: the networks are built here from plain numbers.
 #pragma once
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace aidx {
@@ -23,13 +27,14 @@ class Npu {
   static std::string find();
   // Sharpen filters the picture itself. Upscale predicts the detail that is missing at twice the size;
   // 128 means no change, and the screen stage adds it while scaling.
-  enum Kind { kSharpenPicture, kUpscalePicture };
+  // Judge looks at a square piece and answers how strongly the screen stage should clean it, in many places.
+  enum Kind { kSharpenPicture, kUpscalePicture, kJudgePicture };
   // Compiles a network for one picture size. Null when the accelerator refuses it.
   static std::unique_ptr<Npu> open(int w, int h, Kind kind, std::string* why);
   ~Npu();
   bool run(const uint8_t* src, int stride, uint8_t* out);
   Kind kind() const { return kind_; }
-  size_t outSize() const { return (size_t)w_ * h_ * (kind_ == kUpscalePicture ? 4 : 1); }
+  size_t outSize() const { return kind_ == kJudgePicture ? (size_t)(w_ / 16) * (h_ / 16) : (size_t)w_ * h_ * (kind_ == kUpscalePicture ? 4 : 1); }
   int width() const { return w_; }
   int height() const { return h_; }
 
@@ -39,6 +44,39 @@ class Npu {
   int w_ = 0, h_ = 0;
   void *model_ = nullptr, *comp_ = nullptr;
   std::vector<uint8_t> in_;
+};
+
+// What the judging network sees: every pixel against the average around it, eight times stronger.
+void fine(const uint8_t* src, int stride, int w, int h, uint8_t* out);
+// The same network in the same whole numbers, for phones that offer no NPU. `out` holds w / 16 x h / 16 answers.
+void judgeCpu(const uint8_t* fine, int w, int h, uint8_t* out);
+// 0 to 1 from the network's answers.
+float verdict(const uint8_t* out, size_t n);
+
+// Judges the video's compression damage on the NPU, beside the playback: it has its own thread, takes a piece of the
+// picture now and then, and no picture ever waits for it.
+class Judge {
+ public:
+  ~Judge();
+  // Hands over a square piece, `size` a multiple of 16. Ignored while the last one is still being judged.
+  void submit(const std::vector<uint8_t>& piece, int size);
+  // -1 until the first answer.
+  float strength() const { return strength_; }
+  float ms() const { return ms_; }
+  bool onNpu() const { return npu_; }
+  long count() const { return count_; }
+
+ private:
+  void work();
+  std::thread thread_;
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::vector<uint8_t> piece_;
+  int size_ = 0;
+  bool busy_ = false, stop_ = false;
+  std::atomic<float> strength_{-1}, ms_{0};
+  std::atomic<bool> npu_{false};
+  std::atomic<long> count_{0};
 };
 
 }  // namespace aidx
