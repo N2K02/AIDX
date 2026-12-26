@@ -37,7 +37,10 @@ jobs:
       - name: Public clips in every format, exact and faster than they play
         run: |  # built with the compiler family the app uses, so the speed means something
           cmake -S core -B build/clang -G Ninja -DCMAKE_CXX_COMPILER=clang++ && cmake --build build/clang
-          python3 core/tests/links.py build/clang/aidx_cli
+          # 1.0-experimental.11 decoded every clip fast enough; on a slow machine it is the yardstick.
+          git fetch -q --depth 1 origin 47a3ed9925878a4bd116ff21e98b4fee11b021b6 && git worktree add -q build/base 47a3ed9925878a4bd116ff21e98b4fee11b021b6
+          cmake -S build/base/core -B build/old -G Ninja -DCMAKE_CXX_COMPILER=clang++ && cmake --build build/old
+          BASELINE=build/old/aidx_cli python3 core/tests/links.py build/clang/aidx_cli
       - name: Screen shader on a software GPU
         run: |
           sudo apt-get install -y -qq libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 libgles-dev libegl-dev

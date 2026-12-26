@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Load the public clips of the app's speed test, compare AIDX byte for byte with FFmpeg and measure the speed.
 Fails when a picture differs or decoding is slower than MARGIN times the video. Rented machines differ a lot in speed, so
-a clip that misses the mark is measured against FFmpeg's plain C code on the same machine before it counts. Usage: links.py aidx_cli [threads]"""
-import os, re, subprocess, sys, tempfile, time, urllib.request
+a clip that misses the mark is timed against BASELINE, an earlier build that reached it, on the same machine. Usage: links.py aidx_cli [threads]"""
+import os, re, subprocess, sys, tempfile, urllib.request
 CLI, THREADS = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else os.cpu_count()
 MARGIN, PICTURES = 1.3, 240
 here = os.path.dirname(os.path.abspath(__file__))
@@ -12,22 +12,15 @@ clips = [(n, re.sub(r"\$(\w+)", lambda m: base[m[1]], u)) for n, u in re.findall
 assert len(clips) >= 8, "the clip list could not be read"
 KIND = {"h264": ("h264", "h264", ["-bsf:v", "h264_mp4toannexb"]), "hevc": ("hevc", "hevc", ["-bsf:v", "hevc_mp4toannexb"]), "vp9": ("vp9", "ivf", []), "av1": ("av1", "ivf", [])}
 
-# One thread of AIDX on a clip, compared with one thread of FFmpeg without vector code on yardstick(): measured 2026-12.
-SHARE = {"AV1 1080p, heavy": 0.5}
-def yardstick(t):
-    """Pictures a second of FFmpeg's plain C code on a made-up clip: how fast this machine is."""
-    f = f"{t}/yard.h264"
-    if not os.path.exists(f): run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25,noise=alls=10:allf=t:all_seed=1", "-frames:v", "100", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "24", "-threads", "1", f)
-    best = 1e9
-    for _ in range(3):
-        a = time.perf_counter(); run("ffmpeg", "-v", "error", "-cpuflags", "0", "-threads", "1", "-i", f, "-f", "null", "-"); best = min(best, time.perf_counter() - a)
-    return 100 / best
-def keeps_up(name, cli, f, t):
-    """On a slow machine: no more than a quarter slower than AIDX was against the same yardstick."""
-    if name not in SHARE: return False
-    one = max(float(re.search(r"fps=([\d.]+)", run(CLI, cli, f, "-t", "1"))[1]) for _ in range(3))
-    share = one / yardstick(t); print(f"     {name}: one thread {one:.1f} a second, {share:.3f} of the yardstick, expected {SHARE[name]:.3f}")
-    return share >= SHARE[name] * .75
+def fps_of(cli, kind, f): return float(re.search(r"fps=([\d.]+)", run(cli, kind, f, "-t", str(THREADS)))[1])
+def keeps_up(kind, f):
+    """Slow machine or slow code? Times AIDX and the reference build by turns; more than a tenth slower counts."""
+    old = os.environ.get("BASELINE")
+    if not old: return False
+    pairs = [(fps_of(CLI, kind, f), fps_of(old, kind, f)) for _ in range(5)]
+    now, before = (max(x) for x in zip(*pairs))
+    print(f"     slow machine? now {now:.1f}, reference build {before:.1f} a second")
+    return now >= before * .9
 
 def run(*a, **k): return subprocess.run(a, check=True, capture_output=True, text=True, **k).stdout
 bad = loaded = 0
@@ -56,8 +49,7 @@ with tempfile.TemporaryDirectory() as t:
         got = [l.split(",")[-1].strip() for l in open(f"{t}/got") if l[0] != "#"]
         speed = max(float(re.search(r"fps=([\d.]+)", run(CLI, cli, f, "-t", str(THREADS)))[1]) for _ in range(3))
         exact = got == want and len(got) > 0 and "corrupt=0" in r.stdout
-        steady = keeps_up(name, cli, f, t)
-        ok = exact and (speed >= fps * MARGIN or steady); bad += not ok
+        ok = exact and (speed >= fps * MARGIN or keeps_up(cli, f)); bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {w}x{h}, {len(got)} of {len(want)} pictures {'exact' if exact else 'DIFFERENT'}, {speed:.0f} a second with {THREADS} threads, needs {fps:.0f}", flush=True)
 print(f"{loaded} of {len(clips)} clips loaded, failures: {bad}")
 if not loaded: print("::warning::No clip could be loaded, nothing was proven")
