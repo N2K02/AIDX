@@ -1,5 +1,6 @@
 // Row-parallel "wavefront" scheduler. Row y may process column x only after row y-1 is past x+1.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -11,17 +12,20 @@ namespace aidx {
 
 class Workers {
  public:
-  explicit Workers(int n) {
-    for (int i = 1; i < n; i++) threads_.emplace_back([this] { loop(); });
+  explicit Workers(int n) : active_(n) {
+    for (int i = 1; i < n; i++) threads_.emplace_back([this, i] { loop(i); });
   }
   ~Workers() {
     { std::lock_guard<std::mutex> l(m_); stop_ = true; }
     cv_.notify_all();
     for (auto& t : threads_) t.join();
   }
+  // How many workers may help from the next picture on. The rest stay asleep on their cores.
+  void setActive(int n) { active_ = n; }
   // fn(x, y) for each cell. One caller at a time.
   void wavefront(int w, int h, const std::function<void(int, int)>& fn) {
-    if (threads_.empty()) {
+    const int helpers = std::min((int)threads_.size(), std::max(0, active_.load() - 1));
+    if (!helpers) {
       for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) fn(x, y);
       return;
     }
@@ -29,7 +33,7 @@ class Workers {
     for (int y = 0; y < h; y++) progress_[y].store(0, std::memory_order_relaxed);
     {
       std::lock_guard<std::mutex> l(m_);
-      w_ = w; h_ = h; fn_ = &fn; row_ = 0; busy_ = (int)threads_.size(); gen_++;
+      w_ = w; h_ = h; fn_ = &fn; row_ = 0; busy_ = helpers; helpers_ = helpers; gen_++;
     }
     cv_.notify_all();
     run();
@@ -74,12 +78,12 @@ class Workers {
     bed.sleepers--;
     return progress_[row].load();
   }
-  void loop() {
+  void loop(int index) {
     uint64_t seen = 0;
     for (;;) {
       {
         std::unique_lock<std::mutex> l(m_);
-        cv_.wait(l, [&] { return stop_ || gen_ != seen; });
+        cv_.wait(l, [&] { return stop_ || (gen_ != seen && index <= helpers_); });
         if (stop_) return;
         seen = gen_;
       }
@@ -96,7 +100,8 @@ class Workers {
   Bed beds_[16];
   std::atomic<int> row_{0};
   const std::function<void(int, int)>* fn_ = nullptr;
-  int w_ = 0, h_ = 0, busy_ = 0;
+  std::atomic<int> active_;
+  int w_ = 0, h_ = 0, busy_ = 0, helpers_ = 0;
   uint64_t gen_ = 0;
   bool stop_ = false;
 };

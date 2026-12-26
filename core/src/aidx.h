@@ -33,6 +33,7 @@ class VideoDecoder {
   virtual bool next(Frame* out) = 0;
   virtual void drain() = 0;  // end of stream: release every delayed frame
   virtual void flush() = 0;  // seek: drop everything
+  virtual void setThreads(int) {}  // may be called between pictures
   virtual const std::string& error() const = 0;
 };
 

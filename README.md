@@ -6,7 +6,9 @@ An Android video player with its **own video decoders**, written from scratch in
 | --- | --- |
 | CPU | Reads the bitstream while a second stage rebuilds the previous picture, with its rows spread over several cores |
 | GPU | Colour conversion, high-quality scaling, sharpening (OpenGL ES 3) |
-| NPU | Sharpening through AIDX's own small NNAPI runtime, used only while it keeps up with the video |
+| NPU | Sharpening through AIDX's own small NNAPI runtime, on its own thread beside the decoder |
+
+A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause. Decoder threads are added and removed the same way. **Settings > Processors** lists the latest decisions with their reasons.
 
 ## What AIDX decodes itself
 
@@ -16,6 +18,14 @@ An Android video player with its **own video decoders**, written from scratch in
 Everything else (HEVC, VP9, AV1, interlaced, 10-bit, DRM) plays through Android's decoder. If AIDX meets a stream it cannot handle, or drops too many frames, playback moves to Android's decoder at the same position. The live figures over the video always name the decoder and processors really in use.
 
 AIDX's decoder runs on the CPU, so it uses more battery than the phone's video chip. Choose **Settings > Decoder > Android first** for long viewing.
+
+## What makes it different
+
+- **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip
+- **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
+- **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
+- **Automatic colour correction**, colour presets and help for colour-weak eyes
+- **What did they say?** goes back to the start of the last line and shows it
 
 ## Player
 

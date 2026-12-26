@@ -1,217 +1,401 @@
 package com.aidx.app
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import android.graphics.Bitmap
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aidx.engine.EnhanceStage
 import com.aidx.engine.PictureLook
+import com.aidx.engine.SpokenLine
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
-/** Everything the overlay shows. The activity writes it, Compose reads it. */
+internal data class TrackChoice(val label: String, val group: Int, val track: Int, val selected: Boolean)
+internal enum class Panel { NONE, MORE, QUEUE }
+
+/** Everything the player screen shows. The activity writes it, Compose reads it. */
 internal class PlayerUi {
     var title by mutableStateOf("")
     var controls by mutableStateOf(true)
+    var touches by mutableIntStateOf(0)
     var locked by mutableStateOf(false)
     var pip by mutableStateOf(false)
+    var panel by mutableStateOf(Panel.NONE)
+    var moreTab by mutableIntStateOf(0)
     var hint by mutableStateOf("")
+    var flash by mutableIntStateOf(0)          // sign: side, changes on every double tap
+    var level by mutableStateOf<Pair<DragKind, Float>?>(null)
+
+    var playing by mutableStateOf(false)
+    var buffering by mutableStateOf(false)
+    var positionMs by mutableLongStateOf(0)
+    var durationMs by mutableLongStateOf(0)
+    var bufferedMs by mutableLongStateOf(0)
+    var scrubMs by mutableStateOf<Long?>(null)
+    var preview by mutableStateOf<Bitmap?>(null)
+    var queue by mutableStateOf(emptyList<RecentVideo>())
+    var index by mutableIntStateOf(0)
+
+    var aidx by mutableStateOf(false)
+    var stage by mutableStateOf(EnhanceStage.NONE)
+    var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")
-    var sheet by mutableStateOf(false)
+
     var aspect by mutableStateOf(Aspect.FIT)
     var speed by mutableFloatStateOf(1f)
     var repeatOne by mutableStateOf(false)
     var abLabel by mutableStateOf("Off")
     var sleepLeft by mutableStateOf<Int?>(null)
     var stopAtEnd by mutableStateOf(false)
+    var finishText by mutableStateOf("")
+    var batteryText by mutableStateOf("")
+    var bookmarks by mutableStateOf(emptyList<Long>())
+
+    var audioTracks by mutableStateOf(emptyList<TrackChoice>())
+    var textTracks by mutableStateOf(emptyList<TrackChoice>())
     var presets by mutableStateOf(emptyList<String>())
     var preset by mutableIntStateOf(-1)
     var canBoost by mutableStateOf(false)
     var boost by mutableIntStateOf(0)
-    var subtitlePercent by mutableIntStateOf(100)
     var audioDelay by mutableIntStateOf(0)
+
+    var subtitlePercent by mutableIntStateOf(100)
     var subtitleDelay by mutableIntStateOf(0)
+    var speechCapable by mutableStateOf(false)
+    var speechOn by mutableStateOf(false)
+    var translate by mutableStateOf(false)
+    var model by mutableStateOf(SpeechModel.BALANCED)
+    var modelsReady by mutableStateOf(emptySet<SpeechModel>())
+    var download by mutableStateOf<Int?>(null)
+    var speechNote by mutableStateOf("")
+    var spoken by mutableStateOf("")
+    var found by mutableStateOf(emptyList<SpokenLine>())
+
     var look by mutableStateOf(PictureLook())
-    var bookmarks by mutableStateOf(emptyList<Long>())
     var castDevices by mutableStateOf(emptyList<CastDevice>())
     var castNote by mutableStateOf("")
     var casting by mutableStateOf(false)
+
+    fun touch() { controls = true; touches++ }
 }
 
 internal interface PlayerActions {
     fun close()
+    fun playPause()
+    fun skip(forward: Boolean)
+    fun next()
+    fun previous()
+    fun playItem(index: Int)
+    fun scrub(ms: Long?)
+    fun seek(ms: Long)
     fun enterPip()
     fun lock(on: Boolean)
+    fun rotate()
+    fun stats(on: Boolean)
     fun aspect(next: Aspect)
     fun speed(value: Float)
     fun repeatOne(on: Boolean)
     fun pressAb()
     fun sleep(minutes: Int)
     fun stopAtEnd(on: Boolean)
-    fun preset(index: Int)
-    fun boost(percent: Int)
-    fun subtitlePercent(percent: Int)
-    fun audioDelay(ms: Int)
-    fun subtitleDelay(ms: Int)
-    fun look(value: PictureLook)
-    fun jump(ms: Long)
+    fun finishAt(hour: Int, minute: Int)
+    fun cancelFinish()
     fun bookmark()
     fun removeBookmark(ms: Long)
+    fun audioTrack(choice: TrackChoice)
+    fun preset(index: Int)
+    fun boost(percent: Int)
+    fun audioDelay(ms: Int)
+    fun textTrack(choice: TrackChoice?)
+    fun addSubtitle()
+    fun subtitlePercent(percent: Int)
+    fun subtitleDelay(ms: Int)
+    fun speech(on: Boolean)
+    fun translate(on: Boolean)
+    fun model(model: SpeechModel)
+    fun downloadModel()
+    fun exportSpoken()
+    fun findSpoken(words: String)
+    fun recall()
+    fun look(value: PictureLook)
+    fun screenshot()
     fun findDevices()
     fun cast(device: CastDevice)
     fun stopCast()
-    fun addSubtitle()
-    fun screenshot()
-    fun rotate()
 }
 
 @Composable
 internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) {
-    if (ui.pip) return
-    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (ui.locked) {
-            if (ui.controls) FilledTonalButton(onClick = { actions.lock(false) }, modifier = Modifier.align(Alignment.TopCenter).padding(12.dp)) {
-                Icon(Icons.Rounded.LockOpen, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Unlock")
-            }
-        } else if (ui.controls) {
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = actions::close) { Icon(Icons.Rounded.ArrowBack, "Back") }
-                    Text(ui.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = actions::rotate) { Icon(Icons.Rounded.ScreenRotation, "Rotate") }
-                    IconButton(onClick = { actions.lock(true) }) { Icon(Icons.Rounded.Lock, "Lock controls") }
-                    if (canPip) IconButton(onClick = actions::enterPip) { Icon(Icons.Rounded.PictureInPictureAlt, "Picture in picture") }
-                    IconButton(onClick = { ui.sheet = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                }
-            }
-        }
-        if (ui.stats.isNotEmpty()) Text(
-            ui.stats, color = Color.White, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 60.dp)
-                .background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(8.dp),
-        )
-        if (ui.hint.isNotEmpty()) Text(
-            ui.hint, color = Color.White, style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(16.dp)).padding(16.dp),
-        )
+    if (ui.pip) { Spoken(ui, Modifier, 14f); return }
+    LaunchedEffect(ui.controls, ui.touches, ui.playing, ui.scrubMs, ui.panel) {
+        if (ui.controls && ui.playing && ui.scrubMs == null && ui.panel == Panel.NONE) { delay(3500); ui.controls = false }
     }
-    if (ui.sheet) MoreSheet(ui, actions)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MoreSheet(ui: PlayerUi, actions: PlayerActions) {
-    ModalBottomSheet(onDismissRequest = { ui.sheet = false }) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Speed %.2f×".format(ui.speed), style = MaterialTheme.typography.titleMedium)
-            Slider(ui.speed, { actions.speed(Math.round(it * 20) / 20f) }, valueRange = 0.25f..4f)
-            Chips("Picture", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }
-            val times = listOf(0, 15, 30, 45, 60)
-            Chips(
-                "Sleep timer" + (ui.sleepLeft?.let { " · $it min left" } ?: ""),
-                times.map { if (it == 0) "Off" else "$it min" } + "End of video",
-                if (ui.stopAtEnd) times.size else if (ui.sleepLeft == null) 0 else -1,
-            ) { if (it == times.size) actions.stopAtEnd(true) else { actions.stopAtEnd(false); actions.sleep(times[it]) } }
-            if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
-            if (ui.canBoost) {
-                Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
-                Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
+    val visible = ui.controls && !ui.locked
+    val shade by animateFloatAsState(if (visible) 1f else 0f, label = "shade")
+    Box(Modifier.fillMaxSize().drawBehindShade(shade)) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Spoken(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = if (visible) 132.dp else 28.dp), 20f)
+            SkipFlash(ui.flash)
+            ui.level?.let { (kind, value) -> LevelPill(kind, value, Modifier.align(if (kind == DragKind.VOLUME) Alignment.CenterStart else Alignment.CenterEnd)) }
+            AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) { TopRow(ui, canPip, actions) }
+            AnimatedVisibility(visible, Modifier.align(Alignment.Center), enter = fadeIn() + scaleIn(initialScale = 0.85f), exit = fadeOut() + scaleOut(targetScale = 0.85f)) { Transport(ui, actions) }
+            AnimatedVisibility(visible, Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomArea(ui, actions) }
+            AnimatedVisibility(ui.locked && ui.controls, Modifier.align(Alignment.TopCenter).padding(16.dp), enter = fadeIn(), exit = fadeOut()) {
+                LaunchedEffect(ui.touches) { delay(2500); if (ui.locked) ui.controls = false }
+                FilledTonalButton(onClick = { actions.lock(false) }) { Icon(Icons.Rounded.LockOpen, null); Spacer(Modifier.width(8.dp)); Text("Unlock") }
             }
-            Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
-            Stepper("Subtitle delay", ui.subtitleDelay, actions::subtitleDelay)
-            Jump(actions::jump)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Bookmarks", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = actions::bookmark) { Text("Add here") }
-            }
-            if (ui.bookmarks.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ui.bookmarks.forEach { at ->
-                    InputChip(
-                        selected = false, onClick = { actions.jump(at) }, label = { Text(TimeText.clock(at)) },
-                        trailingIcon = { IconButton(onClick = { actions.removeBookmark(at) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Rounded.Close, "Remove ${TimeText.clock(at)}") } },
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Cast to TV", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = if (ui.casting) actions::stopCast else actions::findDevices) { Text(if (ui.casting) "Stop casting" else "Find devices") }
-            }
-            if (!ui.casting) {
-                if (ui.castNote.isNotEmpty()) Text(ui.castNote, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (ui.castDevices.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ui.castDevices.forEach { d -> OutlinedButton(onClick = { actions.cast(d) }) { Text(d.name) } }
-                }
-            }
-            LookControls(ui.look, actions::look)
-            val sizes = listOf(75, 100, 130, 170)
-            Chips("Subtitle size", listOf("Small", "Normal", "Large", "Largest"), sizes.indexOf(ui.subtitlePercent)) { actions.subtitlePercent(sizes[it]) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Repeat this video", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Switch(ui.repeatOne, actions::repeatOne)
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
-                OutlinedButton(onClick = { ui.sheet = false; actions.addSubtitle() }) { Text("Add subtitle file") }
-                OutlinedButton(onClick = { ui.sheet = false; actions.screenshot() }) { Text("Save picture") }
+            if (ui.showStats && ui.stats.isNotEmpty()) Text(
+                ui.stats, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 68.dp).background(Color(0xAA000000), RoundedCornerShape(12.dp)).padding(10.dp),
+            )
+            AnimatedVisibility(ui.hint.isNotEmpty(), Modifier.align(Alignment.TopCenter).padding(top = 72.dp), enter = fadeIn(), exit = fadeOut()) {
+                Text(ui.hint, color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.background(Color(0xAA000000), CircleShape).padding(horizontal = 18.dp, vertical = 10.dp))
             }
         }
     }
+    when (ui.panel) {
+        Panel.MORE -> MoreSheet(ui, actions)
+        Panel.QUEUE -> QueueSheet(ui, actions)
+        Panel.NONE -> Unit
+    }
+}
+
+
+
+private fun Modifier.drawBehindShade(alpha: Float) = if (alpha == 0f) this else background(
+    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f * alpha), 0.3f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f * alpha)),
+)
+
+@Composable
+private fun Spoken(ui: PlayerUi, modifier: Modifier, size: Float) {
+    if (ui.spoken.isEmpty()) return
+    Text(
+        ui.spoken, modifier.padding(horizontal = 24.dp).background(Color(0x88000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+        color = Color.White, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium,
+        style = TextStyle(fontSize = (size * ui.subtitlePercent / 100).sp, lineHeight = (size * 1.3f * ui.subtitlePercent / 100).sp, shadow = Shadow(Color.Black, Offset(0f, 2f), 6f)),
+    )
 }
 
 @Composable
-private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
+private fun Tool(icon: ImageVector, name: String, on: Boolean = false, click: () -> Unit) = IconButton(
+    onClick = click,
+    colors = IconButtonDefaults.iconButtonColors(contentColor = if (on) MaterialTheme.colorScheme.primaryContainer else Color.White),
+) { Icon(icon, name) }
+
+@Composable
+private fun TopRow(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) = Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Back", click = actions::close)
+    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+        Text(ui.title, Modifier.basicMarquee(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+        ProcessorBadge(ui)
+    }
+    Tool(Icons.Rounded.Analytics, if (ui.showStats) "Hide live figures" else "Show live figures", ui.showStats) { ui.touch(); actions.stats(!ui.showStats) }
+    if (canPip) Tool(Icons.Rounded.PictureInPictureAlt, "Picture in picture", click = actions::enterPip)
+    if (ui.queue.size > 1) Tool(Icons.Rounded.PlaylistPlay, "Up next") { ui.panel = Panel.QUEUE }
+    Tool(Icons.Rounded.Tune, "All options") { ui.panel = Panel.MORE }
+}
+
+/** Shows which processors are working right now; the colours change the moment work moves. */
+@Composable
+private fun ProcessorBadge(ui: PlayerUi) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (ui.casting) { Text("Playing on TV", color = Color(0xFFB3E5FC), style = MaterialTheme.typography.labelSmall); return@Row }
+    if (!ui.aidx) { Text("Video chip", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelSmall); return@Row }
+    Chip("CPU", true, Color(0xFF4FC3F7))
+    Chip("GPU", true, Color(0xFF81C784))
+    Chip("NPU", ui.stage == EnhanceStage.NPU, Color(0xFFFFB74D))
+}
+
+@Composable
+private fun Chip(name: String, on: Boolean, colour: Color) {
+    val back by animateColorAsState(if (on) colour else Color(0x33FFFFFF), label = name)
+    Text(name, color = if (on) Color.Black else Color(0x99FFFFFF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.background(back, CircleShape).padding(horizontal = 7.dp, vertical = 1.dp))
+}
+
+@Composable
+private fun Transport(ui: PlayerUi, actions: PlayerActions) {
+    val haptics = LocalHapticFeedback.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipPrevious, "Previous video") { ui.touch(); actions.previous() }
+        Tool(Icons.Rounded.Replay10, "Back 10 seconds") { ui.touch(); actions.skip(false) }
+        // Round while paused, squarer while playing.
+        val corner by animateIntAsState(if (ui.playing) 30 else 50, spring(Spring.DampingRatioMediumBouncy), label = "corner")
+        val width by animateDpAsState(if (ui.playing) 92.dp else 80.dp, spring(Spring.DampingRatioMediumBouncy), label = "width")
+        Surface(
+            onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); ui.touch(); actions.playPause() },
+            shape = RoundedCornerShape(corner), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(width, 80.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (ui.buffering) CircularProgressIndicator(Modifier.size(36.dp), color = LocalContentColor.current)
+                else Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", Modifier.size(44.dp))
+            }
+        }
+        Tool(Icons.Rounded.Forward10, "Forward 10 seconds") { ui.touch(); actions.skip(true) }
+        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipNext, "Next video") { ui.touch(); actions.next() }
     }
 }
 
 @Composable
-private fun Stepper(title: String, ms: Int, change: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Text("$title  $ms ms", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-    IconButton(onClick = { change((ms - 50).coerceAtLeast(-5000)) }) { Icon(Icons.Rounded.Remove, "$title earlier") }
-    IconButton(onClick = { change((ms + 50).coerceAtMost(5000)) }) { Icon(Icons.Rounded.Add, "$title later") }
-    TextButton(enabled = ms != 0, onClick = { change(0) }) { Text("Reset") }
-}
-
-@Composable
-private fun Jump(go: (Long) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    val at = TimeInput.parse(text)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Jump to time") }, placeholder = { Text("1:02:03") })
-        Button(enabled = at != null, onClick = { at?.let(go) }) { Text("Go") }
-    }
-}
-
-@Composable
-private fun LookControls(look: PictureLook, change: (PictureLook) -> Unit) {
+private fun BottomArea(ui: PlayerUi, actions: PlayerActions) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val shown = ui.scrubMs ?: ui.positionMs
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Picture adjustments", style = MaterialTheme.typography.titleMedium)
-            Text("For videos decoded by AIDX", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        TextButton(enabled = look.changed, onClick = { change(PictureLook()) }) { Text("Reset") }
+        Text(TimeText.clock(shown), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.weight(1f))
+        if (ui.batteryText.isNotEmpty() || ui.finishText.isNotEmpty()) Text(
+            listOf(ui.finishText, ui.batteryText).filter { it.isNotEmpty() }.joinToString("  ·  "), color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.weight(1f))
+        Text("-" + TimeText.clock(ui.durationMs - shown), color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
-    LookSlider("Brightness", look.brightness, -0.5f..0.5f) { change(look.copy(brightness = it)) }
-    LookSlider("Contrast", look.contrast, 0f..2f) { change(look.copy(contrast = it)) }
-    LookSlider("Saturation", look.saturation, 0f..3f) { change(look.copy(saturation = it)) }
-    LookSlider("Gamma", look.gamma, 0.3f..3f) { change(look.copy(gamma = it)) }
+    Timeline(ui, actions)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Pill(Icons.Rounded.Lock, "Lock") { actions.lock(true) }
+        Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), ui.speed != 1f) { ui.touch(); actions.speed(if (ui.speed >= 2f) 1f else ui.speed + 0.25f) }
+        Pill(Icons.Rounded.Subtitles, "Subtitles", ui.speechOn || ui.textTracks.any { it.selected }) { ui.panel = Panel.MORE; ui.moreTab = 2 }
+        Pill(Icons.Rounded.Hearing, "What did they say?") { ui.touch(); actions.recall() }
+        Pill(Icons.Rounded.AspectRatio, ui.aspect.label, ui.aspect != Aspect.FIT) { ui.touch(); actions.aspect(ui.aspect.next()) }
+        Pill(Icons.Rounded.ScreenRotation, "Rotate") { ui.touch(); actions.rotate() }
+        Pill(Icons.Rounded.BookmarkAdd, "Bookmark") { ui.touch(); actions.bookmark() }
+        Pill(Icons.Rounded.Cast, if (ui.casting) "Stop casting" else "Cast", ui.casting) { if (ui.casting) actions.stopCast() else { ui.panel = Panel.MORE; ui.moreTab = 4; actions.findDevices() } }
+    }
 }
 
 @Composable
-private fun LookSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) =
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
-        Slider(value, change, Modifier.weight(1f), valueRange = range)
+private fun Pill(icon: ImageVector, label: String, on: Boolean = false, click: () -> Unit) = Surface(
+    onClick = click, shape = CircleShape, color = if (on) MaterialTheme.colorScheme.primaryContainer else Color(0x33FFFFFF),
+    contentColor = if (on) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+) {
+    Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+/** Seek bar: a wave while playing, straight while paused or dragged, with bookmarks and a picture of the target. */
+@Composable
+private fun Timeline(ui: PlayerUi, actions: PlayerActions) {
+    val haptics = LocalHapticFeedback.current
+    val duration = ui.durationMs.coerceAtLeast(1)
+    val current by rememberUpdatedState(duration)
+    val fraction = ((ui.scrubMs ?: ui.positionMs).toFloat() / duration).coerceIn(0f, 1f)
+    var width by remember { mutableIntStateOf(0) }
+    val wave by animateFloatAsState(if (ui.playing && ui.scrubMs == null) 1f else 0f, tween(400), label = "wave")
+    val phase by rememberInfiniteTransition(label = "phase").animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "phase")
+    val thumb by animateDpAsState(if (ui.scrubMs != null) 12.dp else 8.dp, label = "thumb")
+    val played = MaterialTheme.colorScheme.primaryContainer
+    Box(Modifier.fillMaxWidth()) {
+        ui.scrubMs?.let {
+            val density = LocalDensity.current
+            val card = with(density) { 176.dp.toPx() }
+            Column(
+                Modifier.offset { IntOffset((fraction * width - card / 2).coerceIn(0f, (width - card).coerceAtLeast(0f)).toInt(), -with(density) { 128.dp.roundToPx() }) }
+                    .width(176.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xDD111111)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ui.preview?.let { p -> Image(p.asImageBitmap(), null, Modifier.fillMaxWidth().height(99.dp), contentScale = ContentScale.Crop) }
+                Text(TimeText.clock(it), color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(4.dp))
+            }
+        }
+        Canvas(
+            Modifier.fillMaxWidth().height(40.dp).onSizeChanged { width = it.width }
+                .semantics {
+                    contentDescription = "Position"
+                    stateDescription = TimeText.clock(ui.positionMs)
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress { v -> actions.seek((v * current).toLong()); true }
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        fun at(x: Float) = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f).let { (it * current).toLong() }
+                        down.consume()
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        var target = at(down.position.x)
+                        actions.scrub(target)
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            target = at(change.position.x)
+                            actions.scrub(target)
+                        }
+                        actions.scrub(null)
+                        actions.seek(target)
+                    }
+                },
+        ) {
+            val y = size.height / 2
+            val x = fraction * size.width
+            val line = 5.dp.toPx()
+            drawLine(Color(0x44FFFFFF), Offset(x, y), Offset(size.width, y), line, StrokeCap.Round)
+            val ready = (ui.bufferedMs.toFloat() / duration).coerceIn(fraction, 1f) * size.width
+            if (ready > x) drawLine(Color(0x66FFFFFF), Offset(x, y), Offset(ready, y), line, StrokeCap.Round)
+            if (x > 0) {
+                val high = 4.dp.toPx() * wave
+                val long = 28.dp.toPx()
+                val path = Path().apply {
+                    moveTo(0f, y + high * sin(phase))
+                    var at = 0f
+                    while (at < x) { at = (at + 4f).coerceAtMost(x); lineTo(at, y + high * sin(phase + at / long * 2 * PI.toFloat())) }
+                }
+                drawPath(path, played, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            ui.bookmarks.forEach { drawCircle(Color(0xFFFFB74D), 4.dp.toPx(), Offset(it.toFloat() / duration * size.width, y)) }
+            drawCircle(Color.White, thumb.toPx(), Offset(x, y))
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.SkipFlash(flash: Int) {
+    if (flash == 0) return
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(flash) { alpha.snapTo(0.35f); alpha.animateTo(0f, tween(600)) }
+    if (alpha.value == 0f) return
+    val left = flash < 0
+    Box(
+        Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.33f)
+            .background(Color.White.copy(alpha = alpha.value), if (left) RoundedCornerShape(topEndPercent = 100, bottomEndPercent = 100) else RoundedCornerShape(topStartPercent = 100, bottomStartPercent = 100)),
+        contentAlignment = Alignment.Center,
+    ) { Icon(if (left) Icons.Rounded.FastRewind else Icons.Rounded.FastForward, null, Modifier.size(40.dp), tint = Color.White) }
+}
+
+@Composable
+private fun LevelPill(kind: DragKind, value: Float, modifier: Modifier) = Column(modifier.padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Icon(if (kind == DragKind.VOLUME) Icons.Rounded.GraphicEq else Icons.Rounded.BrightnessMedium, null, tint = Color.White)
+    Box(Modifier.size(12.dp, 140.dp).clip(CircleShape).background(Color(0x55FFFFFF)), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(value.coerceIn(0f, 1f)).background(MaterialTheme.colorScheme.primaryContainer))
+    }
+    Text("${(value * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.labelMedium)
+}

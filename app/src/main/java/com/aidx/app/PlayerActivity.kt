@@ -20,13 +20,14 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.PixelCopy
 import android.view.SurfaceView
-import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -45,18 +46,20 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
 import com.aidx.engine.DecoderOrder
 import com.aidx.engine.EngineStats
 import com.aidx.engine.PictureLook
+import com.aidx.engine.SpeechEngine
 import com.aidx.engine.Tuning
 import com.aidx.engine.FallbackPolicy
 import kotlinx.coroutines.Dispatchers
@@ -88,13 +91,30 @@ class PlayerActivity : ComponentActivity() {
     private var lengthMs = 0L
     private var playWhenReady = true
     private var ticks = 0
+    private var restart: Runnable? = null
     private val tuning = Tuning()
     private lateinit var marks: Marks
     private var cast: CastControl? = null
+    private val clock = Handler(Looper.getMainLooper())
+    private val battery = BatteryPlanner()
+    private var finishAtMs: Long? = null
+    private var speedBeforeFinish = 1f
+    private var speech: AutoSubtitles? = null
+    private lateinit var models: SpeechModels
+    private var recallUntilMs = 0L
+    private var preview: FramePreview? = null
+    private var ambient: Ambient? = null
     private var onNetworkAllowed: (() -> Unit)? = null
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
     private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attachSubtitle(uri) }
+    private val saveSrt = registerForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
+        val text = speech?.track?.toSrt()
+        if (uri != null && text != null) lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray()) } }.isSuccess }
+            toast(if (ok) R.string.subtitles_saved else R.string.subtitles_failed)
+        }
+    }
     private val askNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onNetworkAllowed?.invoke() else ui.castNote = getString(R.string.network_blocked)
         onNetworkAllowed = null
@@ -108,8 +128,7 @@ class PlayerActivity : ComponentActivity() {
         audio = getSystemService(AudioManager::class.java)
         view = GestureVideoView(this, touch).apply {
             setBackgroundColor(Color.BLACK)
-            setShowSubtitleButton(true)
-            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { ui.controls = it == View.VISIBLE })
+            useController = false // AIDX draws its own controls
         }
         setContentView(FrameLayout(this).apply {
             addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -121,8 +140,17 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.controls = true else finish() }
+        onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
+        models = SpeechModels(this)
         ui.preset = settings.preset
+        ui.showStats = settings.showStats
+        ui.speechCapable = SpeechEngine.available
+        ui.translate = settings.translate
+        ui.model = settings.model
+        ui.modelsReady = SpeechModel.entries.filter(models::ready).toSet()
+        ui.speechOn = ui.speechCapable && settings.speech && settings.model in ui.modelsReady
+        EngineStats.listener = { AppLog.add("pipeline", it) }
+        ambient = Ambient(view)
         actions.subtitlePercent(settings.subtitlePercent)
         open(intent)
         lifecycleScope.launch { while (isActive) { tick(); delay(250) } }
@@ -148,14 +176,27 @@ class PlayerActivity : ComponentActivity() {
         index = waiting?.second ?: 0
         positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
         playWhenReady = true
-        ui.title = queue[index].title
-        ui.bookmarks = marks.bookmarks(uri)
+        ui.queue = queue
+        showItem(queue[index])
+        ui.touch()
+    }
+
+    private fun showItem(v: RecentVideo) {
+        ui.title = v.title
+        ui.index = index
+        ui.bookmarks = marks.bookmarks(v.uri)
+        ui.positionMs = positionMs
+        ui.durationMs = 0
+        preview?.close()
+        preview = FramePreview(RoutingDataSource.Factory(this), v.uri) { ui.preview = it }
+        restartSpeech()
     }
 
     // ---- Lifecycle
     override fun onStart() {
         super.onStart()
         val p = player
+        if (speech == null && ui.speechOn) restartSpeech()
         if (cast?.active == true) return
         if (p != null) showVideo(p, true) else if (!isFinishing) start()
     }
@@ -163,11 +204,15 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
-        if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else stop()
+        if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
         super.onStop()
     }
 
     override fun onDestroy() {
+        speech?.stop(); speech = null
+        preview?.close(); preview = null
+        EngineStats.listener = null
+        clock.removeCallbacksAndMessages(null)
         endCast()
         stop()
         super.onDestroy()
@@ -212,9 +257,6 @@ class PlayerActivity : ComponentActivity() {
             }
         })
         view.player = p
-        val several = queue.size > 1
-        view.setShowNextButton(several)
-        view.setShowPreviousButton(several)
         p.setMediaItems(queue.map(::item), index, positionMs)
         p.repeatMode = if (ui.repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.pauseAtEndOfMediaItems = ui.stopAtEnd || !settings.autoNext
@@ -251,14 +293,42 @@ class PlayerActivity : ComponentActivity() {
             save(old.mediaItemIndex, old.positionMs, lengthMs)
             index = new.mediaItemIndex
             lengthMs = 0
-            ui.title = queue.getOrNull(index)?.title.orEmpty()
-            ui.bookmarks = queue.getOrNull(index)?.let { marks.bookmarks(it.uri) }.orEmpty()
+            positionMs = 0
+            queue.getOrNull(index)?.let(::showItem)
             ab.clear(); ui.abLabel = ab.label
             policy.reset()
         }
 
-        override fun onIsPlayingChanged(isPlaying: Boolean) = updatePip()
+        override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; updatePip() }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            ui.buffering = playbackState == Player.STATE_BUFFERING
+            if (playbackState == Player.STATE_ENDED) ui.touch()
+        }
+        override fun onTracksChanged(tracks: Tracks) {
+            ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
+            ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
+        }
         override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
+    }
+
+    private fun choices(tracks: Tracks, type: Int): List<TrackChoice> {
+        val list = ArrayList<TrackChoice>()
+        tracks.groups.forEachIndexed { g, group ->
+            if (group.type == type) for (t in 0 until group.length) if (group.isTrackSupported(t)) {
+                val f = group.getTrackFormat(t)
+                val label = if (type == C.TRACK_TYPE_AUDIO) TrackText.audio(f.language, f.label, f.channelCount, list.size) else TrackText.text(f.language, f.label, list.size)
+                list += TrackChoice(label, g, t, group.isTrackSelected(t))
+            }
+        }
+        return list
+    }
+
+    private fun choose(type: Int, c: TrackChoice?) {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, c == null)
+        val group = c?.let { p.currentTracks.groups.getOrNull(it.group) }
+        if (group != null) b.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, c.track))
+        p.trackSelectionParameters = b.build()
     }
 
     private fun save(at: Int, position: Long, length: Long) {
@@ -299,25 +369,93 @@ class PlayerActivity : ComponentActivity() {
         start()
     }
 
+    // ---- Four times a second
     private fun tick() {
+        val shownPlayer = view.player ?: return
+        if (ui.scrubMs == null) ui.positionMs = shownPlayer.currentPosition
+        ui.durationMs = shownPlayer.duration.takeIf { it != C.TIME_UNSET } ?: 0
+        ui.bufferedMs = shownPlayer.bufferedPosition
         val p = player ?: return
-        if (cast?.active == true) { ui.stats = ""; return }
+        if (cast?.active == true) { ui.playing = shownPlayer.isPlaying; return }
         val now = SystemClock.elapsedRealtime()
-        ab.jump(p.currentPosition)?.let { if (p.isPlaying) p.seekTo(it) }
+        val at = p.currentPosition
+        ab.jump(at)?.let { if (p.isPlaying) p.seekTo(it) }
         if (sleep.fired(now)) p.pause()
-        if (ticks++ % 4 != 0) return
+        showSpoken(at, now)
+        ticks++
+        if (ticks % 2 == 0) keepFinishTime(p, at)
+        if (ticks % 4 != 0) return
+
         if (p.duration != C.TIME_UNSET) lengthMs = p.duration
         ui.sleepLeft = sleep.minutesLeft(now)
+        tuning.thermal = if (Build.VERSION.SDK_INT >= 29) getSystemService(PowerManager::class.java).currentThermalStatus else 0
         val counters = p.videoDecoderCounters?.apply { ensureUpdated() }
         val shown = counters?.renderedOutputBufferCount ?: 0
         val dropped = counters?.droppedBufferCount ?: 0
-        val aidx = decoder == "AIDX"
-        ui.stats = if (!settings.showStats || counters == null) "" else PlaybackText.stats(aidx, decoder, EngineStats.threads, EngineStats.decodeMs,
-            EngineStats.stage, EngineStats.npuMs, EngineStats.npuNote, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames)
-        if (ticks % 40 == 1 && p.isPlaying) AppLog.add("stats", ui.stats)
+        ui.aidx = decoder == "AIDX"
+        ui.stage = EngineStats.stage
+        val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.decodeMs, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
+            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames)
+        ui.stats = if (counters == null) "" else figures
+        if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
+        if (ticks % 20 == 0) planBattery(p, now)
+        ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); return }
-        if (aidx && settings.autoSwitch && policy.tooSlow(now, shown.toLong(), dropped.toLong())) switchToAndroid(R.string.switched_slow)
+        if (ui.aidx && settings.autoSwitch && policy.tooSlow(now, shown.toLong(), dropped.toLong())) switchToAndroid(R.string.switched_slow)
+    }
+
+    /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
+    private fun planBattery(p: ExoPlayer, now: Long) {
+        val manager = getSystemService(BatteryManager::class.java)
+        if (!settings.batteryPlan || !p.isPlaying || p.duration == C.TIME_UNSET) return
+        val left = ((p.duration - p.currentPosition) / p.playbackParameters.speed.coerceAtLeast(0.25f)).toLong()
+        // Some phones report discharge as negative, others as positive.
+        val drain = kotlin.math.abs(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE).takeIf { it != 0 && it != Int.MIN_VALUE }
+            ?: manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW).takeIf { it != Int.MIN_VALUE } ?: 0)
+        val changed = battery.update(now, manager.isCharging, manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), drain, left)
+        ui.batteryText = when {
+            battery.hoursLeft == null -> ""
+            battery.step != BatteryPlanner.Step.FULL -> "Saving battery to reach the end"
+            else -> "Battery lasts to the end"
+        }
+        tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
+        if (changed) {
+            EngineStats.event(now, "Battery: ${battery.step.label}")
+            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) switchToAndroid(R.string.switched_battery)
+        }
+    }
+
+    /** Finish by a set time: dialogue keeps its pace, the stretches between are shortened. */
+    private fun keepFinishTime(p: ExoPlayer, at: Long) {
+        val end = finishAtMs ?: return
+        if (p.duration == C.TIME_UNSET || !p.isPlaying) return
+        val heard = speech?.track
+        val plan = FinishPlanner.plan(p.duration - at, end - System.currentTimeMillis(), heard?.dialogueShare())
+        val speed = if (heard?.dialogueShare() != null && heard.speaking(at)) plan.dialogue else plan.gaps
+        val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(end))
+        ui.finishText = if (plan.reachable) "Finishes by $time" else "Too late for $time, going as fast as possible"
+        if (kotlin.math.abs(speed - p.playbackParameters.speed) > 0.03f) p.setPlaybackSpeed(Math.round(speed * 100) / 100f)
+    }
+
+    // ---- Automatic subtitles
+    private fun showSpoken(at: Long, now: Long) {
+        val s = speech
+        s?.positionMs = at
+        s?.durationMs = lengthMs
+        s?.thermal = tuning.thermal
+        ui.speechNote = s?.status.orEmpty()
+        val visible = ui.speechOn && (settings.speech || now < recallUntilMs)
+        ui.spoken = if (s != null && visible) s.track.at(at - tuning.subtitleDelayMs)?.text.orEmpty() else ""
+    }
+
+    private fun restartSpeech() {
+        speech?.stop()
+        speech = null
+        ui.found = emptyList()
+        val v = queue.getOrNull(index) ?: return
+        if (!ui.speechOn || !models.ready(ui.model)) return
+        speech = AutoSubtitles(this, RoutingDataSource.Factory(this), v.uri).also { it.positionMs = positionMs; it.start(models.file(ui.model), ui.translate) }
     }
 
     // ---- Picture in picture
@@ -344,8 +482,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         ui.pip = isInPictureInPictureMode
-        view.useController = !isInPictureInPictureMode && !ui.locked
-        if (isInPictureInPictureMode) ui.sheet = false
+        if (isInPictureInPictureMode) ui.panel = Panel.NONE
         // Closed with the X rather than expanded: stop, even when background sound is on.
         else if (lifecycle.currentState == Lifecycle.State.CREATED) { stop(); finish() }
     }
@@ -364,18 +501,8 @@ class PlayerActivity : ComponentActivity() {
         private var target = 0L
         override val enabled get() = settings.gestures && !ui.locked && player != null && cast?.active != true
 
-        override fun tap() {
-            if (ui.locked) { ui.controls = !ui.controls; return }
-            if (view.isControllerFullyVisible) view.hideController() else view.showController()
-        }
-        override fun doubleTap(side: Int) {
-            val p = player ?: return
-            when (side) {
-                -1 -> { p.seekBack(); hint("-10 s") }
-                1 -> { p.seekForward(); hint("+10 s") }
-                else -> if (p.isPlaying) p.pause() else p.play()
-            }
-        }
+        override fun tap() { if (ui.controls) ui.controls = false else ui.touch() }
+        override fun doubleTap(side: Int) { if (side == 0) actions.playPause() else actions.skip(side > 0) }
         override fun hold(on: Boolean) {
             player?.setPlaybackSpeed(if (on) 2f else ui.speed)
             if (on) hint("2× speed", keep = true) else hint("")
@@ -388,39 +515,47 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         override fun drag(kind: DragKind, dx: Float, dy: Float) {
-            when (kind) {
-                DragKind.SEEK -> {
-                    target = GestureRules.seekTarget(from, dx, view.width, lengthMs)
-                    hint("${TimeText.clock(target)}  (${TimeText.signed(target - from)})", keep = true)
-                }
-                DragKind.BRIGHTNESS -> {
-                    val v = GestureRules.level(level, dy, view.height)
-                    window.attributes = window.attributes.apply { screenBrightness = v.coerceAtLeast(0.01f) }
-                    hint("Brightness ${(v * 100).toInt()}%", keep = true)
-                }
-                DragKind.VOLUME -> {
-                    val v = GestureRules.level(level, dy, view.height)
-                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(v * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
-                    hint("Volume ${(v * 100).toInt()}%", keep = true)
-                }
+            if (kind == DragKind.SEEK) {
+                target = GestureRules.seekTarget(from, dx, view.width, lengthMs)
+                ui.touch()
+                actions.scrub(target)
+                return
             }
+            val v = GestureRules.level(level, dy, view.height)
+            ui.level = kind to v
+            if (kind == DragKind.BRIGHTNESS) window.attributes = window.attributes.apply { screenBrightness = v.coerceAtLeast(0.01f) }
+            else audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(v * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
         }
         override fun dragEnd(kind: DragKind, cancelled: Boolean) {
-            if (kind == DragKind.SEEK && !cancelled) player?.seekTo(target)
-            hint("")
+            ui.level = null
+            if (kind == DragKind.SEEK) { actions.scrub(null); if (!cancelled) actions.seek(target) }
         }
     }
 
     private val actions = object : PlayerActions {
+        private val shown: Player? get() = view.player
         override fun close() = finish()
-        override fun enterPip() = this@PlayerActivity.enterPip()
-        override fun lock(on: Boolean) {
-            ui.locked = on
-            view.useController = !on
-            ui.controls = true
-            if (!on) view.showController()
-            updatePip()
+        override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
+        override fun skip(forward: Boolean) {
+            shown?.let { if (forward) it.seekForward() else it.seekBack() }
+            ui.flash = (kotlin.math.abs(ui.flash) + 1) * if (forward) 1 else -1
         }
+        override fun next() { player?.seekToNextMediaItem() }
+        override fun previous() { player?.seekToPreviousMediaItem() }
+        override fun playItem(index: Int) { player?.seekTo(index, 0); player?.play() }
+        override fun scrub(ms: Long?) { ui.scrubMs = ms; if (ms == null) ui.preview = null else preview?.request(ms) }
+        override fun seek(ms: Long) {
+            val to = if (ui.durationMs > 0) ms.coerceIn(0, ui.durationMs) else ms.coerceAtLeast(0)
+            shown?.seekTo(to)
+            ui.positionMs = to
+        }
+        override fun enterPip() = this@PlayerActivity.enterPip()
+        override fun lock(on: Boolean) { ui.locked = on; ui.touch(); updatePip() }
+        override fun rotate() {
+            val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        override fun stats(on: Boolean) { ui.showStats = on; settings.showStats = on }
         override fun aspect(next: Aspect) {
             ui.aspect = next
             view.resizeMode = when (next) {
@@ -429,7 +564,7 @@ class PlayerActivity : ComponentActivity() {
                 Aspect.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
         }
-        override fun speed(value: Float) { ui.speed = value; player?.setPlaybackSpeed(value) }
+        override fun speed(value: Float) { cancelFinish(); ui.speed = value; player?.setPlaybackSpeed(value) }
         override fun repeatOne(on: Boolean) { ui.repeatOne = on; player?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
         override fun pressAb() { player?.let { ab.press(it.currentPosition) }; ui.abLabel = ab.label }
         override fun sleep(minutes: Int) {
@@ -442,27 +577,87 @@ class PlayerActivity : ComponentActivity() {
             if (on) sleep(0)
             player?.pauseAtEndOfMediaItems = on || !settings.autoNext
         }
+        override fun finishAt(hour: Int, minute: Int) {
+            val zone = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+            finishAtMs = FinishPlanner.nextTime(System.currentTimeMillis() + zone, hour, minute) - zone
+            player?.let { keepFinishTime(it, it.currentPosition) }
+        }
+        override fun cancelFinish() {
+            if (finishAtMs == null) return
+            finishAtMs = null
+            ui.finishText = ""
+            player?.setPlaybackSpeed(ui.speed)
+        }
+        override fun bookmark() {
+            val v = queue.getOrNull(index) ?: return
+            val at = shown?.currentPosition ?: return
+            setMarks(v.uri, MarkRules.add(ui.bookmarks, at))
+            hint("Bookmark at ${TimeText.clock(at)}")
+        }
+        override fun removeBookmark(ms: Long) { queue.getOrNull(index)?.let { setMarks(it.uri, ui.bookmarks - ms) } }
+        private fun setMarks(uri: String, list: List<Long>) { ui.bookmarks = list; marks.setBookmarks(uri, list) }
+
+        override fun audioTrack(choice: TrackChoice) = choose(C.TRACK_TYPE_AUDIO, choice)
         override fun preset(index: Int) { ui.preset = index; settings.preset = index; effects?.preset(index) }
         override fun boost(percent: Int) { ui.boost = percent; effects?.boost(percent) }
+        override fun audioDelay(ms: Int) {
+            ui.audioDelay = ms
+            tuning.audioDelayMs = ms
+            // Restart the clock with the new offset once the user stops tapping.
+            restart?.let(clock::removeCallbacks)
+            restart = Runnable { player?.let { it.seekTo(it.currentPosition) } }.also { clock.postDelayed(it, 400) }
+        }
+
+        override fun textTrack(choice: TrackChoice?) = choose(C.TRACK_TYPE_TEXT, choice)
+        override fun addSubtitle() = pickSubtitle.launch(arrayOf("*/*"))
         override fun subtitlePercent(percent: Int) {
             ui.subtitlePercent = percent
             settings.subtitlePercent = percent
             view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * percent / 100f)
         }
-        override fun audioDelay(ms: Int) {
-            ui.audioDelay = ms
-            tuning.audioDelayMs = ms
-            player?.let { it.seekTo(it.currentPosition) } // restarts the clock with the new offset
-        }
         override fun subtitleDelay(ms: Int) { ui.subtitleDelay = ms; tuning.subtitleDelayMs = ms }
-        override fun look(value: PictureLook) { ui.look = value; tuning.look = value }
-        override fun jump(ms: Long) { (view.player ?: return).seekTo(if (lengthMs > 0) ms.coerceAtMost(lengthMs) else ms) }
-        override fun bookmark() {
-            val v = queue.getOrNull(index) ?: return
-            setMarks(v.uri, MarkRules.add(ui.bookmarks, player?.currentPosition ?: return))
+        override fun speech(on: Boolean) {
+            settings.speech = on
+            if (on && !models.ready(ui.model)) { downloadModel(); return }
+            ui.speechOn = on
+            restartSpeech()
         }
-        override fun removeBookmark(ms: Long) { queue.getOrNull(index)?.let { setMarks(it.uri, ui.bookmarks - ms) } }
-        private fun setMarks(uri: String, list: List<Long>) { ui.bookmarks = list; marks.setBookmarks(uri, list) }
+        override fun translate(on: Boolean) { ui.translate = on; settings.translate = on; if (ui.speechOn) restartSpeech() }
+        override fun model(model: SpeechModel) { ui.model = model; settings.model = model; if (ui.speechOn) { ui.speechOn = models.ready(model); restartSpeech() } }
+        override fun downloadModel() {
+            if (ui.download != null) return
+            val m = ui.model
+            ui.download = 0
+            lifecycleScope.launch {
+                val error = withContext(Dispatchers.IO) { runCatching { models.download(m, { ui.download = it }, { isDestroyed }) }.exceptionOrNull() }
+                ui.download = null
+                ui.modelsReady = SpeechModel.entries.filter(models::ready).toSet()
+                if (error != null) Toast.makeText(this@PlayerActivity, getString(R.string.download_failed, error.message), Toast.LENGTH_LONG).show()
+                else if (settings.speech && ui.model == m) { ui.speechOn = true; restartSpeech() }
+            }
+        }
+        override fun exportSpoken() {
+            val text = speech?.track?.toSrt().orEmpty()
+            if (text.isEmpty()) toast(R.string.nothing_heard) else saveSrt.launch(ui.title.substringBeforeLast('.') + ".srt")
+        }
+        override fun findSpoken(words: String) { ui.found = speech?.track?.search(words).orEmpty() }
+        override fun recall() {
+            val p = player ?: return
+            val back = speech?.track?.previous(p.currentPosition)?.startMs?.minus(300) ?: (p.currentPosition - SEEK_MS)
+            val until = p.currentPosition
+            // Show subtitles for the replay only, then put everything back.
+            val hidden = ui.textTracks.none { it.selected }
+            if (hidden && ui.textTracks.isNotEmpty() && !ui.speechOn) {
+                choose(C.TRACK_TYPE_TEXT, ui.textTracks.first())
+                clock.postDelayed({ choose(C.TRACK_TYPE_TEXT, null) }, (until - back).coerceIn(3_000, 20_000) + 2_000)
+            }
+            recallUntilMs = SystemClock.elapsedRealtime() + (until - back) + 2_000
+            seek(back)
+            p.play()
+        }
+
+        override fun look(value: PictureLook) { ui.look = value; tuning.look = value }
+        override fun screenshot() = savePicture()
         override fun findDevices() {
             if (LocalNetwork.needed(this@PlayerActivity)) {
                 onNetworkAllowed = { this@PlayerActivity.findDevices() }
@@ -471,12 +666,6 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun cast(device: CastDevice) { cast?.connect(device) }
         override fun stopCast() { cast?.disconnect() }
-        override fun addSubtitle() = pickSubtitle.launch(arrayOf("*/*"))
-        override fun screenshot() = savePicture()
-        override fun rotate() {
-            val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
     }
 
     // ---- Cast

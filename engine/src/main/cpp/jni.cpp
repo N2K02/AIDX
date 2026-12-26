@@ -35,6 +35,7 @@ FN(jboolean, decode)(JNIEnv* e, jobject, jlong h, jobject buf, jint offset, jint
   if (!p || offset < 0 || size < 0 || (jlong)offset + size > cap) return JNI_FALSE;
   return as<VideoDecoder>(h)->decode(p + offset, size, pts);
 }
+FN(void, setThreads)(JNIEnv*, jobject, jlong h, jint n) { as<VideoDecoder>(h)->setThreads(n); }
 FN(void, drain)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->drain(); }
 FN(void, flush)(JNIEnv*, jobject, jlong h) { as<VideoDecoder>(h)->flush(); }
 FN(jstring, error)(JNIEnv* e, jobject, jlong h) { return str(e, as<VideoDecoder>(h)->error()); }
@@ -64,12 +65,13 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
   delete s;
 }
 FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look) {
-  jfloat k[4];
-  e->GetFloatArrayRegion(look, 0, 4, k);
+  Look k;
+  static_assert(sizeof(Look) == 14 * sizeof(float));
+  e->GetFloatArrayRegion(look, 0, 14, &k.brightness);
   auto* s = as<Screen>(h);
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
-  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen, degrees, Look{k[0], k[1], k[2], k[3]});
+  bool ok = s->gpu.draw(*as<Frame>(frame), w, sharpen, degrees, k);
   if (s->win) ANativeWindow_release(s->win);  // kept until the next frame so its address stays unique
   s->win = w;
   return ok ? nullptr : str(e, s->gpu.error());

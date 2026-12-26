@@ -11,7 +11,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -29,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.Coverage
 import com.aidx.engine.DecoderOrder
+import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceMode
 import com.aidx.engine.Processors
 import dev.n2k02.updater.N2K02UpdateScreen
@@ -121,19 +127,20 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             }
         },
     ) { padding ->
-        if (page == Screen.HOME) {
+        AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
+        if (screen == Screen.HOME) {
             HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onRemove = { store.remove(it.uri); reload() })
-            return@Scaffold
+            return@AnimatedContent
         }
-        if (page == Screen.NETWORK) {
+        if (screen == Screen.NETWORK) {
             NetworkPage(Modifier.padding(padding), play = ::play)
-            return@Scaffold
+            return@AnimatedContent
         }
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            when (page) {
+            when (screen) {
                 Screen.HOME, Screen.NETWORK -> Unit
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
@@ -171,6 +178,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                 }
             }
         }
+        } // page transition
     }
 }
 
@@ -195,6 +203,10 @@ private fun PlaybackPage(settings: AppSettings) {
         background = it; settings.background = it
         if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+    var plan by remember { mutableStateOf(settings.batteryPlan) }
+    var glow by remember { mutableStateOf(settings.ambient) }
+    Toggle("Finish on battery", "If the battery would not last to the end, pause extras first, then hand decoding to the video chip", plan) { plan = it; settings.batteryPlan = it }
+    Toggle("Ambient light", "Fill the empty bars with the colours of the picture", glow) { glow = it; settings.ambient = it }
     Toggle("Gestures", "Swipe to seek or change brightness and volume, double-tap to skip, hold for 2×", gestures) { gestures = it; settings.gestures = it }
     Toggle("Resume", "Continue a video where you stopped", resume) { resume = it; settings.resume = it }
     Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
@@ -204,7 +216,6 @@ private fun PlaybackPage(settings: AppSettings) {
 private fun DecoderPage(settings: AppSettings) {
     var order by remember { mutableStateOf(settings.order) }
     var auto by remember { mutableStateOf(settings.autoSwitch) }
-    var stats by remember { mutableStateOf(settings.showStats) }
     Choice("AIDX first", "AIDX decodes the formats it covers. Uses more battery than the phone's video chip.", order == DecoderOrder.AIDX_FIRST) {
         order = DecoderOrder.AIDX_FIRST; settings.order = order
     }
@@ -213,21 +224,34 @@ private fun DecoderPage(settings: AppSettings) {
     }
     HorizontalDivider()
     Toggle("Switch when too slow", "Move to Android's decoder if AIDX drops too many frames", auto) { auto = it; settings.autoSwitch = it }
-    Toggle("Live figures", "Show decoder, timing and dropped frames over the video", stats) { stats = it; settings.showStats = it }
 }
 
 @Composable
 private fun ProcessorsPage(settings: AppSettings) {
     var mode by remember { mutableStateOf(settings.enhance) }
     val cores = Runtime.getRuntime().availableProcessors()
-    ListItem(headlineContent = { Text("CPU") }, supportingContent = { Text("Decoding on 1 to ${Processors.decoderThreads(cores, 3840, 2160, 60f)} of $cores cores, depending on the video") })
-    ListItem(headlineContent = { Text("GPU") }, supportingContent = { Text("Colour conversion and scaling") })
-    ListItem(headlineContent = { Text("NPU") }, supportingContent = { Text(Processors.npuName.ifEmpty { "Not offered to apps by this phone" }) })
-    HorizontalDivider()
+    val events = remember { EngineStats.history() }
+    Node("CPU", "Decodes on up to ${Processors.maxThreads(cores)} of $cores cores. Threads are added when pictures run late and removed when there is time to spare.", Color(0xFF4FC3F7))
+    Node("GPU", "Converts colours, scales, corrects the picture, and sharpens whenever the NPU rests.", Color(0xFF81C784))
+    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone." else "Sharpens beside the decoder while it keeps up. When it slows down or the phone is hot the GPU takes over, and the NPU is tried again later. (${Processors.npuName})", Color(0xFFFFB74D))
     Text("Picture sharpening", style = MaterialTheme.typography.titleMedium)
-    Choice("Automatic", "NPU while it keeps up with the video, otherwise GPU", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
+    Choice("Automatic", "Moves between NPU and GPU while a video plays", mode == EnhanceMode.AUTO) { mode = EnhanceMode.AUTO; settings.enhance = mode }
     Choice("GPU only", "Never use the NPU", mode == EnhanceMode.GPU) { mode = EnhanceMode.GPU; settings.enhance = mode }
-    Choice("Off", "Show the picture exactly as decoded", mode == EnhanceMode.OFF) { mode = EnhanceMode.OFF; settings.enhance = mode }
+    Choice("Off", "Show the picture as decoded", mode == EnhanceMode.OFF) { mode = EnhanceMode.OFF; settings.enhance = mode }
+    if (events.isNotEmpty()) {
+        Text("Latest decisions", style = MaterialTheme.typography.titleMedium)
+        val now = remember { android.os.SystemClock.elapsedRealtime() }
+        events.take(12).forEach { Text("${TimeText.clock(now - it.atMs)} ago   ${it.text}", style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable
+private fun Node(name: String, work: String, colour: Color) = Card(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(colour), contentAlignment = Alignment.Center) { Text(name, color = Color.Black, style = MaterialTheme.typography.labelLarge) }
+        Spacer(Modifier.width(14.dp))
+        Text(work, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable

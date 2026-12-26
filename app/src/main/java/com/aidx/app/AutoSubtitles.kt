@@ -1,0 +1,264 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package com.aidx.app
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaDataSource
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import com.aidx.engine.SpeechEngine
+import com.aidx.engine.SpeechRules
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+
+internal enum class SpeechModel(val label: String, val file: String, val megabytes: Int) {
+    FAST("Fast", "ggml-tiny-q5_1.bin", 32), BALANCED("Balanced", "ggml-base-q5_1.bin", 60), PRECISE("Precise", "ggml-small-q5_1.bin", 190);
+    val url: String get() = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file"
+}
+
+/** Free Whisper models. Downloaded once when the user asks, then everything stays on the phone. */
+internal class SpeechModels(context: Context) {
+    private val folder = File(context.applicationContext.filesDir, "speech").apply { mkdirs() }
+    fun file(m: SpeechModel) = File(folder, m.file)
+    fun ready(m: SpeechModel) = file(m).isFile
+    fun remove(m: SpeechModel) = file(m).delete()
+
+    /** Blocks. The download is checked against the checksum the model host publishes. */
+    fun download(m: SpeechModel, progress: (Int) -> Unit, cancelled: () -> Boolean) {
+        val part = File(folder, m.file + ".part")
+        try {
+            var sum: String? = null
+            var address = m.url
+            repeat(6) {
+                val c = (URL(address).openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false; connectTimeout = 15_000; readTimeout = 30_000 }
+                try {
+                    c.getHeaderField("X-Linked-ETag")?.trim('"')?.takeIf { it.length == 64 }?.let { sum = it }
+                    if (c.responseCode in 300..399) {
+                        address = URL(URL(address), c.getHeaderField("Location") ?: throw IOException("Bad redirect")).toString()
+                        if (!address.startsWith("https://")) throw IOException("Unsafe redirect")
+                        return@repeat
+                    }
+                    if (c.responseCode != 200) throw IOException("Server answered ${c.responseCode}")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val total = c.contentLengthLong
+                    var done = 0L
+                    c.inputStream.use { input ->
+                        part.outputStream().use { out ->
+                            val b = ByteArray(128 * 1024)
+                            while (true) {
+                                if (cancelled()) throw IOException("Cancelled")
+                                val n = input.read(b)
+                                if (n < 0) break
+                                out.write(b, 0, n); digest.update(b, 0, n)
+                                done += n
+                                if (total > 0) progress((done * 100 / total).toInt())
+                            }
+                        }
+                    }
+                    if (total > 0 && done != total) throw IOException("Download was cut short")
+                    val got = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (sum == null || !sum.equals(got, true)) throw IOException("The file did not pass its checksum")
+                    if (!part.renameTo(file(m))) throw IOException("Could not save the model")
+                    return
+                } finally { c.disconnect() }
+            }
+            throw IOException("Too many redirects")
+        } finally { part.delete() }
+    }
+}
+
+/** Lets Android's extractor and frame reader use any address AIDX can play, network shares included. */
+internal class StreamSource(private val sources: DataSource.Factory, private val uri: Uri) : MediaDataSource() {
+    private var source: DataSource? = null
+    private var at = -1L
+    private var length = -1L
+
+    @Synchronized override fun getSize(): Long {
+        if (length < 0) { val s = sources.createDataSource(); length = try { s.open(DataSpec(uri)) } finally { s.close() }; if (length == C.LENGTH_UNSET.toLong()) length = -1 }
+        return length
+    }
+    @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size == 0) return 0
+        if (getSize() in 0..position) return -1
+        val ahead = position - at
+        if (source == null || ahead != 0L) {
+            source?.close()
+            source = sources.createDataSource().also { it.open(DataSpec.Builder().setUri(uri).setPosition(position).build()) }
+            at = position
+        }
+        val n = checkNotNull(source).read(buffer, offset, size)
+        if (n < 0) return -1
+        at += n
+        return n
+    }
+    @Synchronized override fun close() { source?.close(); source = null; at = -1 }
+}
+
+/** Reads a stretch of the sound track as 16 kHz mono samples. */
+internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseable {
+    private val input = StreamSource(sources, uri)
+    private val extractor = MediaExtractor().apply { setDataSource(input) }
+    private val track = (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+    val hasSound: Boolean get() = track != null
+
+    /** Fills [out] from [startMs]; returns the number of samples. Fewer than requested means the sound ended. */
+    fun read(startMs: Long, out: FloatArray, stop: () -> Boolean): Int {
+        val index = track ?: return 0
+        extractor.selectTrack(index)
+        extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val format = extractor.getTrackFormat(index)
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME).orEmpty())
+        val mixer = SoundMixer(out, startMs * 1000)
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val info = MediaCodec.BufferInfo()
+            var fed = false
+            while (!stop() && !mixer.full) {
+                if (!fed) {
+                    val i = codec.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val n = extractor.readSampleData(checkNotNull(codec.getInputBuffer(i)), 0)
+                        if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
+                        else { codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0); extractor.advance() }
+                    }
+                }
+                val o = codec.dequeueOutputBuffer(info, 10_000)
+                if (o >= 0) {
+                    if (info.size > 0) {
+                        val f = codec.outputFormat
+                        val float = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                        mixer.add(checkNotNull(codec.getOutputBuffer(o)), info.offset, info.size, f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), f.getInteger(MediaFormat.KEY_SAMPLE_RATE), float, info.presentationTimeUs)
+                    }
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+        } finally {
+            runCatching { codec.stop() }
+            codec.release()
+            extractor.unselectTrack(index)
+        }
+        return mixer.count
+    }
+
+    override fun close() { extractor.release(); input.close() }
+}
+
+/** Mixes any channel layout down to mono and resamples to 16 kHz by averaging. */
+internal class SoundMixer(private val out: FloatArray, private val startUs: Long) {
+    var count = 0; private set
+    val full: Boolean get() = count >= out.size
+    private var sum = 0.0
+    private var parts = 0
+
+    fun add(data: ByteBuffer, offset: Int, size: Int, channels: Int, rate: Int, float: Boolean, timeUs: Long) {
+        val b = data.duplicate().order(java.nio.ByteOrder.nativeOrder())
+        val step = channels * if (float) 4 else 2
+        for (i in 0 until size / step) {
+            val slot = ((timeUs - startUs) * 16_000 / 1_000_000 + i * 16_000L / rate).toInt()
+            if (slot < 0) continue
+            while (slot > count && !full) flush()
+            if (full) return
+            var v = 0f
+            for (c in 0 until channels) v += if (float) b.getFloat(offset + i * step + c * 4) else b.getShort(offset + i * step + c * 2) / 32768f
+            sum += v / channels
+            parts++
+        }
+    }
+    private fun flush() {
+        val v = if (parts > 0) (sum / parts).toFloat() else if (count > 0) out[count - 1] else 0f // low source rates repeat the last sample
+        out[count++] = v
+        sum = 0.0; parts = 0
+    }
+}
+
+/** Listens ahead of playback and writes subtitles. Everything happens on the phone. */
+internal class AutoSubtitles(context: Context, private val sources: DataSource.Factory, private val uri: String) {
+    private val cache = File(context.applicationContext.cacheDir, "spoken").apply { mkdirs() }
+        .let { File(it, MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString("") { b -> "%02x".format(b) }) }
+    @Volatile var track = SpokenTrack(); private set
+    @Volatile var positionMs = 0L
+    @Volatile var durationMs = 0L
+    @Volatile var thermal = 0
+    @Volatile var status = ""; private set
+    @Volatile private var stopped = false
+    @Volatile private var engine: SpeechEngine? = null
+    private var worker: Thread? = null
+
+    fun start(model: File, translate: Boolean) {
+        if (worker != null) return
+        val saved = File(cache.path + if (translate) ".en" else "")
+        runCatching { if (saved.isFile) track = SpokenTrack.load(saved.readText()) }
+        worker = Thread({ runCatching { listen(model, translate, saved) }.onFailure { if (!stopped) { status = "Automatic subtitles stopped"; AppLog.add("speech", "stopped: ${it.message}") } } }, "AIDX speech").apply {
+            priority = Thread.MIN_PRIORITY + 1 // playback always comes first
+            start()
+        }
+    }
+
+    private fun listen(model: File, translate: Boolean, saved: File) {
+        status = "Preparing…"
+        val e = SpeechEngine.open(model) ?: run { status = "This phone cannot run the speech model"; return }
+        synchronized(this) { engine = e }
+        var language = "auto"
+        try {
+            SoundReader(sources, Uri.parse(uri)).use { sound ->
+                if (!sound.hasSound) { status = "This video has no sound"; return }
+                val pcm = FloatArray(16_000 * BLOCK_SEC)
+                while (!stopped) {
+                    val total = durationMs
+                    val from = track.nextGap(positionMs)
+                    if (total > 0 && from >= total - 1000) {
+                        // The rest is done: go back for anything skipped before the current position.
+                        if (track.complete(total)) { status = ""; break }
+                        val early = track.nextGap(0)
+                        if (early >= total - 1000) { status = ""; break }
+                        status = "Listening to earlier scenes"
+                        if (!block(e, sound, pcm, early, total, language, translate, saved)?.also { language = it }.let { it != null }) break
+                        continue
+                    }
+                    if (from - positionMs > AHEAD_MS || thermal >= 3) { status = if (thermal >= 3) "Paused while the phone cools" else ""; Thread.sleep(500); continue }
+                    status = if (from - positionMs < 2000) "Listening…" else ""
+                    language = block(e, sound, pcm, from, total, language, translate, saved) ?: break
+                }
+            }
+        } finally {
+            synchronized(this) { engine = null; e.close() }
+        }
+    }
+
+    /** Returns the language, or null when stopped. */
+    private fun block(e: SpeechEngine, sound: SoundReader, pcm: FloatArray, from: Long, total: Long, language: String, translate: Boolean, saved: File): String? {
+        val got = sound.read(from, pcm) { stopped }
+        if (stopped) return null
+        val end = track.gapEnd(from, if (total > 0) total else Long.MAX_VALUE)
+        if (got < 1600) { track.add(from..maxOf(from, minOf(end, if (total > 0) total else from + 1000)), emptyList()); return language }
+        val finished = got < pcm.size
+        val use = if (finished) got else SpeechRules.cut(pcm, got)
+        val t = android.os.SystemClock.elapsedRealtime()
+        val r = e.transcribe(pcm, use, from, threads(), language, translate) ?: return null
+        val until = if (finished && total > 0) maxOf(total, from + use / 16) else from + use / 16
+        track.add(from until until, r.lines)
+        AppLog.add("speech", "${use / 16000} s heard in ${(android.os.SystemClock.elapsedRealtime() - t) / 1000} s, ${r.lines.size} lines, ${r.language}")
+        runCatching { saved.writeText(track.save()) }
+        // Trust the detected language once a block contained real speech; detecting again costs time.
+        return if (language == "auto" && r.lines.size >= 3) r.language else language
+    }
+
+    private fun threads() = if (thermal >= 2) 2 else (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+
+    /** Returns at once; the native engine closes itself when its current step ends. */
+    fun stop() { stopped = true; synchronized(this) { engine?.cancel() }; worker?.interrupt(); worker = null; status = "" }
+
+    private companion object { const val BLOCK_SEC = 24; const val AHEAD_MS = 180_000L }
+}

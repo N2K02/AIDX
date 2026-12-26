@@ -21,12 +21,33 @@ class TuningTest {
     @Test fun pictureValuesStayInRange() {
         assertFalse(PictureLook().changed)
         assertTrue(PictureLook(contrast = 1.2f).changed)
-        assertEquals(listOf(0.5f, 0f, 3f, 0.3f), PictureLook(9f, -1f, 9f, 0f).values().toList())
+        assertEquals(listOf(0.5f, 0f, 3f, 0.3f), PictureLook(9f, -1f, 9f, 0f).values().take(4))
     }
 
     @Test fun onlyLastingScreenFailuresCount() {
         val g = ScreenGuard(3)
         assertFalse(g.broken("x")); assertFalse(g.broken("x")); assertFalse(g.broken(""))
         assertFalse(g.broken("x")); assertFalse(g.broken("x")); assertTrue(g.broken("x"))
+    }
+
+    @Test fun neutralGradeChangesNothing() {
+        assertEquals(listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), ColourMatrix.grade(0f, 0f, ColourHelp.NONE).toList())
+        assertEquals(14, PictureLook().values().size) // the C++ side reads exactly this many
+    }
+
+    @Test fun warmMeansMoreRedThanBlueWithoutClipping() {
+        val m = ColourMatrix.grade(1f, 0f, ColourHelp.NONE)
+        assertTrue(m[0] > m[4] && m[4] > m[8])
+        assertEquals(1f, maxOf(m[0], m[4], m[8]), 0f)
+        assertTrue(ColourMatrix.grade(0f, 1f, ColourHelp.NONE).let { it[4] > it[0] })
+    }
+
+    @Test fun colourHelpKeepsGreysAndSeparatesRedFromGreen() {
+        for (h in ColourHelp.entries) {
+            val m = ColourMatrix.grade(0f, 0f, h)
+            for (row in 0..2) assertEquals(1f, m[row * 3] + m[row * 3 + 1] + m[row * 3 + 2], 0.01f)
+        }
+        val m = ColourMatrix.grade(0f, 0f, ColourHelp.DEUTAN)
+        assertTrue(kotlin.math.abs(m[6] - m[7]) > 0.3f) // red and green now differ in blue
     }
 }

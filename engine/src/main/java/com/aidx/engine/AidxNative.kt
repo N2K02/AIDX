@@ -13,6 +13,7 @@ internal object AidxNative {
     external fun create(codec: Int, threads: Int, config: ByteArray?): Long
     external fun destroy(decoder: Long)
     external fun decode(decoder: Long, data: ByteBuffer, offset: Int, size: Int, timeUs: Long): Boolean
+    external fun setThreads(decoder: Long, threads: Int)
     external fun drain(decoder: Long)
     external fun flush(decoder: Long)
     external fun error(decoder: Long): String

@@ -2,6 +2,7 @@
 
 package com.aidx.engine
 
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.decoder.Decoder
@@ -18,7 +19,8 @@ internal class AidxDecoder(
     private val format: Format,
     config: ByteArray?,
     threads: Int,
-    private val enhance: () -> EnhanceMode,
+    private val maxThreads: Int,
+    private val tuning: Tuning,
 ) : Decoder<DecoderInputBuffer, VideoDecoderOutputBuffer, DecoderException> {
 
     private val lock = Object()
@@ -27,8 +29,9 @@ internal class AidxDecoder(
     private val inputs = ArrayDeque<DecoderInputBuffer>()
     private val outputs = ArrayDeque<VideoDecoderOutputBuffer>()
     private val frameMs = Processors.frameMs(format.frameRate)
-    private val governor = NpuGovernor()
-    private var handle = AidxNative.create(codec, threads, config)
+    private val scheduler = StageScheduler(frameMs)
+    private val governor = ThreadGovernor(threads, maxThreads)
+    private var handle = AidxNative.create(codec, maxThreads, config).also { AidxNative.setThreads(it, threads) }
     private var startUs = C.TIME_UNSET
     private var epoch = 0
     private var flushPending = false
@@ -37,13 +40,19 @@ internal class AidxDecoder(
     private var framesOut = 0
     private var failure: DecoderException? = null
 
-    // Used by the worker thread only.
+    /** A decoded picture (or the end of the video when [frame] is 0) on its way to the screen. */
+    private class Item(val frame: Long, val info: LongArray, val epoch: Int, val skippedBefore: Int)
+    private val enhancing = ArrayDeque<Item>()
+
+    // Used by the enhancement thread only.
     private var npu = 0L
     private var npuTried = false
+    private var nextCheckMs = 0L
 
     init { repeat(INPUTS) { freeInputs.add(DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)) } }
 
     private val worker = Thread(::work, "AIDX decoder").apply { priority = Thread.MAX_PRIORITY - 1; start() }
+    private val enhancer = Thread(::enhanceLoop, "AIDX enhance").apply { priority = Thread.MAX_PRIORITY - 1; start() }
 
     override fun getName() = "AIDX"
 
@@ -74,6 +83,7 @@ internal class AidxDecoder(
         freeInputs.addAll(inputs)
         lent.clear()
         inputs.clear()
+        dropEnhancing()
         while (outputs.isNotEmpty()) outputs.removeFirst().release()
         lock.notifyAll()
     }
@@ -81,10 +91,16 @@ internal class AidxDecoder(
     override fun release() {
         synchronized(lock) {
             released = true
+            dropEnhancing()
             while (outputs.isNotEmpty()) outputs.removeFirst().release()
             lock.notifyAll()
         }
         worker.join()
+        enhancer.join()
+    }
+
+    private fun dropEnhancing() {
+        while (enhancing.isNotEmpty()) enhancing.removeFirst().let { if (it.frame != 0L) { AidxNative.freeFrame(it.frame); framesOut-- } }
     }
 
     private fun recycle(buffer: VideoDecoderOutputBuffer) = synchronized(lock) {
@@ -102,7 +118,6 @@ internal class AidxDecoder(
         } catch (e: Throwable) {
             synchronized(lock) { failure = e as? DecoderException ?: DecoderException("AIDX decoder stopped", e) }
         } finally {
-            if (npu != 0L) AidxNative.npuClose(npu)
             AidxNative.destroy(handle)
             handle = 0L
         }
@@ -121,6 +136,7 @@ internal class AidxDecoder(
             if (!flushNow) input = inputs.removeFirst()
         }
         if (flushNow) { AidxNative.flush(handle); return true }
+        balanceThreads()
         val buffer = checkNotNull(input)
         val end = buffer.isEndOfStream
         if (end) {
@@ -134,9 +150,7 @@ internal class AidxDecoder(
         }
         collect(mine)
         synchronized(lock) {
-            if (mine == epoch && end) {
-                outputs.addLast(newBuffer().apply { addFlag(C.BUFFER_FLAG_END_OF_STREAM); skippedOutputBufferCount = takeSkipped() })
-            }
+            if (mine == epoch && end) { enhancing.addLast(Item(0L, LongArray(4), mine, takeSkipped())); lock.notifyAll() }
             freeInputs.addLast(buffer)
         }
         return true
@@ -157,50 +171,96 @@ internal class AidxDecoder(
                 continue
             }
             if (info[3] != 0L) EngineStats.damaged()
-            enhanceOnNpu(frame, info[0].toInt(), info[1].toInt())
             synchronized(lock) {
-                if (mine != epoch || released) {
-                    AidxNative.freeFrame(frame)
-                } else {
-                    outputs.addLast(newBuffer().apply {
-                        init(info[2], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null)
-                        val f = this@AidxDecoder.format
-                        val (w, h) = DisplayShape.size(info[0].toInt(), info[1].toInt(), f.pixelWidthHeightRatio, f.rotationDegrees)
-                        initForPrivateFrame(w, h)
-                        format = this@AidxDecoder.format
-                        decoderPrivate = frame
-                        skippedOutputBufferCount = takeSkipped()
-                    })
-                    framesOut++
-                }
+                if (mine != epoch || released) AidxNative.freeFrame(frame)
+                else { enhancing.addLast(Item(frame, info.copyOf(), mine, takeSkipped())); framesOut++; lock.notifyAll() }
             }
         }
     }
 
-    private fun enhanceOnNpu(frame: Long, width: Int, height: Int) {
-        val mode = enhance()
+    /** Once a second: more CPU threads when pictures run late, fewer when there is time to spare. */
+    private fun balanceThreads() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextBalanceMs) return
+        val ready = synchronized(lock) { outputs.size + enhancing.size }
+        if (nextBalanceMs != 0L && governor.update(ready, MAX_FRAMES, tuning.thermal)) {
+            AidxNative.setThreads(handle, governor.threads)
+            EngineStats.threads = governor.threads
+            EngineStats.event(now, "CPU: ${governor.threads} decoder threads ($ready pictures ready)")
+        }
+        nextBalanceMs = now + 1000
+    }
+    private var nextBalanceMs = 0L
+
+    private fun enhanceLoop() {
+        try {
+            while (true) {
+                var item: Item? = null
+                synchronized(lock) {
+                    while (!released && enhancing.isEmpty()) lock.wait()
+                    if (released) return
+                    item = enhancing.removeFirst()
+                }
+                val it = checkNotNull(item)
+                if (it.frame != 0L) enhance(it.frame, it.info[0].toInt(), it.info[1].toInt())
+                synchronized(lock) { publish(it) }
+            }
+        } catch (e: Throwable) {
+            synchronized(lock) { failure = e as? DecoderException ?: DecoderException("AIDX enhancement stopped", e) }
+        } finally {
+            if (npu != 0L) AidxNative.npuClose(npu)
+            npu = 0L
+        }
+    }
+
+    private fun publish(item: Item) {
+        if (item.epoch != epoch || released) {
+            if (item.frame != 0L) { AidxNative.freeFrame(item.frame); framesOut-- }
+            lock.notifyAll()
+            return
+        }
+        outputs.addLast(newBuffer().apply {
+            skippedOutputBufferCount = item.skippedBefore
+            if (item.frame == 0L) { addFlag(C.BUFFER_FLAG_END_OF_STREAM); return@apply }
+            init(item.info[2], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null)
+            val f = this@AidxDecoder.format
+            val (w, h) = DisplayShape.size(item.info[0].toInt(), item.info[1].toInt(), f.pixelWidthHeightRatio, f.rotationDegrees)
+            initForPrivateFrame(w, h)
+            format = f
+            decoderPrivate = item.frame
+            skippedOutputBufferCount = item.skippedBefore
+        })
+        EngineStats.ready = outputs.size
+    }
+
+    private fun enhance(frame: Long, width: Int, height: Int) {
+        val mode = if (tuning.saveBattery) EnhanceMode.OFF else tuning.enhance
+        val now = SystemClock.elapsedRealtime()
         if (mode == EnhanceMode.AUTO && !npuTried) {
             npuTried = true
             val why = arrayOfNulls<String>(1)
             npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, why)
-            EngineStats.npuNote = if (npu != 0L) "" else why[0] ?: "no neural processor reported by Android"
+            if (npu == 0L) EngineStats.event(now, "NPU: ${why[0] ?: "not offered to apps by this phone"}")
         }
-        var stage = Processors.stage(mode, npu != 0L)
+        val before = scheduler.switches
+        val stage = scheduler.decide(now, mode, npu != 0L, tuning.thermal, synchronized(lock) { outputs.size })
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
-            if (!governor.record(ms, frameMs)) {
-                EngineStats.npuNote = if (ms < 0) "the NPU stopped responding" else "too slow for this video (%.1f ms)".format(governor.averageMs)
-                AidxNative.npuClose(npu)
-                npu = 0L
-                if (ms < 0) stage = EnhanceStage.GPU
-            }
-            EngineStats.npuMs = governor.averageMs
+            scheduler.npuTook(ms, SystemClock.elapsedRealtime())
+            EngineStats.npuMs = scheduler.npuAverageMs
         }
-        EngineStats.stage = stage
+        EngineStats.stage = scheduler.stage
+        EngineStats.reason = scheduler.reason
+        EngineStats.switches = scheduler.switches
+        if (scheduler.switches != before || nextCheckMs == 0L) {
+            nextCheckMs = now
+            val name = if (scheduler.stage == EnhanceStage.NONE) "Sharpening off" else "Sharpening on ${scheduler.stage}"
+            EngineStats.event(now, "$name: ${scheduler.reason}")
+        }
     }
 
     private companion object {
         const val INPUTS = 8
-        const val MAX_FRAMES = 8
+        const val MAX_FRAMES = 10
     }
 }

@@ -22,6 +22,8 @@ uniform float sharpen;
 uniform vec4 matrix;  // r from v, g from u, g from v, b from u
 uniform vec3 range;   // black level, brightness scale, colour scale
 uniform vec4 look;    // brightness, contrast, saturation, gamma
+uniform vec4 fix;     // automatic correction: black, white, colour cast u, v
+uniform mat3 grade;
 in vec2 uv;
 out vec4 color;
 float luma(vec2 p) {
@@ -41,9 +43,11 @@ void main() {
     y += sharpen * (y - 0.25 * n);
   }
   y = (y - range.x) * range.y;
-  float u = (texture(tu, uv).r - 128.0 / 255.0) * range.z * look.z, v = (texture(tv, uv).r - 128.0 / 255.0) * range.z * look.z;
+  y = (y - fix.x) / (fix.y - fix.x);
+  float u = ((texture(tu, uv).r - 128.0 / 255.0) * range.z - fix.z) * look.z, v = ((texture(tv, uv).r - 128.0 / 255.0) * range.z - fix.w) * look.z;
   y = (y - 0.5) * look.y + 0.5 + look.x;
   vec3 rgb = clamp(vec3(y + matrix.x * v, y - matrix.y * u - matrix.z * v, y + matrix.w * u), 0.0, 1.0);
+  rgb = clamp(grade * rgb, 0.0, 1.0);
   color = vec4(look.w == 1.0 ? rgb : pow(rgb, vec3(1.0 / look.w)), 1.0);
 })";
 
@@ -130,6 +134,9 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform4f(glGetUniformLocation(prog_, "matrix"), c.rv, c.gu, c.gv, c.bu);
   glUniform3f(glGetUniformLocation(prog_, "range"), r.offset, r.luma, r.chroma);
   glUniform4f(glGetUniformLocation(prog_, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
+  Correction x = look.automatic > 0 ? auto_.update(f) : Correction();
+  glUniform4f(glGetUniformLocation(prog_, "fix"), x.black, x.white, x.u, x.v);
+  glUniformMatrix3fv(glGetUniformLocation(prog_, "grade"), 1, GL_TRUE, look.grade);
   glUniformMatrix2fv(glGetUniformLocation(prog_, "turn"), 1, GL_FALSE, t.m);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   if (!eglSwapBuffers(dpy_, surf_)) return fail("the screen surface went away");

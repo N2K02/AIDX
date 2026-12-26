@@ -1,15 +1,62 @@
 package com.aidx.engine
 
+enum class ColourHelp(val label: String) { NONE("Off"), PROTAN("Red-weak"), DEUTAN("Green-weak"), TRITAN("Blue-weak") }
+
 /** Picture adjustments done on the GPU. They apply to videos decoded by AIDX. */
-data class PictureLook(val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val gamma: Float = 1f) {
+data class PictureLook(
+    val brightness: Float = 0f, val contrast: Float = 1f, val saturation: Float = 1f, val gamma: Float = 1f,
+    val automatic: Boolean = false, val temperature: Float = 0f, val tint: Float = 0f, val help: ColourHelp = ColourHelp.NONE,
+) {
     val changed: Boolean get() = this != PictureLook()
-    internal fun values() = floatArrayOf(brightness.coerceIn(-0.5f, 0.5f), contrast.coerceIn(0f, 2f), saturation.coerceIn(0f, 3f), gamma.coerceIn(0.3f, 3f))
+    internal fun values() = floatArrayOf(
+        brightness.coerceIn(-0.5f, 0.5f), contrast.coerceIn(0f, 2f), saturation.coerceIn(0f, 3f), gamma.coerceIn(0.3f, 3f), if (automatic) 1f else 0f,
+    ) + ColourMatrix.grade(temperature, tint, help)
+}
+
+enum class PicturePreset(val label: String, val look: PictureLook) {
+    ORIGINAL("Original", PictureLook()),
+    AUTO("Auto", PictureLook(automatic = true)),
+    VIVID("Vivid", PictureLook(contrast = 1.08f, saturation = 1.3f)),
+    CINEMA("Cinema", PictureLook(contrast = 1.05f, saturation = 0.95f, gamma = 0.95f, temperature = 0.25f)),
+    NIGHT("Night", PictureLook(brightness = -0.04f, contrast = 0.92f, gamma = 1.1f, temperature = 0.7f)),
+    CLEAR("Dark scenes", PictureLook(gamma = 1.35f, saturation = 1.08f)),
+}
+
+/** Row-major 3x3 matrices applied to red, green and blue. */
+object ColourMatrix {
+    fun grade(temperature: Float, tint: Float, help: ColourHelp): FloatArray {
+        val t = temperature.coerceIn(-1f, 1f)
+        val g = tint.coerceIn(-1f, 1f)
+        // Warm raises red and lowers blue; positive tint adds green. Scaled so white never clips.
+        val gains = floatArrayOf(1 + 0.18f * t - 0.05f * g, 1 + 0.10f * g, 1 - 0.22f * t - 0.05f * g)
+        val top = gains.max()
+        val m = help(help)
+        return FloatArray(9) { m[it] * gains[it % 3] / top }
+    }
+
+    /** Simulates what a colour-weak eye loses and moves that difference into colours it still sees. Greys stay grey. */
+    private fun help(kind: ColourHelp): FloatArray {
+        val identity = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val seen = when (kind) {
+            ColourHelp.NONE -> return identity
+            ColourHelp.PROTAN -> floatArrayOf(0.152286f, 1.052583f, -0.204868f, 0.114503f, 0.786281f, 0.099216f, -0.003882f, -0.048116f, 1.051998f)
+            ColourHelp.DEUTAN -> floatArrayOf(0.367322f, 0.860646f, -0.227968f, 0.280085f, 0.672501f, 0.047413f, -0.011820f, 0.042940f, 0.968881f)
+            ColourHelp.TRITAN -> floatArrayOf(1.255528f, -0.076749f, -0.178779f, -0.078411f, 0.930809f, 0.147602f, 0.004733f, 0.691367f, 0.303900f)
+        }
+        val shift = if (kind == ColourHelp.TRITAN) floatArrayOf(1f, 0f, 0.7f, 0f, 1f, 0.7f, 0f, 0f, 0f) else floatArrayOf(0f, 0f, 0f, 0.7f, 1f, 0f, 0.7f, 0f, 1f)
+        val lost = FloatArray(9) { identity[it] - seen[it] }
+        return FloatArray(9) { i -> identity[i] + (0..2).sumOf { k -> (shift[i / 3 * 3 + k] * lost[k * 3 + i % 3]).toDouble() }.toFloat() }
+    }
 }
 
 /** Settings that may change while a video plays. Written by the interface, read by the playback threads. */
 class Tuning {
     @Volatile var enhance = EnhanceMode.AUTO
     @Volatile var look = PictureLook()
+    /** Android's heat level, 0 (cool) to 6 (shutting down). */
+    @Volatile var thermal = 0
+    /** Set while saving battery: enhancement pauses without changing the user's choice. */
+    @Volatile var saveBattery = false
     /** Positive: sound is heard later. */
     @Volatile var audioDelayMs = 0
     /** Positive: subtitles appear later. */

@@ -21,6 +21,12 @@ jobs:
         run: python3 core/tests/conformance.py build/core/aidx_cli
       - name: Damaged files under memory and thread checkers
         run: core/tests/fuzz.sh 60
+  speech:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Recognise a known recording with the model the app downloads
+        run: core/tests/speech.sh
   engine:
     runs-on: ubuntu-latest
     steps:

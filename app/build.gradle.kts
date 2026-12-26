@@ -54,6 +54,7 @@ dependencies {
     listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast").forEach { implementation("androidx.media3:media3-$it:1.8.0") }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
+    implementation("androidx.fragment:fragment:1.8.9") // Cast brings an outdated one
     implementation("com.hierynomus:smbj:0.14.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18")

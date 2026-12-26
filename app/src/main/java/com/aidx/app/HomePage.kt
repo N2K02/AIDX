@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.aidx.app
 
 import android.content.Context
@@ -9,20 +11,30 @@ import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,21 +47,23 @@ import kotlinx.coroutines.withContext
 internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onRemove: (RecentVideo) -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
+    val marks = remember(context) { Marks(context) }
     var allowed by remember { mutableStateOf(library.allowed()) }
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { allowed = library.allowed(); refresh++; onPauseOrDispose { } }
-    val all by produceState(emptyList<LibraryVideo>(), allowed, refresh) {
+    val all by produceState<List<LibraryVideo>?>(null, allowed, refresh) {
         value = if (allowed) withContext(Dispatchers.IO) { runCatching { library.load() }.getOrDefault(emptyList()) } else emptyList()
     }
+    val videos = all.orEmpty()
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
-    val marks = remember(context) { Marks(context) }
+    var wide by rememberSaveable { mutableStateOf(false) }
+    var link by rememberSaveable { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
-    var link by rememberSaveable { mutableStateOf(false) }
-    val shown = remember(all, folder, query, sort, onlyFavourites, favourites) {
-        LibraryRules.view(if (onlyFavourites) all.filter { it.uri in favourites } else all, folder?.takeIf { f -> all.any { it.folder == f } }, query, sort)
+    val shown = remember(videos, folder, query, sort, onlyFavourites, favourites) {
+        LibraryRules.view(if (onlyFavourites) videos.filter { it.uri in favourites } else videos, folder?.takeIf { f -> videos.any { it.folder == f } }, query, sort)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -58,78 +72,133 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
             play(listOf(RecentVideo(uri.toString(), PlayerActivity.displayName(context, uri))), uri.toString())
         }
     }
+    val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Open file")
+    LazyVerticalGrid(
+        columns = if (wide) GridCells.Fixed(1) else GridCells.Adaptive(164.dp), modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        recent.firstOrNull()?.let { v -> item(key = "hero", span = full) { Hero(context, v, Modifier.animateItem(), onPlay = { play(listOf(v), v.uri) }, onRemove = { onRemove(v) }) } }
+        if (recent.size > 1) item(key = "recent", span = full) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(recent.drop(1), key = { it.uri }) { v ->
+                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem()) { play(listOf(v), v.uri) }
                 }
-                FilledTonalButton(onClick = { link = true }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Link, null); Spacer(Modifier.width(8.dp)); Text("Open link")
-                }
             }
         }
-        item {
-            FilledTonalButton(onClick = onNetwork, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Lan, null); Spacer(Modifier.width(8.dp)); Text("Network folders")
+        item(key = "sources", span = full) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*")) }
+                Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { link = true }
+                Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
             }
         }
-        if (recent.isNotEmpty()) {
-            item { Text("Recent", style = MaterialTheme.typography.titleMedium) }
-            items(recent.take(4), key = { "recent:" + it.uri }) { v ->
-                ListItem(
-                    headlineContent = { Text(v.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { LinearProgressIndicator(progress = { v.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) },
-                    leadingContent = { Icon(Icons.Rounded.PlayCircle, null) },
-                    trailingContent = { IconButton(onClick = { onRemove(v) }) { Icon(Icons.Rounded.Close, "Remove ${v.title}") } },
-                    modifier = Modifier.clickable { play(listOf(v), v.uri) },
-                )
-            }
-        }
-        item { Text("On this phone", style = MaterialTheme.typography.titleMedium) }
         if (!allowed) {
-            item {
-                Text("Allow access to list the videos stored on your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { ask.launch(VideoLibrary.permissions) }) { Text("Allow") }
+            item(key = "allow", span = full) {
+                Card(shape = RoundedCornerShape(24.dp)) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Your videos, all in one place", style = MaterialTheme.typography.titleLarge)
+                        Text("Allow access to list the videos stored on your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { ask.launch(VideoLibrary.permissions) }) { Text("Allow") }
+                    }
+                }
             }
-            return@LazyColumn
+            return@LazyVerticalGrid
         }
-        item {
-            OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search videos") },
+        item(key = "search", span = full) {
+            TextField(
+                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("Search ${videos.size} videos") },
+                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
             )
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] },
-                    label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.Sort, "Sort by") },
-                )
-                FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") })
-                FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All folders") })
-                LibraryRules.folders(all).forEach { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
+        item(key = "filters", span = full) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalIconButton(onClick = { wide = !wide }) { Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show large") }
+                AssistChip(onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] }, label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.SwapVert, "Sort by") })
+                FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") }, leadingIcon = { Icon(Icons.Rounded.Star, null) })
+                FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All") })
+                LibraryRules.folders(videos).forEach { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
             }
         }
-        if (shown.isEmpty()) item { Text(if (query.isEmpty()) "No videos found." else "No videos match.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (shown.isEmpty()) item(key = "empty", span = full) {
+            Text(if (query.isEmpty() && !onlyFavourites) "No videos found." else "No videos match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         items(shown, key = { it.uri }) { v ->
-            ListItem(
-                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text(LibraryRules.detail(v)) },
-                leadingContent = { Thumbnail(context, v.uri) },
-                trailingContent = {
-                    val on = v.uri in favourites
-                    IconButton(onClick = { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) }) {
-                        Icon(if (on) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (on) "Remove from favourites" else "Add to favourites")
-                    }
-                },
-                modifier = Modifier.clickable { play(shown.map { RecentVideo(it.uri, it.title) }, v.uri) },
-            )
+            VideoCard(
+                context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
+                favourite = v.uri in favourites to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
+                modifier = Modifier.animateItem(),
+            ) { play(shown.map { RecentVideo(it.uri, it.title) }, v.uri) }
         }
     }
     if (link) LinkDialog(onDismiss = { link = false }) { url -> link = false; play(listOf(RecentVideo(url, StreamLink.title(url))), url) }
+}
+
+@Composable
+private fun Hero(context: Context, v: RecentVideo, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit) = Card(onClick = onPlay, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+        Picture(context, v.uri, v.title, 960)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xDD000000))))
+        IconButton(onClick = onRemove, modifier = Modifier.align(Alignment.TopEnd), colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White)) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
+        Row(Modifier.align(Alignment.BottomStart).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Continue watching", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelLarge)
+                Text(v.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (v.progress > 0) LinearProgressIndicator(progress = { v.progress }, modifier = Modifier.fillMaxWidth(0.8f), color = MaterialTheme.colorScheme.primaryContainer, trackColor = Color(0x55FFFFFF))
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) = Surface(onClick = click, modifier = modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+    Column(Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, null); Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, play: () -> Unit) =
+    Card(onClick = play, modifier = modifier, shape = RoundedCornerShape(20.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+            Picture(context, uri, title, 480)
+            if (info != null && info.durationMs > 0) Text(
+                TimeText.clock(info.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).background(Color(0xAA000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            favourite?.let { (on, toggle) ->
+                IconButton(onClick = toggle, modifier = Modifier.align(Alignment.TopEnd), colors = IconButtonDefaults.iconButtonColors(contentColor = if (on) Color(0xFFFFD54F) else Color.White)) {
+                    Icon(if (on) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (on) "Remove from favourites" else "Add to favourites")
+                }
+            }
+            if (progress > 0) LinearProgressIndicator(progress = { progress }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp))
+        }
+        Column(Modifier.padding(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+            if (info != null) Text(LibraryRules.detail(info.copy(durationMs = 0)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+
+/** The video's own picture, or a colour that always belongs to the same title. */
+@Composable
+private fun Picture(context: Context, uri: String, title: String, width: Int) {
+    val picture by produceState<Bitmap?>(null, uri) {
+        if (Build.VERSION.SDK_INT >= 29 && uri.startsWith("content:")) value = withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(width, width * 9 / 16), null) }.getOrNull()
+        }
+    }
+    val hue = AmbientRules.hue(title)
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.55f), Color.hsv((hue + 50) % 360, 0.6f, 0.3f)))), contentAlignment = Alignment.Center) {
+        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = Color(0x88FFFFFF))
+    }
 }
 
 @Composable
@@ -139,23 +208,8 @@ private fun LinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Open link") },
-        text = {
-            OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") },
-                supportingText = { Text("Direct video files, HLS, DASH and RTSP") })
-        },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") }, supportingText = { Text("Direct video files, HLS, DASH and RTSP") }) },
         confirmButton = { TextButton(enabled = url != null, onClick = { url?.let(onOpen) }) { Text("Play") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun Thumbnail(context: Context, uri: String) {
-    val picture by produceState<Bitmap?>(null, uri) {
-        if (Build.VERSION.SDK_INT >= 29) value = withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(240, 136), null) }.getOrNull()
-        }
-    }
-    Box(Modifier.size(96.dp, 54.dp).clip(MaterialTheme.shapes.small), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.VideoFile, null)
-    }
 }

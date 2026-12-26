@@ -14,10 +14,11 @@ int main(int n, char** v) {
   std::ifstream in(v[2], std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
   FILE* out = nullptr;
-  int threads = 1, seed = 0;
+  int threads = 1, seed = 0, vary = 0;
   for (int i = 3; i + 1 < n; i += 2) {
     if (!strcmp(v[i], "-o")) out = fopen(v[i + 1], "wb");
     if (!strcmp(v[i], "-t")) threads = atoi(v[i + 1]);
+    if (!strcmp(v[i], "-vary")) vary = atoi(v[i + 1]);  // change the thread count at every picture
     if (!strcmp(v[i], "-fuzz")) seed = atoi(v[i + 1]);
   }
   if (seed) { srand(seed); for (size_t i = 0; i < d.size() / 2000 + 3; i++) d[(size_t)rand() * 7919u % d.size()] = rand(); }
@@ -46,7 +47,7 @@ int main(int n, char** v) {
     }
   };
   bool ok = true;
-  for (size_t i = 0; ok && i + 1 < cut.size(); i++) { ok = dec->decode(&d[cut[i]], cut[i + 1] - cut[i], i); pull(); }
+  for (size_t i = 0; ok && i + 1 < cut.size(); i++) { if (vary) dec->setThreads(1 + i % threads); ok = dec->decode(&d[cut[i]], cut[i + 1] - cut[i], i); pull(); }
   dec->drain(); pull();
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   if (out) fclose(out);

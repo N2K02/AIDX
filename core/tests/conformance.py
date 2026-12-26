@@ -37,8 +37,8 @@ with tempfile.TemporaryDirectory() as t:
         subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-pix_fmt", "yuv420p", "-c:v", "libx264", *extra, "-x264-params", "log=-1" + (":" + params if params else ""), f], check=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", f"{t}/ref"], check=True)
         res = {}
-        for th in (1, 4):
-            r = subprocess.run([CLI, "h264", f, "-o", f"{t}/out", "-t", str(th)], capture_output=True, text=True)
+        for th in (1, 4, -4):
+            r = subprocess.run([CLI, "h264", f, "-o", f"{t}/out", "-t", str(abs(th)), "-vary", str(int(th < 0))], capture_output=True, text=True)
             a, b = open(f"{t}/ref", "rb").read(), open(f"{t}/out", "rb").read()
             if r.returncode: res[th] = f"crash {r.returncode}"
             elif a == b: res[th] = "exact"

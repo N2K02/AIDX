@@ -77,7 +77,7 @@ internal object HttpRules {
         .sortedBy { (name, _) -> if (name.startsWith("wlan")) 0 else if (name.startsWith("eth")) 1 else 2 }.firstOrNull()?.second
 }
 
-internal object TimeInput {
+internal object TypedTime {
     /** "90", "1:30" or "1:02:03" in milliseconds, or null. */
     fun parse(text: String): Long? {
         val p = text.trim().split(':')

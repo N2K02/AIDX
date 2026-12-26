@@ -1,0 +1,211 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.aidx.app
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.aidx.engine.ColourHelp
+import com.aidx.engine.PictureLook
+import com.aidx.engine.PicturePreset
+
+@Composable
+internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
+    Text("Up next", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+    LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+        itemsIndexed(ui.queue) { i, v ->
+            ListItem(
+                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                leadingContent = { if (i == ui.index) Icon(Icons.Rounded.GraphicEq, "Playing now", tint = MaterialTheme.colorScheme.primary) else Text("${i + 1}") },
+                modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
+    val tabs = listOf("Play", "Sound", "Subtitles", "Picture", "Cast")
+    PrimaryScrollableTabRow(selectedTabIndex = ui.moreTab, edgePadding = 12.dp) {
+        tabs.forEachIndexed { i, t -> Tab(selected = i == ui.moreTab, onClick = { ui.moreTab = i }, text = { Text(t) }) }
+    }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        when (ui.moreTab) {
+            0 -> PlayTab(ui, actions)
+            1 -> SoundTab(ui, actions)
+            2 -> SubtitleTab(ui, actions)
+            3 -> PictureTab(ui, actions)
+            else -> CastTab(ui, actions)
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
+    var clock by remember { mutableStateOf(false) }
+    Text("Finish by a set time", style = MaterialTheme.typography.titleMedium)
+    Text("Speeds up only the parts without dialogue when automatic subtitles are on. Otherwise the whole video plays a little faster.", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { clock = true }) { Text(if (ui.finishText.isEmpty()) "Choose time" else "Change time") }
+        if (ui.finishText.isNotEmpty()) { TextButton(onClick = actions::cancelFinish) { Text("Cancel") }; Text(ui.finishText) }
+    }
+    if (clock) {
+        val now = remember { java.util.Calendar.getInstance() }
+        val state = rememberTimePickerState(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
+        AlertDialog(
+            onDismissRequest = { clock = false }, title = { Text("Finish by") }, text = { TimeInput(state) },
+            confirmButton = { TextButton(onClick = { clock = false; actions.finishAt(state.hour, state.minute) }) { Text("Set") } },
+            dismissButton = { TextButton(onClick = { clock = false }) { Text("Cancel") } },
+        )
+    }
+    if (ui.batteryText.isNotEmpty()) Text("Battery: ${ui.batteryText}", style = MaterialTheme.typography.bodyMedium)
+    Text("Speed %.2f×".format(ui.speed), style = MaterialTheme.typography.titleMedium)
+    Slider(ui.speed, { actions.speed(Math.round(it * 20) / 20f) }, valueRange = 0.25f..4f)
+    val times = listOf(0, 15, 30, 45, 60)
+    Chips(
+        "Sleep timer" + (ui.sleepLeft?.let { " · $it min left" } ?: ""), times.map { if (it == 0) "Off" else "$it min" } + "End of video",
+        if (ui.stopAtEnd) times.size else if (ui.sleepLeft == null) 0 else -1,
+    ) { if (it == times.size) actions.stopAtEnd(true) else { actions.stopAtEnd(false); actions.sleep(times[it]) } }
+    Switcher("Repeat this video", "", ui.repeatOne, actions::repeatOne)
+    OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
+    Jump(actions::seek)
+    if (ui.bookmarks.isNotEmpty()) {
+        Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ui.bookmarks.forEach { at ->
+                InputChip(
+                    selected = false, onClick = { actions.seek(at) }, label = { Text(TimeText.clock(at)) },
+                    trailingIcon = { IconButton(onClick = { actions.removeBookmark(at) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Rounded.Close, "Remove ${TimeText.clock(at)}") } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
+    if (ui.audioTracks.size > 1) Chips("Audio track", ui.audioTracks.map { it.label }, ui.audioTracks.indexOfFirst { it.selected }) { actions.audioTrack(ui.audioTracks[it]) }
+    if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
+    if (ui.canBoost) {
+        Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
+        Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
+    }
+    Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
+}
+
+@Composable
+private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
+    if (ui.speechCapable) {
+        Switcher("Automatic subtitles", "Listens to the sound on this phone. Nothing is uploaded.", ui.speechOn, actions::speech)
+        Chips("Recognition", SpeechModel.entries.map { "${it.label} · ${it.megabytes} MB" }, ui.model.ordinal) { actions.model(SpeechModel.entries[it]) }
+        if (ui.model !in ui.modelsReady) {
+            val p = ui.download
+            if (p == null) Button(onClick = actions::downloadModel) { Text("Download ${ui.model.megabytes} MB once") }
+            else { Text("Downloading $p%"); LinearProgressIndicator(progress = { p / 100f }, modifier = Modifier.fillMaxWidth()) }
+        }
+        Switcher("Translate to English", "", ui.translate, actions::translate)
+        if (ui.speechNote.isNotEmpty()) Text(ui.speechNote, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ui.speechOn) {
+            var words by remember { mutableStateOf("") }
+            OutlinedTextField(words, { words = it; actions.findSpoken(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find something they said") }, leadingIcon = { Icon(Icons.Rounded.Search, null) })
+            ui.found.take(8).forEach { l ->
+                ListItem(
+                    headlineContent = { Text(l.text, maxLines = 2) }, leadingContent = { Text(TimeText.clock(l.startMs)) },
+                    modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.seek(l.startMs) },
+                )
+            }
+            OutlinedButton(onClick = actions::exportSpoken) { Text("Save as SRT file") }
+        }
+        HorizontalDivider()
+    } else Text("Automatic subtitles need a newer processor than this phone has.")
+    if (ui.textTracks.isNotEmpty()) Chips("Subtitles in this video", listOf("Off") + ui.textTracks.map { it.label }, ui.textTracks.indexOfFirst { it.selected } + 1) { actions.textTrack(ui.textTracks.getOrNull(it - 1)) }
+    OutlinedButton(onClick = { ui.panel = Panel.NONE; actions.addSubtitle() }) { Text("Add subtitle file") }
+    val sizes = listOf(75, 100, 130, 170)
+    Chips("Size", listOf("Small", "Normal", "Large", "Largest"), sizes.indexOf(ui.subtitlePercent)) { actions.subtitlePercent(sizes[it]) }
+    Stepper("Delay", ui.subtitleDelay, actions::subtitleDelay)
+}
+
+@Composable
+private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
+    if (!ui.aidx) Text("Colour controls work while AIDX decodes the video.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val look = ui.look
+    Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
+    Switcher("Automatic correction", "Fixes washed-out pictures and colour casts scene by scene", look.automatic) { actions.look(look.copy(automatic = it)) }
+    LookSlider("Warmth", look.temperature, -1f..1f) { actions.look(look.copy(temperature = it)) }
+    LookSlider("Tint", look.tint, -1f..1f) { actions.look(look.copy(tint = it)) }
+    LookSlider("Brightness", look.brightness, -0.5f..0.5f) { actions.look(look.copy(brightness = it)) }
+    LookSlider("Contrast", look.contrast, 0f..2f) { actions.look(look.copy(contrast = it)) }
+    LookSlider("Saturation", look.saturation, 0f..3f) { actions.look(look.copy(saturation = it)) }
+    LookSlider("Gamma", look.gamma, 0.3f..3f) { actions.look(look.copy(gamma = it)) }
+    Chips("Colour vision help", ColourHelp.entries.map { it.label }, look.help.ordinal) { actions.look(look.copy(help = ColourHelp.entries[it])) }
+    Chips("Shape", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { ui.panel = Panel.NONE; actions.screenshot() }) { Text("Save picture") }
+        TextButton(enabled = look.changed, onClick = { actions.look(PictureLook()) }) { Text("Reset colours") }
+    }
+}
+
+@Composable
+private fun CastTab(ui: PlayerUi, actions: PlayerActions) {
+    Text("Play this video on a Chromecast or Google TV on the same Wi-Fi.")
+    if (ui.casting) { Button(onClick = actions::stopCast) { Text("Stop casting") }; return }
+    Button(onClick = actions::findDevices) { Text("Find devices") }
+    if (ui.castNote.isNotEmpty()) Text(ui.castNote, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ui.castDevices.forEach { d ->
+        ListItem(headlineContent = { Text(d.name) }, leadingContent = { Icon(Icons.Rounded.Tv, null) }, modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.cast(d) })
+    }
+}
+
+@Composable
+private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) = Column {
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
+    }
+}
+
+@Composable
+private fun Switcher(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(on, change)
+}
+
+@Composable
+private fun Stepper(title: String, ms: Int, change: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text("$title  $ms ms", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    IconButton(onClick = { change((ms - 50).coerceAtLeast(-5000)) }) { Icon(Icons.Rounded.Remove, "$title earlier") }
+    IconButton(onClick = { change((ms + 50).coerceAtMost(5000)) }) { Icon(Icons.Rounded.Add, "$title later") }
+    TextButton(enabled = ms != 0, onClick = { change(0) }) { Text("Reset") }
+}
+
+@Composable
+private fun Jump(go: (Long) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val at = TypedTime.parse(text)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Jump to time") }, placeholder = { Text("1:02:03") })
+        Button(enabled = at != null, onClick = { at?.let(go) }) { Text("Go") }
+    }
+}
+
+@Composable
+private fun LookSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
+    Slider(value, change, Modifier.weight(1f), valueRange = range)
+}

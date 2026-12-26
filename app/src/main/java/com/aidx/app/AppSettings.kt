@@ -22,13 +22,20 @@ internal class AppSettings(context: Context) {
         get() = prefs.getBoolean("autoSwitch", true)
         set(v) = prefs.edit().putBoolean("autoSwitch", v).apply()
     var showStats: Boolean
-        get() = prefs.getBoolean("showStats", true)
-        set(v) = prefs.edit().putBoolean("showStats", v).apply()
+        get() = prefs.getBoolean("showFigures", false)
+        set(v) = prefs.edit().putBoolean("showFigures", v).apply()
     var pip by flag("pip", true)
     var background by flag("background", false)
     var gestures by flag("gestures", true)
     var resume by flag("resume", true)
     var autoNext by flag("autoNext", true)
+    var ambient by flag("ambient", true)
+    var batteryPlan by flag("batteryPlan", true)
+    var speech by flag("speech", false)
+    var translate by flag("translate", false)
+    var model: SpeechModel
+        get() = parseEnum(prefs.getString("model", null), SpeechModel.BALANCED)
+        set(v) = prefs.edit().putString("model", v.name).apply()
     var preset: Int
         get() = prefs.getInt("preset", -1)
         set(v) = prefs.edit().putInt("preset", v).apply()

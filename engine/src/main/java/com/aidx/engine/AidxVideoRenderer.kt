@@ -58,7 +58,7 @@ class AidxVideoRenderer(
         val threads = Processors.decoderThreads(Runtime.getRuntime().availableProcessors(), format.width, format.height, format.frameRate)
         EngineStats.reset()
         EngineStats.threads = threads
-        return AidxDecoder(codec, format, configOf(format), threads) { tuning.enhance }
+        return AidxDecoder(codec, format, configOf(format), threads, Processors.maxThreads(Runtime.getRuntime().availableProcessors()), tuning)
     }
 
     override fun setDecoderOutputMode(outputMode: Int) = Unit

@@ -388,6 +388,7 @@ class H264 final : public VideoDecoder {
     out_.clear(); wait_.clear(); dpb_.clear(); lastRef_.reset();
     prevMsb_ = prevLsb_ = prevFrameNum_ = prevOffset_ = 0; needIdr_ = true;
   }
+  void setThreads(int n) override { pool_.setActive(std::max(1, n)); }
   const std::string& error() const override { return err_; }
 
  private:

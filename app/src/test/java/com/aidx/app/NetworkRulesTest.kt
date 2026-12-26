@@ -69,10 +69,10 @@ class NetworkRulesTest {
     }
 
     @Test fun typedTimes() {
-        assertEquals(90_000L, TimeInput.parse("90"))
-        assertEquals(90_000L, TimeInput.parse(" 1:30 "))
-        assertEquals(3_723_000L, TimeInput.parse("1:02:03"))
-        for (bad in listOf("", "1:", "1:75", "a", "-5", "1:2:3:4")) assertNull(TimeInput.parse(bad))
+        assertEquals(90_000L, TypedTime.parse("90"))
+        assertEquals(90_000L, TypedTime.parse(" 1:30 "))
+        assertEquals(3_723_000L, TypedTime.parse("1:02:03"))
+        for (bad in listOf("", "1:", "1:75", "a", "-5", "1:2:3:4")) assertNull(TypedTime.parse(bad))
     }
 
     @Test fun bookmarksAndFavourites() {

@@ -4,6 +4,7 @@
 #include <GLES3/gl3.h>
 #include <string>
 #include "aidx.h"
+#include "grade.h"
 #include "view.h"
 
 namespace aidx {
@@ -26,6 +27,7 @@ class Gpu {
   EGLNativeWindowType win_ = 0;
   GLuint prog_ = 0, tex_[3] = {}, vao_ = 0;
   int w_ = 0, h_ = 0;
+  AutoGrade auto_;
   std::string err_;
 };
 

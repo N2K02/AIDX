@@ -13,4 +13,5 @@ for s in $(seq 1 "${1:-60}"); do
   for x in "h264 a" "h264 b" "mjpeg c"; do set -- $x; timeout 60 "$t/asan" "$1" "$t/$2" -t 2 -fuzz "$s" >"$t/log" 2>&1 || { echo "seed $s $x"; cat "$t/log"; exit 1; }; done
 done
 "$t/tsan" h264 "$t/a" -t 4
+"$t/tsan" h264 "$t/a" -t 4 -vary 1
 echo "fuzz passed"

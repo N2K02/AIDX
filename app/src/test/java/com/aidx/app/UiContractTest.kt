@@ -39,6 +39,13 @@ class UiContractTest {
         assertTrue(player.contains("setAutoEnterEnabled(") && player.contains("onPictureInPictureModeChanged("))
     }
 
+    @Test fun liveFiguresHaveAButtonAndStartHidden() {
+        val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        assertTrue(overlay.contains("actions.stats(!ui.showStats)"))
+        assertTrue(overlay.contains("if (ui.showStats && ui.stats.isNotEmpty())"))
+        assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("getBoolean(\"showFigures\", false)"))
+    }
+
     @Test fun noLogsPageAndNoStoredLogs() {
         assertFalse(main.contains("LOGS"))
         assertFalse(src("app/src/main/java/com/aidx/app/AppLog.kt").contains("appendText("))

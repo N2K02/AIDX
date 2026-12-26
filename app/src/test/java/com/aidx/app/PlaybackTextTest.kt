@@ -9,12 +9,12 @@ import org.junit.Test
 
 class PlaybackTextTest {
     private fun text(aidx: Boolean, stage: EnhanceStage = EnhanceStage.GPU, note: String = "") =
-        PlaybackText.stats(aidx, "c2.test", 2, 4f, stage, 6f, note, "", 10, 1, 0)
+        PlaybackText.stats(aidx, "c2.test", 2, 4f, stage, 6f, note, 3, 5, "", 10, 1, 0)
 
     @Test fun npuIsOnlyClaimedWhenItRan() {
         assertTrue(text(true, EnhanceStage.NPU).contains("NPU: sharpening"))
-        assertFalse(text(true, EnhanceStage.GPU).contains("NPU"))
-        assertTrue(text(true, EnhanceStage.GPU, "too slow").contains("NPU off: too slow"))
+        assertTrue(text(true, EnhanceStage.GPU, "the phone is hot").contains("NPU: resting (the phone is hot)"))
+        assertTrue(text(true).contains("Processor switches 3"))
     }
 
     @Test fun androidDecoderIsNamedHonestly() {
