@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as t:
         enc = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, "-frames:v", str(n), "-pix_fmt", pix, *opts, "-f", "ivf", f], capture_output=True, text=True)
         if enc.returncode: print("FAIL", name, "encoder:", enc.stderr[-300:]); bad += 1; continue
         out = "yuv420p" if pix == "gray" else pix
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-c:v", "libdav1d", "-i", f, "-fps_mode", "passthrough", "-autoscale", "0", "-f", "rawvideo", "-pix_fmt", pix, f"{t}/ref"], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-c:v", "libdav1d", "-i", f, "-fps_mode", "passthrough", "-noautoscale", "-f", "rawvideo", "-pix_fmt", pix, f"{t}/ref"], check=True)
         res = {}
         for th in (1, 6, -4):
             r = subprocess.run([CLI, "av1", f, "-o", f"{t}/out", "-t", str(abs(th)), "-vary", str(int(th < 0))], capture_output=True, text=True, timeout=300)
