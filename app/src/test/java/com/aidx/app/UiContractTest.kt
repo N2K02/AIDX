@@ -91,7 +91,8 @@ class UiContractTest {
         assertTrue(chip.substringAfter("override fun onDisabled()").substringBefore("override fun onReset()").contains("screen?.detach()"))
         // The decoder must leave the screen before the GPU may use it.
         assertTrue(chip.indexOf("give(s.input)") in 0 until chip.indexOf("s.attach(to"))
-        assertTrue(chip.contains("if (output !== to) { screen?.detach(); give(to) }"))
+        assertTrue(chip.contains("if (output !== to) { screen?.detach(forget = true); give(to) }"))
+        assertTrue("extras can come back while the chip draws alone", chip.substringAfter("override fun render(").substringBefore("override fun onPositionReset").contains("guard.recover("))
     }
 
     @Test fun oneBadVideoDoesNotDecideForTheNext() {
