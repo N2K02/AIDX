@@ -57,6 +57,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -242,10 +243,10 @@ class PlayerActivity : ComponentActivity() {
         remember = !hidden && (waiting != null || recents.find(uri) != null) // also true when Android restores the screen
         queue = waiting?.first ?: listOf(RecentVideo(uri, displayName(this, address)))
         index = waiting?.second ?: 0
-        positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
+        positionMs = recents.find(uri)?.resumeMs ?: 0L
         playWhenReady = true
         ui.queue = queue
-        tuning.refuse = false
+        tuning.refuse = false; tuning.sound = 0; turned = false
         memory.forget()
         readPhone()
         pilot.newVideo(adaptive = adaptive())
@@ -396,7 +397,7 @@ class PlayerActivity : ComponentActivity() {
             val address = queue.getOrNull(index)?.uri.orEmpty()
             val status = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
             if (Reconnect.worthIt(address, error.errorCode, status)) tryAgain()
-            else if (!tuning.refuse && decoding) switchToChip(R.string.switched_error)
+            else if (decoding && takeTurns(error)) Unit // the other decoder continues
             else if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && address.startsWith("http", true)) toast(R.string.not_a_video)
             else Toast.makeText(this@PlayerActivity, getString(R.string.cannot_play, error.errorCodeName), Toast.LENGTH_LONG).show()
         }
@@ -406,7 +407,7 @@ class PlayerActivity : ComponentActivity() {
             if (old.mediaItemIndex == new.mediaItemIndex) return
             save(old.mediaItemIndex, old.positionMs, lengthMs)
             // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
-            tuning.refuse = false
+            tuning.refuse = false; tuning.sound = 0; turned = false
             pilot.newVideo(adaptive = adaptive())
             player?.let { it.trackSelectionParameters = TrackMemory.askAgain(it.trackSelectionParameters) }
             index = new.mediaItemIndex
@@ -491,16 +492,31 @@ class PlayerActivity : ComponentActivity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
-    /** AIDX's decoder failed on this video: the chip continues at the same place, for this video only. */
-    private fun switchToChip(message: Int) {
-        val p = player ?: return
-        pilot.useChip()
-        tuning.refuse = true
+    /**
+     * One decoder of the engine failed: the other one continues at the same place, for this video only. That holds for
+     * the processor and the video chip, and for AIDX's and Android's sound. False when nobody is left.
+     */
+    private fun takeTurns(error: PlaybackException): Boolean {
+        val p = player ?: return false
+        val failed = (error as? ExoPlaybackException)?.rendererFormat
+        val mime = failed?.sampleMimeType.orEmpty()
+        when {
+            mime.startsWith("audio/") -> {
+                if (tuning.sound != 0 || SoundFormats.decoder(mime) == null) return false
+                tuning.sound = if (SoundFormats.ours(mime)) 2 else 1
+            }
+            tuning.refuse || turned -> return false
+            decoder == "AIDX" || failed == null -> { pilot.useChip(); tuning.refuse = true }
+            pilot.chipFails(failed.width, failed.height, failed.frameRate, broken = true) -> turned = true
+            else -> return false
+        }
+        EngineStats.event(SystemClock.elapsedRealtime(), "Brain: the other decoder took over after an error")
         policy.reset()
         p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
         p.prepare()
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        return true
     }
+    private var turned = false
 
     // ---- The connection broke: keep the place and try again
     private val retry = Runnable { player?.let { if (it.playbackState == Player.STATE_IDLE) it.prepare() } }
@@ -636,6 +652,7 @@ class PlayerActivity : ComponentActivity() {
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge)
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
+        if (ticks % 40 == 0 && p.isPlaying && ui.look.automatic) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
         if (ticks % 40 == 0 && p.isPlaying) threads.update(now, threadStats()).takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", "threads $it") }
         if (ui.panel == Panel.NONE) learnTaste()
@@ -652,7 +669,7 @@ class PlayerActivity : ComponentActivity() {
         tuning.voices.strength = if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())
-        ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
+        ambient?.update(ui.brainOn && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); lag.reset(); return }
         share(p, now, shown.toLong(), dropped.toLong())
@@ -665,6 +682,13 @@ class PlayerActivity : ComponentActivity() {
         if (decoder.isEmpty()) return
         if (!ui.aidx) {
             if (!toldMix && pilot.gaveToChip(f.width, f.height, f.frameRate)) { toldMix = true; autopilot.tell(now, "Video chip decodes this heavy video") }
+            // The chip can struggle too, for example with an unusual file.
+            if (!turned && policy.tooSlow(now, shown, dropped) && pilot.chipFails(f.width, f.height, f.frameRate, broken = false)) {
+                turned = true
+                autopilot.tell(now, "Processor took over, the video chip was late")
+                p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
+                lag.reset(); policy.reset()
+            }
             return
         }
         val need = EngineStats.workMs * Effort.SPARE / Processors.frameMs(realFps(f.frameRate))
@@ -811,7 +835,7 @@ class PlayerActivity : ComponentActivity() {
     /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
     private fun planBattery(p: ExoPlayer, now: Long) {
         val manager = getSystemService(BatteryManager::class.java)
-        if (!settings.batteryPlan || !p.isPlaying || p.duration == C.TIME_UNSET) return
+        if (!ui.brainOn || !p.isPlaying || p.duration == C.TIME_UNSET) return
         val left = ((p.duration - p.currentPosition) / p.playbackParameters.speed.coerceAtLeast(0.25f)).toLong()
         // Some phones report discharge as negative, others as positive.
         val drain = kotlin.math.abs(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE).takeIf { it != 0 && it != Int.MIN_VALUE }
@@ -911,7 +935,7 @@ class PlayerActivity : ComponentActivity() {
         private var level = 0f
         private var from = 0L
         private var target = 0L
-        override val enabled get() = settings.gestures && !ui.locked && player != null && cast?.active != true
+        override val enabled get() = !ui.locked && player != null && cast?.active != true
 
         override fun tap() { if (ui.controls) ui.controls = false else ui.touch() }
         override fun doubleTap(side: Int) { if (side == 0) actions.playPause() else actions.skip(side > 0) }

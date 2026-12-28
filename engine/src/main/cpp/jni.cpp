@@ -154,6 +154,15 @@ FN(void, screenJudge)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
   e->SetFloatArrayRegion(out, 0, 3, v);
 }
 
+// What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care; then 1 for a P3 screen.
+FN(void, screenColour)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
+  const auto& g = as<Screen>(h)->gpu;
+  jfloat v[11];
+  std::copy_n(&g.correction().black, 10, v);
+  v[10] = g.wide() ? 1.f : 0.f;
+  e->SetFloatArrayRegion(out, 0, 11, v);
+}
+
 // Fills size with the screen's pixels, scene with what AI colour measured and bars with the black borders inside the
 // video (left, top, right, bottom, and 1 when known). False before the first picture.
 FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArray scene, jfloatArray bars) {

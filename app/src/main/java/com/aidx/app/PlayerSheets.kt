@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,26 +86,19 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
     }
 }
 
+/** Rarely needed things stay out of sight until they are asked for. */
+@Composable
+private fun Folded(title: String, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable(title) { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) { Text(title); Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }
+    if (open) Column(verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+}
+
 @Composable
 private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
     var clock by remember { mutableStateOf(false) }
     Switcher("Brain", "Improves picture, sound and subtitles by itself, and takes back what does not help. What you change yourself stays. Off: the video as it is.", ui.brainOn, actions::brain)
     if (ui.brainOn) ui.decisions.take(4).forEach { Text(PlaybackText.decision(it), style = MaterialTheme.typography.bodyMedium) }
-    Text("Finish by a set time", style = MaterialTheme.typography.titleMedium)
-    Text("Speeds up only the parts without dialogue when automatic subtitles are on. Otherwise the whole video plays a little faster.", style = MaterialTheme.typography.bodySmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { clock = true }) { Text(if (ui.finishText.isEmpty()) "Choose time" else "Change time") }
-        if (ui.finishText.isNotEmpty()) { TextButton(onClick = actions::cancelFinish) { Text("Cancel") }; Text(ui.finishText) }
-    }
-    if (clock) {
-        val now = remember { java.util.Calendar.getInstance() }
-        val state = rememberTimePickerState(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
-        AlertDialog(
-            onDismissRequest = { clock = false }, title = { Text("Finish by") }, text = { TimeInput(state) },
-            confirmButton = { TextButton(onClick = { clock = false; actions.finishAt(state.hour, state.minute) }) { Text("Set") } },
-            dismissButton = { TextButton(onClick = { clock = false }) { Text("Cancel") } },
-        )
-    }
     if (ui.batteryText.isNotEmpty()) Text("Battery: ${ui.batteryText}", style = MaterialTheme.typography.bodyMedium)
     Text("Speed %.2f×".format(ui.speed), style = MaterialTheme.typography.titleMedium)
     Slider(ui.speed, { actions.speed(Math.round(it * 20) / 20f) }, valueRange = 0.25f..4f)
@@ -113,9 +107,6 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
         "Sleep timer" + (ui.sleepLeft?.let { " · $it min left" } ?: ""), times.map { if (it == 0) "Off" else "$it min" } + "End of video",
         if (ui.stopAtEnd) times.size else if (ui.sleepLeft == null) 0 else -1,
     ) { if (it == times.size) actions.stopAtEnd(true) else { actions.stopAtEnd(false); actions.sleep(times[it]) } }
-    Switcher("Repeat this video", "", ui.repeatOne, actions::repeatOne)
-    OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
-    Jump(actions::seek)
     if (ui.bookmarks.isNotEmpty()) {
         Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,25 +118,48 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
             }
         }
     }
+    OutlinedButton(onClick = actions::bookmark) { Text("Set a bookmark here") }
+    Folded("More") {
+        Switcher("Repeat this video", "", ui.repeatOne, actions::repeatOne)
+        OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
+        Jump(actions::seek)
+        Text("Finish by a set time", style = MaterialTheme.typography.titleMedium)
+        Text("Speeds up only the parts without dialogue when automatic subtitles are on. Otherwise the whole video plays a little faster.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { clock = true }) { Text(if (ui.finishText.isEmpty()) "Choose time" else "Change time") }
+            if (ui.finishText.isNotEmpty()) { TextButton(onClick = actions::cancelFinish) { Text("Cancel") }; Text(ui.finishText) }
+        }
+        if (clock) {
+            val now = remember { java.util.Calendar.getInstance() }
+            val state = rememberTimePickerState(now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
+            AlertDialog(
+                onDismissRequest = { clock = false }, title = { Text("Finish by") }, text = { TimeInput(state) },
+                confirmButton = { TextButton(onClick = { clock = false; actions.finishAt(state.hour, state.minute) }) { Text("Set") } },
+                dismissButton = { TextButton(onClick = { clock = false }) { Text("Cancel") } },
+            )
+        }
+    }
 }
 
 @Composable
 private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
     if (ui.audioTracks.size > 1) Chips("Audio track", ui.audioTracks.map { it.label }, ui.audioTracks.indexOfFirst { it.selected }) { actions.audioTrack(ui.audioTracks[it]) }
-    if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
-    if (ui.canBoost) {
-        Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
-        Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
-    }
     Switcher("Clearer voices", "Puts dialogue in front of music and effects", ui.clearVoices, actions::clearVoices)
-    Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
+    Folded("More") {
+        if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
+        if (ui.canBoost) {
+            Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
+            Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
+        }
+        Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
+    }
 }
 
 @Composable
 private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
     if (ui.speechCapable) {
         Switcher("Automatic subtitles", "Listens to the sound on this phone. Nothing is uploaded.", ui.speechOn, actions::speech)
-        Chips("Recognition", SpeechModel.entries.map { "${it.label} · ${it.megabytes} MB" }, ui.model.ordinal) { actions.model(SpeechModel.entries[it]) }
+        Folded("Recognition") { Chips("Quality", SpeechModel.entries.map { "${it.label} · ${it.megabytes} MB" }, ui.model.ordinal) { actions.model(SpeechModel.entries[it]) } }
         if (ui.model !in ui.modelsReady) {
             val p = ui.download
             if (p == null) Button(onClick = actions::downloadModel) { Text("Download ${ui.model.megabytes} MB once") }
@@ -212,21 +226,23 @@ private fun OnlineSearch(ui: PlayerUi, actions: PlayerActions) {
 private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
     if (!ui.picture) Text("Android shows this video directly, for example because it is HDR or protected. Colours cannot be changed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
-    Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
     Switcher("AI colour", "Lifts haze, brings dull and washed-out colours back to life and removes colour casts, scene by scene. Learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }
     Switcher("Compare", "Left half original, right half corrected", ui.compare, actions::compare)
-    LookSlider("Warmth", look.temperature, -1f..1f) { actions.look(look.copy(temperature = it)) }
-    LookSlider("Tint", look.tint, -1f..1f) { actions.look(look.copy(tint = it)) }
-    LookSlider("Brightness", look.brightness, -0.5f..0.5f) { actions.look(look.copy(brightness = it)) }
-    LookSlider("Contrast", look.contrast, 0f..2f) { actions.look(look.copy(contrast = it)) }
-    LookSlider("Saturation", look.saturation, 0f..3f) { actions.look(look.copy(saturation = it)) }
-    LookSlider("Gamma", look.gamma, 0.3f..3f) { actions.look(look.copy(gamma = it)) }
-    Chips("Colour vision help", ColourHelp.entries.map { it.label }, look.help.ordinal) { actions.look(look.copy(help = ColourHelp.entries[it])) }
     if (ui.cropped) OutlinedButton(onClick = actions::showBars) { Text("Show the black bars again") }
     Chips("Shape", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { ui.panel = Panel.NONE; actions.screenshot() }) { Text("Save picture") }
-        TextButton(enabled = look.changed, onClick = { actions.look(PictureLook()) }) { Text("Reset colours") }
+    }
+    Folded("Adjust colours by hand") {
+        Chips("Colour", PicturePreset.entries.map { it.label }, PicturePreset.entries.indexOfFirst { it.look == look.copy(help = ColourHelp.NONE) }) { actions.look(PicturePreset.entries[it].look.copy(help = look.help)) }
+        LookSlider("Warmth", look.temperature, -1f..1f) { actions.look(look.copy(temperature = it)) }
+        LookSlider("Tint", look.tint, -1f..1f) { actions.look(look.copy(tint = it)) }
+        LookSlider("Brightness", look.brightness, -0.5f..0.5f) { actions.look(look.copy(brightness = it)) }
+        LookSlider("Contrast", look.contrast, 0f..2f) { actions.look(look.copy(contrast = it)) }
+        LookSlider("Saturation", look.saturation, 0f..3f) { actions.look(look.copy(saturation = it)) }
+        LookSlider("Gamma", look.gamma, 0.3f..3f) { actions.look(look.copy(gamma = it)) }
+        Chips("Colour vision help", ColourHelp.entries.map { it.label }, look.help.ordinal) { actions.look(look.copy(help = ColourHelp.entries[it])) }
+        TextButton(enabled = look.changed, onClick = { actions.look(PictureLook(automatic = true)) }) { Text("Reset colours") }
     }
 }
 

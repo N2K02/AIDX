@@ -4,7 +4,8 @@ cli = sys.argv[1]; bad = 0
 def ff(*a, **k): return subprocess.run(['ffmpeg', '-v', 'error', '-y', *a], check=True, capture_output=True, **k).stdout
 CASES = [('ac3', 'ac3', '5.1', 48000, ['-b:a', '448k'], 'ac3'), ('ac3', 'ac3', 'stereo', 44100, ['-b:a', '192k'], 'ac3'), ('eac3', 'eac3', '5.1', 48000, ['-b:a', '384k'], 'eac3'),
          ('dca', 'dca', '5.1(side)', 48000, ['-strict', '-2', '-b:a', '1411k'], 'dts'), ('truehd', 'truehd', '5.1', 48000, ['-strict', '-2'], 'truehd'),
-         ('truehd', 'truehd', 'stereo', 96000, ['-strict', '-2'], 'truehd'), ('mp2', 'mp2', 'stereo', 48000, ['-b:a', '256k'], 'mp2'), ('alac', 'alac', 'stereo', 44100, [], 'mov')]
+         ('truehd', 'truehd', 'stereo', 96000, ['-strict', '-2'], 'truehd'), ('mp2', 'mp2', 'stereo', 48000, ['-b:a', '256k'], 'mp2'), ('alac', 'alac', 'stereo', 44100, [], 'mov'),
+         ('aac', 'aac', 'stereo', 44100, ['-b:a', '160k'], 'aac'), ('aac', 'aac', '5.1', 48000, ['-b:a', '384k'], 'aac'), ('mp3float', 'libmp3lame', 'stereo', 44100, ['-b:a', '192k'], 'mp3'), ('flac', 'flac', 'stereo', 48000, [], 'flac')]
 with tempfile.TemporaryDirectory() as t:
     for codec, enc, layout, rate, extra, box in CASES:
         n = {'stereo': 2}.get(layout, 6); f = f'{t}/x.mka' if box != 'mov' else f'{t}/x.mov'
@@ -19,7 +20,7 @@ with tempfile.TemporaryDirectory() as t:
             raw = open(f'{t}/p', 'rb').read(); at = 0; list_ = []
             while at < len(raw): k = struct.unpack_from('<I', raw, at)[0]; list_.append(raw[at + 4:at + 4 + k]); at += 4 + k
             joined = [b''.join(list_[i:i + 16]) for i in range(0, len(list_), 16)]; open(f'{t}/p', 'wb').write(b''.join(struct.pack('<I', len(j)) + j for j in joined))
-        config = re.search(r'\[STREAM\](.*?)\[/STREAM\]', info, re.S).group(1); config = hexes(config.split('extradata=', 1)[1]) if codec == 'alac' else b''
+        config = re.search(r'\[STREAM\](.*?)\[/STREAM\]', info, re.S).group(1); config = hexes(config.split('extradata=', 1)[1]) if codec in ('alac', 'aac', 'flac') else b''
         open(f'{t}/c', 'wb').write(config)
         said = subprocess.run([cli, codec, f'{t}/p', f'{t}/o', f'{t}/c'], check=True, capture_output=True, text=True).stdout.strip()
         ours = np.fromfile(f'{t}/o', '<i2').astype(int)

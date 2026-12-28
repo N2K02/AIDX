@@ -15,6 +15,7 @@ class MixTest {
 
     @Test fun theHeaviestVideosStartOnTheChip() {
         val p = pilot()
+        assertFalse("4K would keep most cores busy", p.accepts(ask(h264, 3840, 2160, 30f, 50_000_000))); assertFalse(p.accepts(ask(av1, 3840, 2160, 30f, 20_000_000)))
         assertFalse(p.accepts(ask(av1, 3840, 2160, 60f, 40_000_000)))
         assertFalse(p.accepts(ask(hevc, 3840, 2160, 60f, 40_000_000)))
         assertFalse(p.accepts(ask(h264, 3840, 2160, 60f, 100_000_000)))
@@ -24,9 +25,8 @@ class MixTest {
     @Test fun aidxKeepsWhatItCanDecodeInTime() {
         val p = pilot()
         assertTrue(p.accepts(ask(av1, 1920, 1080, 60f, 25_000_000)))
-        assertTrue(p.accepts(ask(av1, 3840, 2160, 30f, 20_000_000)))
         assertTrue(p.accepts(ask(hevc, 1920, 1080, 60f, 20_000_000)))
-        assertTrue(p.accepts(ask(h264, 3840, 2160, 30f, 50_000_000)))
+        assertTrue(p.accepts(ask(h264, 2560, 1440, 30f, 20_000_000)))
         assertTrue(p.accepts(ask(AidxNative.CODEC_MPEG4, 1280, 720, 24f)))
         assertTrue("size unknown", p.accepts(ask(av1, -1, -1, -1f)))
         assertFalse(p.gaveToChip(1920, 1080, 60f))
@@ -43,10 +43,10 @@ class MixTest {
 
     @Test fun lagHandsOverAndIsRememberedForThisKindOnly() {
         val m = Mix(); val p = pilot(m)
-        val video = ask(h264, 3840, 2160, 30f, 50_000_000)
+        val video = ask(h264, 1920, 1080, 60f, 20_000_000)
         assertTrue(p.accepts(video))
-        assertTrue(p.lags(3840, 2160, 30f))
-        assertFalse(p.accepts(video)); assertFalse("only once", p.lags(3840, 2160, 30f))
+        assertTrue(p.lags(1920, 1080, 60f))
+        assertFalse(p.accepts(video)); assertFalse("only once", p.lags(1920, 1080, 60f))
         assertTrue("a light one in the same list", p.accepts(ask(h264, 1280, 720, 30f)))
         val later = Mix().apply { load(m.save()) }
         assertFalse(pilot(later).accepts(video))
@@ -87,6 +87,17 @@ class MixTest {
             val p = pilot(heat = 4); p.accepts(ask(h264, 3840, 2160, first.second, 60_000_000)); p.hurry()
             for (t in 0L..700_000L step 1000L) assertFalse(p.step(t, first.first, 3840, 2160, first.second, true, 1f, t / 33, 0).moveDecoder)
         }
+    }
+
+    @Test fun theProcessorTakesOverWhenTheChipFails() {
+        val heavy = ask(hevc, 3840, 2160, 60f, 40_000_000); val light = ask(h264, 1920, 1080, 30f)
+        val p = pilot(); assertFalse(p.accepts(heavy))
+        assertFalse("late pictures are no reason to take what is far too heavy", p.chipFails(3840, 2160, 60f, broken = false))
+        assertTrue("a broken chip is", p.chipFails(3840, 2160, 60f, broken = true)); assertTrue(p.accepts(heavy))
+        assertFalse("no ping-pong", p.chipFails(3840, 2160, 60f, broken = true)); assertFalse(p.lags(3840, 2160, 60f)); assertFalse(p.gaveToChip(3840, 2160, 60f))
+        val q = pilot(); q.useChip(); assertFalse(q.accepts(light)); assertTrue(q.chipFails(1920, 1080, 30f, broken = false)); assertTrue(q.accepts(light))
+        assertFalse("a format AIDX does not know was never asked about", pilot().chipFails(1920, 1080, 30f, broken = true))
+        q.newVideo(adaptive = false); q.accepts(heavy); assertTrue("the next video starts afresh", q.gaveToChip(3840, 2160, 60f))
     }
 
     @Test fun damagedMemoryIsIgnored() {

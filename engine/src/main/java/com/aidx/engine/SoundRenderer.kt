@@ -64,11 +64,11 @@ internal class SoundPipe(format: Format) : SimpleDecoder<DecoderInputBuffer, Sim
     override fun release() { super.release(); decoder.close() }
 }
 
-/** Dolby, DTS and other sound that this phone cannot decode itself. */
-internal class SoundRenderer(handler: Handler, listener: AudioRendererEventListener, sink: AudioSink) : DecoderAudioRenderer<SoundPipe>(handler, listener, sink) {
+/** Dolby, DTS and other sound that phones often lack, and any common sound whose Android decoder failed. */
+internal class SoundRenderer(handler: Handler, listener: AudioRendererEventListener, sink: AudioSink, private val tuning: Tuning) : DecoderAudioRenderer<SoundPipe>(handler, listener, sink) {
     override fun getName() = "AidxSoundRenderer"
     override fun supportsFormatInternal(format: Format): Int = when {
-        !SoundDecoder.can(format.sampleMimeType) -> C.FORMAT_UNSUPPORTED_TYPE
+        !SoundDecoder.can(format.sampleMimeType) || !SoundFormats.take(format.sampleMimeType, tuning.sound) -> C.FORMAT_UNSUPPORTED_TYPE
         format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null -> C.FORMAT_UNSUPPORTED_DRM
         else -> C.FORMAT_HANDLED
     }

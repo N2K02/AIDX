@@ -15,7 +15,7 @@ internal object SoundNative {
     external fun close(handle: Long)
 }
 
-/** Which sounds AIDX decodes itself. Android goes first where a phone can do it. */
+/** Which sounds AIDX decodes itself: always those that phones often lack, and the common ones when Android's decoder fails. */
 object SoundFormats {
     /** The decoder's name for a Media3 or Android sound type, or null. */
     fun decoder(mime: String?): String? = when (mime?.lowercase()?.substringBefore(';')?.trim()) {
@@ -26,16 +26,25 @@ object SoundFormats {
         "audio/mpeg-l1" -> "mp1"
         "audio/mpeg-l2" -> "mp2"
         "audio/alac" -> "alac"
+        "audio/mp4a-latm" -> "aac"
+        "audio/mpeg" -> "mp3float"
+        "audio/flac" -> "flac"
         else -> null
     }
+    private val shared = setOf("aac", "mp3float", "flac")
+    /** AIDX goes first for these. */
+    fun ours(mime: String?): Boolean = decoder(mime).let { it != null && it !in shared }
+    /** [state]: 0 as usual, 1 Android's decoder failed, 2 AIDX's own failed. */
+    fun take(mime: String?, state: Int): Boolean = if (ours(mime)) state != 2 else decoder(mime) != null && state == 1
     /** A name people know, for messages. */
     fun label(mime: String?): String = when (decoder(mime)) {
-        "ac3" -> "Dolby Digital"; "eac3" -> "Dolby Digital Plus"; "dca" -> "DTS"; "truehd" -> "Dolby TrueHD"; "mp1", "mp2" -> "MPEG sound"; "alac" -> "Apple Lossless"
+        "ac3" -> "Dolby Digital"; "eac3" -> "Dolby Digital Plus"; "dca" -> "DTS"; "truehd" -> "Dolby TrueHD"; "mp1", "mp2" -> "MPEG sound"; "alac" -> "Apple Lossless"; "aac" -> "AAC"; "mp3float" -> "MP3"; "flac" -> "FLAC"
         else -> mime?.substringAfter('/')?.uppercase() ?: "unknown"
     }
     /** Setup data in the form the decoder expects. Players keep only the inner part of Apple's. */
     fun config(decoder: String, data: ByteArray?): ByteArray? = when {
         data == null || data.isEmpty() -> null
+        decoder == "aac" || decoder == "flac" -> data
         decoder != "alac" -> null // the others carry everything in their packets
         data.size >= 12 && String(data, 4, 4, Charsets.US_ASCII) == "alac" -> data
         else -> ByteBuffer.allocate(12 + data.size).order(ByteOrder.BIG_ENDIAN).putInt(12 + data.size).put("alac".toByteArray()).putInt(0).put(data).array()

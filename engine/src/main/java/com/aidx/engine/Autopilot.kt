@@ -193,9 +193,9 @@ class Autopilot(private val experience: Experience = Experience()) {
     private fun sharpness(m: Moment): Float {
         if (m.width <= 0 || m.height <= 0 || m.screenWidth <= 0 || m.screenHeight <= 0) return NORMAL_SHARPNESS
         val larger = maxOf(m.screenWidth, m.screenHeight).toFloat() / maxOf(m.width, m.height)
-        val need = (0.15f + 0.35f * (larger - 0.75f)).coerceIn(0.1f, 0.7f)
+        val need = (0.2f + 0.38f * (larger - 0.75f)).coerceIn(0.1f, 0.7f)
         val bits = if (m.bitrate > 0 && m.fps > 0f) m.bitrate / (m.width.toFloat() * m.height * m.fps) else GOOD_BITS
-        val clean = (bits / GOOD_BITS).coerceIn(0.6f, 1f) // the GPU removes compression damage first
+        val clean = (bits / GOOD_BITS).coerceIn(0.75f, 1f) // the GPU removes compression damage first
         return Math.round(need * clean * 20) / 20f
     }
 

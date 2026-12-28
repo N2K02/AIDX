@@ -199,8 +199,8 @@ class AidxRenderersFactory(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
         audioSink: AudioSink, eventHandler: Handler, eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
     ) {
+        out.add(SoundRenderer(eventHandler, eventListener, audioSink, tuning)) // asked first, and modest about what Android does well
         super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
-        out.add(SoundRenderer(eventHandler, eventListener, audioSink))
     }
 
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {

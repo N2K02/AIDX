@@ -12,7 +12,7 @@ class SoundTest {
     @Test fun everySoundTypeFindsItsDecoder() {
         assertEquals("ac3", SoundFormats.decoder("audio/ac3")); assertEquals("eac3", SoundFormats.decoder("audio/eac3-joc"))
         assertEquals("dca", SoundFormats.decoder("audio/vnd.dts.hd;profile=lbr")); assertEquals("truehd", SoundFormats.decoder("audio/true-hd")); assertEquals("mp2", SoundFormats.decoder("audio/mpeg-L2"))
-        assertNull(SoundFormats.decoder("audio/mp4a-latm")); assertNull(SoundFormats.decoder(null))
+        assertNull(SoundFormats.decoder("audio/opus")); assertNull(SoundFormats.decoder(null))
         assertEquals("DTS", SoundFormats.label("audio/vnd.dts")); assertEquals("AC4", SoundFormats.label("audio/ac4"))
     }
 
@@ -21,6 +21,13 @@ class SoundTest {
         val c = checkNotNull(SoundFormats.config("alac", inner))
         assertEquals(36, c.size); assertEquals(36, c[3].toInt()); assertEquals("alac", String(c, 4, 4))
         assertTrue(c.contentEquals(SoundFormats.config("alac", c))); assertNull(SoundFormats.config("ac3", inner))
+    }
+
+    @Test fun eachSoundDecoderStandsInForTheOther() {
+        assertTrue(SoundFormats.take("audio/ac3", 0) && SoundFormats.take("audio/ac3", 1)); assertTrue("ours failed", !SoundFormats.take("audio/ac3", 2))
+        assertTrue("Android does this well", !SoundFormats.take("audio/mp4a-latm", 0) && !SoundFormats.take("audio/mpeg", 2)); assertTrue(SoundFormats.take("audio/mp4a-latm", 1) && SoundFormats.take("audio/flac", 1))
+        assertTrue("unknown", (0..2).none { SoundFormats.take("audio/opus", it) })
+        val c = byteArrayOf(17, 144.toByte()); assertTrue(c.contentEquals(SoundFormats.config("aac", c)))
     }
 
     private fun fold(channels: Int, loud: Int, strength: Float = 0f, keep: Boolean = false, level: Int = 8000): Pair<Int, ShortArray> {

@@ -1,4 +1,5 @@
 #include "gpu.h"
+#include <cstring>
 
 namespace aidx {
 namespace {
@@ -56,18 +57,25 @@ void main() {
 #else
   float s = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += Y(uv + (vec2(x, y) - 1.5) * step1);
-  color = vec4(vec3(clamp(light(s / 16.0), 0.0, 1.0)), 1.0);
+  s = light(s / 16.0);
+  vec2 c = vec2(dot(texture(tu, uv).rg, pick), dot(texture(tv, uv).rg, pick));  // the colour planes are small already
+  if (direct) { c = (c - range.x) * range.y; color = vec4(clamp(vec3(c.y, s, c.x), 0.0, 1.0), 1.0); return; }
+  c = (c - 128.0 / 255.0) * range.z;
+  color = vec4(clamp(vec3(s + matrix.x * c.y, s - matrix.y * c.x - matrix.z * c.y, s + matrix.w * c.x), 0.0, 1.0), 1.0);
 #endif
 }
 #elif PASS == 2
 uniform sampler2D ts;
-void main() {   // brightness only
-  float s = 0.0, n = 0.0;
+uniform bool first;
+void main() {   // brightness, the weakest of the three colours (high where a veil lies over everything), colourfulness
+  vec3 s = vec3(0.0); float n = 0.0;
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
     float w = exp(-float(x * x + y * y) / 4.0);
-    s += w * dot(texture(ts, uv + vec2(x, y) * step1).rgb, vec3(0.2126, 0.7152, 0.0722)); n += w;
+    vec3 a = texture(ts, uv + vec2(x, y) * step1).rgb;
+    if (first) { float d = min(a.r, min(a.g, a.b)); a = vec3(dot(a, vec3(0.2126, 0.7152, 0.0722)), d, max(a.r, max(a.g, a.b)) - d); }
+    s += w * a; n += w;
   }
-  color = vec4(vec3(s / n), 1.0);
+  color = vec4(s / n, 1.0);
 }
 #else
 void main() { color = vec4(vec3(Y((floor(uv * step1) + 0.5 + floor(size * 0.5 - step1 * 0.5)) / size)), 1.0); }
@@ -82,10 +90,12 @@ uniform float smooth1; // colour steps in soft areas up to this size are smoothe
 uniform vec4 look;    // brightness, contrast, saturation, gamma
 uniform vec4 fix;     // AI colour: black, white, colour cast u, v
 uniform vec4 fix2;    // AI colour: gamma, saturation, clarity, life for dull colours
+uniform vec2 fix3;    // AI colour: haze per area, care for skin
+uniform bool wide;    // the screen takes Display P3
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
 uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
-uniform sampler2D ta; // brightness of the surroundings
+uniform sampler2D ta; // the surroundings: brightness, veil, colourfulness
 #ifndef CHIP
 uniform float detail; // 1 when a network supplied what enlarging adds
 uniform bool weave;   // two moments in alternating lines (interlaced video)
@@ -177,34 +187,62 @@ void main() {
 #endif
   vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look, a = plain ? vec4(0.0, 1.0, 0.0, 0.0) : fix;
   vec4 b = plain ? vec4(1.0, 1.0, 0.0, 0.0) : fix2;
+  vec2 e = plain ? vec2(0.0) : fix3;
+  vec3 area = b.z > 0.0 ? texture(ta, uv).rgb : vec3(0.0);
+  if (e.x > 0.0 && b.z > 0.0) {
+    // A veil adds the same light everywhere in an area. Taking it away brings back contrast and colour there. Around
+    // the brightness of the area itself, so it does not simply become dark; white stays white.
+    float veil = 0.55 * e.x * smoothstep(0.08, 0.5, area.g - a.x) * (1.0 - 0.6 * smoothstep(0.75, 0.95, area.r));
+    float pivot = mix(area.r, 0.92, 0.35);
+    y = (y - pivot * veil) / (1.0 - veil);
+    c /= 1.0 - veil;
+  }
   float before = y;
   if (b.z > 0.0) {  // soft limit: strong edges get no halo, black and white stay
-    float d = y - texture(ta, uv).r;
+    float d = y - area.r;
     y += b.z * d * exp(-d * d * 24.0) * smoothstep(0.0, 0.12, y) * smoothstep(1.0, 0.85, y);
   }
   y = (y - a.x) / (a.y - a.x);
   if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
   c -= a.zw;
   if (b.z > 0.0) c *= clamp((y + 0.05) / (before + 0.05), 0.8, 1.25);  // colour follows brightness, as it does in real light
-  if (b.w > 0.0) {
-    float s = length(c);
-    float skin = max(0.0, dot(c / max(s, 1e-4), vec2(-0.45, 0.89)));  // faces must not turn orange
-    c *= 1.0 + b.w * max(0.0, 1.0 - s / 0.28) * (1.0 - 0.6 * pow(skin, 6.0)) * smoothstep(0.004, 0.03, s);
-  }
   c *= b.y * k.z;
+  float s1 = length(c);
+  if (s1 > 0.004 && (b.w > 0.0 || e.y > 0.0)) {
+    vec2 way = c / s1;
+    const vec2 SKIN = vec2(-0.53, 0.848);  // where faces of every tone lie, from very light to very dark
+    float near = smoothstep(0.86, 0.97, dot(way, SKIN));
+    // Dull colours gain most, the greens and blues of nature a little more, faces less so they never turn orange.
+    float nature = smoothstep(0.1, 0.8, -way.y);
+    c *= 1.0 + b.w * max(0.0, 1.0 - s1 / 0.3) * (1.0 - 0.65 * near) * (1.0 + 0.35 * nature) * smoothstep(0.004, 0.03, s1);
+    float face = e.y * near * smoothstep(0.025, 0.05, s1) * (1.0 - smoothstep(0.2, 0.3, s1)) * smoothstep(0.12, 0.28, y) * (1.0 - smoothstep(0.88, 0.98, y));
+    if (face > 0.0) {
+      vec2 off = c - SKIN * dot(c, SKIN);   // greenish or purple towards the natural line
+      c -= off * 0.45 * face;
+      c *= 1.0 + 0.4 * face * max(0.0, 1.0 - length(c) / 0.12);  // pale faces get some blood
+    }
+    if (wide && !plain) c *= 1.0 + 0.16 * e.y * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
+  }
   y = (y - 0.5) * k.y + 0.5 + k.x;
 #ifdef CHIP
   vec4 m = vec4(1.5748, 0.1873, 0.4681, 1.8556);
 #else
   vec4 m = matrix;
 #endif
-  vec3 rgb = clamp(vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x), 0.0, 1.0);
+  // P3 can show a little more than ordinary video, so what lies just outside is kept until the end.
+  float beyond = wide ? 0.2 : 0.0;
+  vec3 rgb = clamp(vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x), -beyond, 1.0 + beyond);
 #ifndef CHIP
-  if (curve > 0) rgb = toScreen(rgb);
+  if (curve > 0) rgb = toScreen(clamp(rgb, 0.0, 1.0));
 #endif
-  if (!plain) rgb = clamp(grade * rgb, 0.0, 1.0);
+  if (!plain) rgb = clamp(grade * rgb, -beyond, 1.0 + beyond);
   if (split > 0.0 && abs(gl_FragCoord.x - split) < 1.5) { color = vec4(1.0); return; }
-  if (k.w != 1.0) rgb = pow(rgb, vec3(1.0 / k.w));
+  if (k.w != 1.0) rgb = sign(rgb) * pow(abs(rgb), vec3(1.0 / k.w));
+  if (wide) {  // the same colours, written in the numbers of the P3 screen
+    vec3 l = sign(rgb) * pow(abs(rgb), vec3(2.2));
+    l = vec3(dot(l, vec3(0.8225, 0.1774, 0.0)), dot(l, vec3(0.0332, 0.9669, 0.0)), dot(l, vec3(0.0171, 0.0724, 0.9108)));
+    rgb = pow(clamp(l, 0.0, 1.0), vec3(1.0 / 2.2));
+  }
   if (smooth1 > 0.0 && !plain) rgb += (noise(gl_FragCoord.xy + 5.0) - 0.5) / 255.0;  // hides the last steps
   color = vec4(rgb, 1.0);
 })";
@@ -265,7 +303,17 @@ bool Gpu::attach(EGLNativeWindowType window) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
     const EGLint size[] = {EGL_WIDTH, offscreen_, EGL_HEIGHT, offscreen_, EGL_NONE};
-    surf_ = offscreen_ ? eglCreatePbufferSurface(dpy_, cfg_, size) : eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
+    wide_ = false;
+    if (offscreen_) { surf_ = eglCreatePbufferSurface(dpy_, cfg_, size); wide_ = wideTest; }
+    else {
+      // Display P3 where the phone offers it; Android then maps it to whatever the screen can do.
+      const char* can = eglQueryString(dpy_, EGL_EXTENSIONS);
+      const EGLint p3[] = {0x309D /* EGL_GL_COLORSPACE_KHR */, 0x3490 /* DISPLAY_P3_PASSTHROUGH_EXT */, EGL_NONE};
+      surf_ = EGL_NO_SURFACE;
+      if (can && std::strstr(can, "EGL_EXT_gl_colorspace_display_p3_passthrough")) surf_ = eglCreateWindowSurface(dpy_, cfg_, window, p3);
+      wide_ = surf_ != EGL_NO_SURFACE;
+      if (!wide_) surf_ = eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
+    }
     if (surf_ == EGL_NO_SURFACE) return fail("could not attach to the screen surface");
     win_ = window; parked_ = false;
   }
@@ -352,6 +400,8 @@ void Gpu::surroundings(bool chip, const ChipPicture* c, int w, int h) {
   source(p, chip, c);
   glUniform2f(at(p, "step1"), .25f / a, .25f / b);
   if (!chip) {
+    glUniform4fv(at(p, "matrix"), 1, matrix_);
+    glUniform1i(at(p, "direct"), direct_);
     glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
     glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
   }
@@ -364,6 +414,7 @@ void Gpu::surroundings(bool chip, const ChipPicture* c, int w, int h) {
     source(p, false, nullptr);
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, small_[i - 1]);
+    glUniform1i(at(p, "first"), i == 1);
     // The first round gathers whole areas, the second smooths what is left.
     glUniform2f(at(p, "step1"), (i == 1 ? .4f : 1.6f) / m, (i == 1 ? .4f : 1.6f) / n);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -429,6 +480,8 @@ bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correc
   glUniform4f(at(p, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
   glUniform4f(at(p, "fix"), x.black, x.white, x.u, x.v);
   glUniform4f(at(p, "fix2"), x.gamma, x.saturation, x.clarity, x.vivid);
+  glUniform2f(at(p, "fix3"), x.haze, x.care);
+  glUniform1i(at(p, "wide"), wide_);
   glUniform1f(at(p, "split"), look.compare > 0 ? (float)(sw_ / 2) : 0.f);
   glUniformMatrix3fv(at(p, "grade"), 1, GL_TRUE, look.grade);
   glUniform4f(at(p, "crop"), look.left, look.top, 1 - look.left - look.right, 1 - look.top - look.bottom);
@@ -455,7 +508,7 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(kind, k, GL_LINEAR);
   for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(kind, k, GL_CLAMP_TO_EDGE);
   Correction x = look.automatic > 0 ? auto_.step() : Correction();
-  if (!extras) x.clarity = 0;
+  if (!extras) x.clarity = x.haze = 0;
   if (extras || drawn_ % 12 == 0) surroundings(true, &c, c.width, c.height);
   if (extras && drawn_ % 24 == 6 && std::min(c.width, c.height) >= kTile) {
     target(3, kTile, kTile);
@@ -511,6 +564,9 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   pick_[0] = deep ? unit : 1.f; pick_[1] = deep ? 256 * unit : 0.f;
   planeRange_ = range(f.fullRange);
   const Correction x = look.automatic > 0 ? auto_.update(f) : Correction();
+  const Matrix c = matrix(f.colorspace == 4 ? 2 : f.colorspace, f.width, f.height);
+  matrix_[0] = c.rv; matrix_[1] = c.gu; matrix_[2] = c.gv; matrix_[3] = c.bu;
+  direct_ = f.colorspace == 4;
   if (x.clarity > 0) surroundings(false, nullptr, f.width, f.height);
   if (drawn_ % 24 == 6 && std::min(f.width, f.height) >= kTile) {
     piece_.resize(kTile * kTile);
@@ -526,9 +582,8 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   if (!p) return false;
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, sw_, sh_);
-  const Matrix c = matrix(f.colorspace == 4 ? 2 : f.colorspace, f.width, f.height);
   const Turn t = turn(degrees);
-  glUniform4f(at(p, "matrix"), c.rv, c.gu, c.gv, c.bu);
+  glUniform4fv(at(p, "matrix"), 1, matrix_);
   glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
   glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
   glUniform1i(at(p, "curve"), f.transfer == 16 ? 1 : f.transfer == 18 ? 2 : 0);

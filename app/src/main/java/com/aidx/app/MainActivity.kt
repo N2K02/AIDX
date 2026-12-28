@@ -151,7 +151,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                 Screen.HOME, Screen.NETWORK, Screen.PRIVATE -> Unit
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
-                    SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }
+                    SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, next video") { page = it }
                     SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
                     HorizontalDivider(Modifier.padding(top = 8.dp))
                     ListItem(
@@ -202,9 +202,9 @@ private fun BrainPage(settings: AppSettings) {
     var lessons by remember { mutableStateOf(Experience().apply { load(settings.experience) }.lessons()) }
     var learned by remember { mutableStateOf(listOf(settings.brain, settings.experience, settings.costs, settings.mix, settings.chip).any { it.isNotEmpty() }) }
     val events = remember { EngineStats.history() }
-    Text("The brain watches every video and gives each part of the work to whatever does it best on this phone. There is nothing to set.", style = MaterialTheme.typography.bodyMedium)
-    Node("CPU", "AIDX's own decoders, on up to $cores cores. Also listens for automatic subtitles.", Color(0xFF4FC3F7))
-    Node("Chip", "The phone's video chip decodes what is too heavy for the processor.", Color(0xFFCE93D8))
+    Text("AIDX is one engine with four parts. The brain gives each part of the work to whatever does it best on this phone, and lets another part step in when one cannot. There is nothing to set.", style = MaterialTheme.typography.bodyMedium)
+    Node("CPU", "Decodes pictures and sound with AIDX's own code, on up to $cores cores. Also listens for automatic subtitles.", Color(0xFF4FC3F7))
+    Node("Chip", "The phone's video chip decodes what would be hard work for the processor.", Color(0xFFCE93D8))
     Node("GPU", "Lifts haze, revives dull colours, cleans compression damage, sharpens and enlarges, whoever decoded the picture.", Color(0xFF81C784))
     Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and adds missing detail to small videos when it is fast enough.", Color(0xFFFFB74D))
     if (lessons.isNotEmpty()) {
@@ -225,8 +225,6 @@ private fun BrainPage(settings: AppSettings) {
 private fun PlaybackPage(settings: AppSettings) {
     var pip by remember { mutableStateOf(settings.pip) }
     var background by remember { mutableStateOf(settings.background) }
-    var gestures by remember { mutableStateOf(settings.gestures) }
-    var resume by remember { mutableStateOf(settings.resume) }
     var next by remember { mutableStateOf(settings.autoNext) }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { /* sound continues either way */ }
     Toggle("Picture in picture", "Keep the video in a small window when you leave the app", pip) { pip = it; settings.pip = it }
@@ -234,12 +232,6 @@ private fun PlaybackPage(settings: AppSettings) {
         background = it; settings.background = it
         if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    var plan by remember { mutableStateOf(settings.batteryPlan) }
-    var glow by remember { mutableStateOf(settings.ambient) }
-    Toggle("Finish on battery", "If the battery would not last to the end, pause extras, then let the video chip do everything", plan) { plan = it; settings.batteryPlan = it }
-    Toggle("Ambient light", "Fill the empty bars with the colours of the picture", glow) { glow = it; settings.ambient = it }
-    Toggle("Gestures", "Swipe to seek or change brightness and volume, double-tap to skip, hold for 2×", gestures) { gestures = it; settings.gestures = it }
-    Toggle("Resume", "Continue a video where you stopped", resume) { resume = it; settings.resume = it }
     Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
 }
 

@@ -10,7 +10,7 @@ set(F ${CMAKE_CURRENT_BINARY_DIR}/ffmpeg)
 file(MAKE_DIRECTORY ${F})
 set(FF_ARGS --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-avdevice --disable-avformat --disable-avfilter
   --disable-swscale --disable-swresample --disable-postproc --disable-network --disable-iconv --disable-debug --disable-x86asm --enable-pic
-  --enable-pthreads --enable-static --disable-shared --enable-decoder=ac3,eac3,dca,truehd,mlp,mp1,mp2,alac --enable-parser=dca)
+  --enable-pthreads --enable-static --disable-shared --enable-decoder=ac3,eac3,dca,truehd,mlp,mp1,mp2,alac,aac,mp3float,flac --enable-parser=dca)
 if(ANDROID)
   if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "arm64-v8a")
     set(FF_ARCH aarch64)
@@ -37,7 +37,7 @@ find_program(FF_MAKE make REQUIRED)
 include(ProcessorCount)
 ProcessorCount(FF_JOBS)
 add_custom_command(OUTPUT ${F}/libavcodec/libavcodec.a ${F}/libavutil/libavutil.a
-  COMMAND ${FF_MAKE} -s -j${FF_JOBS} libavcodec/libavcodec.a libavutil/libavutil.a WORKING_DIRECTORY ${F} VERBATIM)
+  COMMAND ${FF_MAKE} -s -j${FF_JOBS} libavcodec/libavcodec.a libavutil/libavutil.a DEPENDS ${F}/${FF_KEY} WORKING_DIRECTORY ${F} VERBATIM)  # another choice of formats means another build
 add_custom_target(ffmpeg_build DEPENDS ${F}/libavcodec/libavcodec.a)
 add_library(ffmpeg_sound INTERFACE)
 add_dependencies(ffmpeg_sound ffmpeg_build)

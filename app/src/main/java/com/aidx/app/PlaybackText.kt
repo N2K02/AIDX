@@ -19,12 +19,12 @@ internal object PlaybackText {
         chip: ChipWork? = null, judge: FloatArray = floatArrayOf(-1f, 0f, 0f),
     ): String = buildList {
         if (aidx) {
-            add("AIDX decoder · CPU threads $threads · %.1f ms of work per picture".format(workMs) + when (ease) { 0 -> ""; 1 -> " · less smoothing"; else -> " · side pictures left out" })
+            add("AIDX engine · CPU threads $threads · %.1f ms of work per picture".format(workMs) + when (ease) { 0 -> ""; 1 -> " · less smoothing"; else -> " · side pictures left out" })
             add(if (gpuNote.isEmpty()) "GPU: colour and scaling" + (if (stage == EnhanceStage.GPU) ", clean-up, sharpening" else "") else "GPU: $gpuNote")
             add(if (stage == EnhanceStage.NPU) "NPU: ${task.label} %.1f ms".format(npuMs) else if (judged(judge).isEmpty()) "NPU: resting" + if (reason.isEmpty()) "" else " ($reason)" else judged(judge))
             add("Processor switches $switches · pictures ready $ready")
         } else {
-            add("Video chip" + if (decoder.isEmpty()) "" else " · $decoder")
+            add("AIDX engine · video chip" + if (decoder.isEmpty()) "" else " · $decoder")
             add(when (chip) { ChipWork.FULL -> "GPU: AI colour, clean-up, sharpening"; ChipWork.LIGHT -> "GPU: AI colour"; else -> "GPU: resting, the chip draws directly" } + if (gpuNote.isEmpty()) "" else " ($gpuNote)")
             if (chip != null && judged(judge).isNotEmpty()) add(judged(judge))
         }

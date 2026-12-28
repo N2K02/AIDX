@@ -275,7 +275,8 @@ private fun TopRow(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) = Row(
 @Composable
 private fun ProcessorBadge(ui: PlayerUi) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
     if (ui.casting) { Text("Playing on TV", color = Color(0xFFB3E5FC), style = MaterialTheme.typography.labelSmall); return@Row }
-    if (ui.aidx) Chip("CPU", true, Color(0xFF4FC3F7)) else Chip("Video chip", true, Color(0xFFCE93D8))
+    Chip("CPU", ui.aidx || ui.speechOn, Color(0xFF4FC3F7))
+    Chip("Chip", !ui.aidx, Color(0xFFCE93D8))
     Chip("GPU", ui.picture, Color(0xFF81C784))
     Chip("NPU", ui.judging || ui.stage == EnhanceStage.NPU, Color(0xFFFFB74D))
 }
@@ -324,19 +325,17 @@ private fun BottomArea(ui: PlayerUi, actions: PlayerActions) = Column(Modifier.f
     }
     Timeline(ui, actions)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Pill(Icons.Rounded.Lock, "Lock") { actions.lock(true) }
         if (!ui.playing && !ui.casting) {
             Pill(Icons.Rounded.ChevronLeft, "Frame") { ui.touch(); actions.frame(false) }
             Pill(Icons.Rounded.ChevronRight, "Frame") { ui.touch(); actions.frame(true) }
         }
-        Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), ui.speed != 1f) { ui.touch(); actions.speed(if (ui.speed >= 2f) 1f else ui.speed + 0.25f) }
         Pill(Icons.Rounded.Subtitles, "Subtitles", ui.speechOn || ui.textTracks.any { it.selected }) { ui.panel = Panel.MORE; ui.moreTab = 2 }
         Pill(Icons.Rounded.Movie, "Scenes", ui.scenes.isNotEmpty()) { actions.scenes() }
         Pill(Icons.Rounded.Hearing, "What did they say?") { ui.touch(); actions.recall() }
-        Pill(Icons.Rounded.AspectRatio, ui.aspect.label, ui.aspect != Aspect.FIT) { ui.touch(); actions.aspect(ui.aspect.next()) }
+        Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), ui.speed != 1f) { ui.touch(); actions.speed(if (ui.speed >= 2f) 1f else ui.speed + 0.25f) }
         Pill(Icons.Rounded.ScreenRotation, "Rotate") { ui.touch(); actions.rotate() }
-        Pill(Icons.Rounded.BookmarkAdd, "Bookmark") { ui.touch(); actions.bookmark() }
-        Pill(Icons.Rounded.Cast, if (ui.casting) "Stop casting" else "Cast", ui.casting) { if (ui.casting) actions.stopCast() else { ui.panel = Panel.MORE; ui.moreTab = 4; actions.findDevices() } }
+        Pill(Icons.Rounded.Lock, "Lock") { actions.lock(true) }
+        if (ui.casting) Pill(Icons.Rounded.Cast, "Stop casting", true) { actions.stopCast() }
     }
 }
 

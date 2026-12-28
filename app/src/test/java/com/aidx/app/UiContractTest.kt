@@ -138,4 +138,18 @@ class UiContractTest {
         val m = src("app/src/main/AndroidManifest.xml")
         for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegurl")) assertTrue(part, m.contains(part))
     }
+
+    @Test fun fewSwitchesAndRareThingsFolded() {
+        val playback = main.substringAfter("private fun PlaybackPage(").substringBefore("private fun SpeedTestCard(")
+        assertEquals(3, playback.split("Toggle(").size - 1)
+        val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        assertTrue("the row under the video stays short", overlay.substringAfter("private fun BottomArea(").substringBefore("private fun Pill(").split("Pill(").size - 1 <= 9)
+        val picture = src("app/src/main/java/com/aidx/app/PlayerSheets.kt").substringAfter("private fun PictureTab(").substringBefore("private fun CastTab(")
+        assertTrue(picture.indexOf("Folded(") in 0 until picture.indexOf("LookSlider("))
+    }
+
+    @Test fun everyDecoderHasAStandIn() {
+        val turns = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private fun takeTurns(").substringBefore("private var turned")
+        assertTrue(turns.contains("tuning.sound = ") && turns.contains("tuning.refuse = true") && turns.contains("pilot.chipFails(") && turns.contains("p.prepare()"))
+    }
 }

@@ -15,6 +15,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.MediaExtractorCompat
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.aidx.engine.SoundDecoder
+import com.aidx.engine.SoundFormats
 import com.aidx.engine.SpeechEngine
 import com.aidx.engine.SpeechRules
 import java.io.File
@@ -159,7 +160,8 @@ internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseabl
     val hasSound: Boolean get() = track != null
 
     private fun mime(p: Packets, i: Int) = p.format(i).getString(MediaFormat.KEY_MIME).orEmpty()
-    private fun playable(mime: String) = SoundDecoder.can(mime) || runCatching { MediaCodec.createDecoderByType(mime).release() }.isSuccess
+    private fun phoneCan(mime: String) = runCatching { MediaCodec.createDecoderByType(mime).release() }.isSuccess
+    private fun playable(mime: String) = SoundDecoder.can(mime) || phoneCan(mime)
     private fun sound(p: Packets): Int? = (0 until p.count).filter { mime(p, it).startsWith("audio/") }.firstOrNull { playable(mime(p, it)) }
 
     /** Fills [out] from [startMs]; returns the number of samples. Fewer than requested means the sound ended. */
@@ -170,7 +172,8 @@ internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseabl
         val mixer = SoundMixer(out, startMs * 1000)
         try {
             val format = input.format(index)
-            if (SoundDecoder.can(format.getString(MediaFormat.KEY_MIME))) own(format, mixer, stop) else phone(format, mixer, stop)
+            val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (SoundFormats.ours(mime) || !phoneCan(mime)) own(format, mixer, stop) else phone(format, mixer, stop)
         } finally { input.unselect(index) }
         return mixer.count
     }

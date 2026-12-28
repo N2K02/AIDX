@@ -1,8 +1,9 @@
 package com.aidx.engine
 
 /**
- * Shares videos between AIDX and the phone's video chip: AIDX takes everything the processor can keep up with,
- * the chip takes the rest. The first answer is an estimate, afterwards it remembers how each kind of video really went.
+ * Shares videos between the two decoders of the AIDX engine: the processor takes what it does with ease, the video chip
+ * takes the rest. The picture stage is the same for both, so nothing is lost either way. The first answer is an estimate,
+ * afterwards it remembers how each kind of video really went.
  */
 class Mix {
     private class Verdict(val smooth: Boolean, var videos: Int)
@@ -51,8 +52,8 @@ class Mix {
     }
 
     companion object {
-        /** Not every core is fast, and the phone must stay cool: this share of the threads may be needed. */
-        const val COMFORT = 0.65f
+        /** Not every core is fast, the phone must stay cool and subtitles need room: this share of the threads may be needed. */
+        const val COMFORT = 0.42f
         const val MS_PER_MEGABYTE = 100f
         const val SECOND_CHANCE = 30
         const val MOST = 60

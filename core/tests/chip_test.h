@@ -100,6 +100,66 @@ static int realTexture() {
   return !ok;
 }
 
+// Colours as the eye judges them: skin, greys, faded backgrounds, and the numbers of a P3 screen.
+static int natural() {
+  using namespace aidx;
+  int wrong = 0;
+  auto check = [&](const char* name, bool ok) { printf("%s natural: %s\n", ok ? "ok  " : "FAIL", name); wrong += !ok; };
+  const int S = 480;
+  std::vector<uint8_t> px(S * S * 3), out(S * S * 4);
+  auto draw = [&](bool wide, bool automatic) {
+    Gpu g(S);
+    g.wideTest = wide;
+    std::vector<uint8_t> p(S * S * 3);
+    for (int i = 0; i < S * S; i++) { p[i] = px[i * 3 + 1]; p[S * S + i] = px[i * 3 + 2]; p[2 * S * S + i] = px[i * 3]; }
+    Frame f; f.width = f.height = S; f.ssx = f.ssy = 0; f.colorspace = 4; f.fullRange = true;
+    for (int i = 0; i < 3; i++) { f.plane[i] = p.data() + i * S * S; f.stride[i] = S; }
+    Look l; l.automatic = automatic;
+    for (int i = 0; i < 90; i++) if (!g.draw(f, 0, 0, 0, l)) { printf("FAIL natural: %s\n", g.error().c_str()); wrong++; return; }
+    glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+  };
+  struct C { float y, u, v; float s() const { return std::sqrt(u * u + v * v); } float hue() const { return std::atan2(v, u) * 57.2958f; } };
+  auto of = [](const uint8_t* q) { const float r = q[0] / 255.f, g = q[1] / 255.f, b = q[2] / 255.f, y = .2126f * r + .7152f * g + .0722f * b; return C{y, (b - y) / 1.8556f, (r - y) / 1.5748f}; };
+  auto at = [&](int x, int y) { return of(&out[((S - 1 - y) * S + x) * 4]); };
+  auto put = [&](auto colour) { for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { int c[3]; colour(x, y, c); for (int i = 0; i < 3; i++) px[(y * S + x) * 3 + i] = std::min(255, std::max(0, c[i])); } };
+  // Eight patches in an ordinary scene: four faces, two of them pale or greenish, two greys, a leaf, a sky.
+  const int patch[8][3] = {{241, 194, 173}, {110, 70, 50}, {200, 178, 168}, {176, 150, 112}, {128, 128, 128}, {40, 40, 40}, {98, 122, 84}, {120, 150, 178}};
+  put([&](int x, int y, int* c) { const int k = y / 240 * 4 + x / 120, t = ((x / 4 + y / 4) % 9) * 5 - 20; for (int i = 0; i < 3; i++) c[i] = patch[k][i] + t; });
+  draw(false, true);
+  auto patchNow = [&](int k) { C m{0, 0, 0}; int n = 0; for (int y = 30; y < 210; y += 6) for (int x = 15; x < 105; x += 5) { const C c = at(k % 4 * 120 + x, k / 4 * 240 + y); m.y += c.y; m.u += c.u; m.v += c.v; n++; } return C{m.y / n, m.u / n, m.v / n}; };
+  auto before = [&](int k) { const uint8_t q[3] = {(uint8_t)patch[k][0], (uint8_t)patch[k][1], (uint8_t)patch[k][2]}; return of(q); };
+  const float line = std::atan2(.848f, -.53f) * 57.2958f;
+  for (int k = 0; k < 4; k++) {
+    const C a = before(k), b = patchNow(k);
+    printf("     face %d: hue %.0f to %.0f (natural %.0f), colour %.3f to %.3f\n", k, a.hue(), b.hue(), line, a.s(), b.s());
+    check("face not further from natural, never orange", std::fabs(b.hue() - line) < std::fabs(a.hue() - line) + 5 && b.s() < std::max(a.s() * 1.3f, .15f));
+  }
+  check("pale face gets colour", patchNow(2).s() > before(2).s() * 1.2f);
+  check("greys stay grey", patchNow(4).s() < .012f && patchNow(5).s() < .012f);
+  check("leaf and sky come alive", patchNow(6).s() > before(6).s() * 1.1f && patchNow(7).s() > before(7).s() * 1.1f);
+  // The upper half lies behind a veil: it gains contrast and colour, the clear lower half much less.
+  auto scene = [](int x, int y, int c) { return 50 + 120 * ((x / 24 + y / 24) & 1) + (c == 1 ? 30 : c == 2 ? -15 : 0) * ((x / 48) & 1); };
+  put([&](int x, int y, int* c) { const float v = y < S / 2 ? .5f : 0; for (int i = 0; i < 3; i++) c[i] = (int)(scene(x, y, i) * (1 - v) + 190 * v); });
+  auto spread = [&](const auto& get, int from, int to) { double s = 0, q = 0; int n = 0; for (int y = from; y < to; y += 3) for (int x = 5; x < S; x += 3) { const double v = get(x, y); s += v; q += v * v; n++; } return std::sqrt(q / n - s / n * s / n); };
+  auto was = [&](int x, int y) { return of(&px[(y * S + x) * 3]).y; };
+  auto is = [&](int x, int y) { return at(x, y).y; };
+  draw(false, true);
+  const double far = spread(is, 60, 180) / spread(was, 60, 180), near = spread(is, 300, 420) / spread(was, 300, 420);
+  printf("     contrast behind the veil x%.2f, in front x%.2f\n", far, near);
+  check("faded background gains more than the front", far > 1.25 && far > near * 1.08);
+  // P3: the same grey, the same colours in other numbers, and strong colours reach further than before.
+  put([&](int x, int, int* c) { const int k = x / 160; c[0] = k == 0 ? 120 : k == 1 ? 255 : 30; c[1] = k == 0 ? 120 : k == 1 ? 0 : 200; c[2] = k == 0 ? 120 : k == 1 ? 0 : 60; });
+  draw(true, false);
+  auto raw = [&](int x, int c) { return (int)out[(240 * S + x) * 4 + c]; };
+  printf("     red in P3: %d %d %d\n", raw(240, 0), raw(240, 1), raw(240, 2));
+  check("grey is the same grey", std::abs(raw(80, 0) - 120) <= 1 && std::abs(raw(80, 2) - 120) <= 1);
+  check("red keeps its colour", std::abs(raw(240, 0) - 233) <= 3 && std::abs(raw(240, 1) - 54) <= 4 && std::abs(raw(240, 2) - 40) <= 4);
+  const int plain = raw(400, 1) - raw(400, 0);
+  draw(true, true);
+  check("strong colours use the wider range", raw(400, 1) - raw(400, 0) > plain + 3);
+  return wrong;
+}
+
 // Dull colours get more life, strong ones and greys stay; dark pictures are not pushed.
 static int judgement() {
   using namespace aidx;
@@ -109,6 +169,7 @@ static int judgement() {
   check("dull more than vivid", made(.4f, .03f, .05f).vivid > .3f && made(.4f, .14f, .05f).vivid < .05f);
   check("black and white stays", made(.4f, .002f, .05f).vivid == 0);
   check("haze more than contrast", made(.4f, .08f, .02f).clarity > made(.4f, .08f, .06f).clarity + .1f);
+  check("only pale pictures lose much haze", made(.5f, .03f, .015f).haze > .7f && made(.4f, .1f, .07f).haze < .35f);
   check("limits", made(.4f, .03f, 0).clarity <= .5f && made(.04f, .03f, 0).clarity < .2f);
   return wrong;
 }

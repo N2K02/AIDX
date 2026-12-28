@@ -43,6 +43,14 @@ object EngineStats {
     @Volatile var chip: ChipWork? = null
     /** Strength of the clean-up (-1: not judged yet), milliseconds the judge needed, and 1 when the NPU did it. */
     @Volatile var judge = floatArrayOf(-1f, 0f, 0f)
+    /** What AI colour measures and corrects right now, for finding problems. */
+    @Volatile var colour: FloatArray? = null
+    fun colours(): String {
+        val s = scene; val c = colour
+        if (s == null || c == null || s.size < 11 || c.size < 11) return ""
+        return "colours: light %.2f %.2f %.2f %.2f %.2f, mean %.2f, colourful %.3f, greys %.2f | black %.3f white %.3f cast %.3f %.3f gamma %.2f saturation %.2f clarity %.2f vivid %.2f haze %.2f%s".format(
+            java.util.Locale.ROOT, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[10], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], if (c[10] > 0f) ", P3" else "")
+    }
     /** False once the NPU refused or failed in this video. */
     @Volatile var npuUsable = true
 
@@ -50,7 +58,7 @@ object EngineStats {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         readMs = 0f; drawMs = 0f; screenMs = 0f; placement = Placement.ANYWHERE; video = ""
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
-        npuTask = NpuTask.SHARPEN; scene = null; bars = null; fps = 0f; judge = floatArrayOf(-1f, 0f, 0f)
+        npuTask = NpuTask.SHARPEN; scene = null; colour = null; bars = null; fps = 0f; judge = floatArrayOf(-1f, 0f, 0f)
     }
     fun damaged() { corrupt.incrementAndGet() }
     fun event(nowMs: Long, text: String) {

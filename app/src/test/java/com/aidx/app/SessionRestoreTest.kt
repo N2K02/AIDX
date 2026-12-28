@@ -176,7 +176,7 @@ class SessionRestoreTest {
         assertTrue(code.substringAfter("override fun onTracksChanged").substringBefore("choices(").contains("memory.restore("))
         val move = code.substringAfter("private fun moveToChip").substringBefore("private fun attachSubtitle")
         assertFalse("changing the decoder must not rebuild the player", move.contains(" stop()") || move.contains(" start()"))
-        val failed = code.substringAfter("private fun switchToChip").substringBefore("// ---- The connection broke")
+        val failed = code.substringAfter("private fun takeTurns").substringBefore("// ---- The connection broke")
         assertTrue("an error continues in the same player", failed.indexOf("tuning.refuse = true") in 0 until failed.indexOf("p.prepare()"))
     }
 }

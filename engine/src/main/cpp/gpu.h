@@ -43,6 +43,10 @@ class Gpu {
   bool tile(std::vector<uint8_t>* out);
   // Tests feed the chip's path from an ordinary texture.
   bool plainTexture = false;
+  bool wideTest = false;
+  // The screen surface takes Display P3.
+  bool wide() const { return wide_; }
+  const Correction& correction() const { return auto_.now(); }
 
  private:
   struct Program { GLuint id = 0; std::map<std::string, GLint> at; };
@@ -79,6 +83,8 @@ class Gpu {
   float faded_ = 0;
   Range planeRange_{0, 1, 1};
   float pick_[2] = {1, 0};
+  float matrix_[4] = {};
+  bool direct_ = false, wide_ = false;
   std::string err_;
 };
 

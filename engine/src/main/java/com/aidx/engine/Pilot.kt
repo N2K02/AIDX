@@ -52,9 +52,9 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
     @Synchronized fun accepts(a: Tuning.Ask): Boolean {
         if (order == DecoderOrder.AIDX_FIRST || order == DecoderOrder.ANDROID_FIRST) return accepts(a.width, a.height, a.fps)
         val k = key(a.width, a.height, a.fps)
-        if (!a.chip) { noChip += k; return true }
-        if (order == DecoderOrder.AUTOMATIC || chipOnly) return accepts(a.width, a.height, a.fps)
+        if (k in noChip || !a.chip) { noChip += k; return true }
         asked[k] = a
+        if (order == DecoderOrder.AUTOMATIC || chipOnly) return accepts(a.width, a.height, a.fps)
         // All sizes of an adaptive stream stay together: AIDX starts, and the chip takes over if it lags.
         return aidx.getOrPut(k) {
             val frameMs = Processors.frameMs(a.fps)
@@ -71,6 +71,21 @@ class Pilot(private val brain: Brain, private val sampler: PowerSampler = PowerS
         // Heat passes, so it is no reason to avoid AIDX next time.
         if (now.heat < 3 && !adaptive) mix.learn(a.codec, a.width, a.height, a.fps, false)
         aidx[k] = false
+        return true
+    }
+    /**
+     * The other way round: the video chip fails or shows pictures late. True when AIDX's own decoder should take over.
+     * [broken]: the chip gave up, so even a video that is heavy for the processor is better than none.
+     */
+    @Synchronized fun chipFails(width: Int, height: Int, fps: Float, broken: Boolean): Boolean {
+        val k = key(width, height, fps)
+        val a = asked[k] ?: asked.values.lastOrNull()?.takeIf { broken } ?: return false // never asked: AIDX cannot decode it
+        if (k in noChip || aidx[k] == true) return false
+        val bytes = if (a.bitrate > 0) a.bitrate / 8000f * Processors.frameMs(a.fps) else a.width * a.height * 0.0125f
+        if (!broken && !mix.aidxCan(a.codec, a.width, a.height, a.fps, a.bitrate, costs.expect(a.codec, a.width, a.height, bytes), threads - reserved)) return false
+        chipOnly = false
+        noChip += asked.filterValues { it === a }.keys + k
+        aidx[k] = true
         return true
     }
     /** The chip has this video because of the mix, not because AIDX cannot decode it. */

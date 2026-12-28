@@ -60,6 +60,8 @@ class Tuning {
     val chip = ChipBook()
     /** AIDX's own decoder failed on this video, so it stays out until the next one. */
     @Volatile var refuse = false
+    /** Which sound decoder goes first in this video, see [SoundFormats.take]. */
+    @Volatile var sound = 0
     val voices = Voices()
     /** The brain may improve pictures. */
     @Volatile var brainOn = true

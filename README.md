@@ -29,7 +29,10 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Dull colours gain more than strong ones, skin gains less, and black-and-white films stay that way. On nine photos with haze and faded colour added, every one came closer to its original, by 1.4 to 9 dB, while the untouched photos stayed nearly the same
+- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Black-and-white films stay that way. Of nine photos with haze and faded colour added, every one came closer to its original, by 6 dB on average; the untouched ones changed little
+- **Area by area**: a faded background is cleared more than the people in front of it
+- **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
+- **Display P3** where the phone offers it: ordinary colours keep their exact look, strong ones reach a little further
 - **Clean-up before sharpening**: a small network trained on pictures damaged by five real encoders says how strongly to clean, so sharpening brings out the picture and not the compression
 - **Colour steps** in skies and shadows are smoothed and finely dithered, up to Full HD
 - HDR and protected videos go from the chip straight to the screen, as Android shows them best
@@ -54,17 +57,20 @@ Protected video (DRM) and rare studio formats (H.265 range-extension and screen-
 
 Web files are loaded over up to four connections at once, because one connection to a far server is often slower than the line. If the connection is still slower than the video, AIDX waits once and long enough instead of stopping again and again. Servers that allow only one connection get one.
 
-### Sharing with the video chip
+### One engine, two decoders
 
-AIDX decodes everything the processor can keep up with; the chip takes videos that are too heavy. The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before. If AIDX lags anyway, it notices within about three seconds and hands over inside the running player, and it remembers how that kind of video went. When the chip cannot decode a format, AIDX keeps it.
+The processor, with AIDX's own code, and the phone's video chip are two parts of the same engine. The processor decodes what it does with ease, the chip what would be hard work, such as most 4K. The picture stage on the GPU is the same for both, so colours, clean-up, sharpening and cutting off black bars work either way.
 
-The chip's pictures arrive as GPU textures, so colours, clean-up, sharpening and cutting off black bars work there too. If they reach the screen late, extras go first, and then the chip draws directly; that is remembered for this size and speed. The live figures over the video always name the parts really in use.
+- The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before; then the brain remembers how each kind of video really went
+- If the processor lags, the chip takes over within about three seconds. If the chip shows pictures late, or either of them fails, the other one continues at the same place. Each video gets one such change, and the next video starts afresh
+- Sound works the same way: AIDX decodes Dolby, DTS and the other formats phones often lack, Android the common ones, and each stands in when the other fails
+- If the chip's pictures reach the screen late, extras go first, and then the chip draws directly; that is remembered for this size and speed. The live figures over the video always name the parts really in use
 
 ## What makes it different
 
 - **Learns the cores**: tries which processor cores finish pictures soonest, tells Android ahead of time how fast they must run, and remembers what each format costs on this phone
 - **Speed test** (Settings > Brain): decodes public clips in every format and shows pictures a second against what each needs
-- **Finish on battery**: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
+- **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
 - **AI colour** learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
