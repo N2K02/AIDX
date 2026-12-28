@@ -136,6 +136,6 @@ class UiContractTest {
 
     @Test fun videosAndLinksCanBeSharedWithAidx() {
         val m = src("app/src/main/AndroidManifest.xml")
-        for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegURL")) assertTrue(part, m.contains(part))
+        for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegurl")) assertTrue(part, m.contains(part))
     }
 }
