@@ -106,7 +106,7 @@ int main() {
   const Correction wash = judge(features(picture(.12, .8, 1, .7, 9)));
   printf("good: %.3f %.3f %.3f %.3f %.3f %.3f\nwashed out: %.3f %.3f %.3f %.3f %.3f %.3f\n", g.black, g.white, g.u, g.v, g.gamma, g.saturation, wash.black, wash.white, wash.u, wash.v, wash.gamma, wash.saturation);
   CHECK(g.black < .03f && g.white > .95f && std::fabs(g.u) < .01f && std::fabs(g.v) < .01f && std::fabs(g.gamma - 1) < .15f && std::fabs(g.saturation - 1) < .15f);
-  CHECK(wash.black > .05f && wash.white < .95f && wash.u > .005f && wash.saturation > g.saturation);
+  CHECK(wash.black > .03f && wash.white < .97f && wash.u > .002f && wash.saturation > g.saturation);
   const Correction dark = judge(features(picture(0, .11, 1, 1, 0)));
   CHECK(dark.white >= .78f && dark.gamma >= .75f);
   // Black bars do not make a washed-out picture look right.

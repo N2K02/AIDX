@@ -136,7 +136,7 @@ inline Correction judge(const Features& f) {
   // Pale fur, lamps of different colours or a dim room are no faults.
   // Strong colours prove that nothing lies in front of them.
   const float veil = in((f.v[0] - .09f) / .05f, 0, 1) * in((.3f - f.v[7]) / .1f, 0, 1);
-  const float cast = in((std::sqrt(r.u * r.u + r.v * r.v) - .018f) / .015f, 0, 1);
+  const float cast = std::max(.4f * veil, in((std::sqrt(r.u * r.u + r.v * r.v) - .018f) / .015f, 0, 1));  // faded film often has a tint, but guessing it is risky
   const float much = .12f + .88f * veil;
   r.black *= veil;
   r.white = 1 - (1 - r.white) * much;

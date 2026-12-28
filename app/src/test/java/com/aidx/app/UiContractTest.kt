@@ -153,4 +153,12 @@ class UiContractTest {
         val turns = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private fun takeTurns(").substringBefore("private var turned")
         assertTrue(turns.contains("tuning.sound = ") && turns.contains("tuning.refuse = true") && turns.contains("pilot.chipFails(") && turns.contains("p.prepare()"))
     }
+
+    @Test fun nativeClassesKeepTheirNamesInTheRelease() {
+        val rules = src("engine/consumer-rules.pro")
+        val folder = listOf(File("engine/src/main/java/com/aidx/engine"), File("../engine/src/main/java/com/aidx/engine")).first { it.isDirectory }
+        val names = folder.listFiles()!!.filter { "external fun" in it.readText() }.map { Regex("object (\\w+)").find(it.readText())!!.groupValues[1] }
+        assertTrue(names.size >= 4)
+        for (n in names) assertTrue("$n would be renamed and could not be called", "com.aidx.engine.$n " in rules)
+    }
 }

@@ -29,7 +29,7 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **AI colour** keeps the colours and the light the film was made with. It steps in only where something is clearly wrong: a faded or foggy picture gets its contrast and colour back, a strong colour cast goes. Pale things, coloured lamps, dim rooms and hazy distances are no faults. Nine good photos come out within 53 dB of themselves; with haze and faded colour added they come about 5 dB closer to the original
+- **AI colour** keeps the colours and the light the film was made with. It steps in only where something is clearly wrong: a faded or foggy picture gets its contrast and colour back. Pale things, coloured lamps, dim rooms and hazy distances are no faults. Nine good photos come out within 53 dB of themselves; with haze and faded colour added they come about 5 dB closer to the original
 - **Area by area**: a faded background is cleared more than the people in front of it
 - **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
 - **Display P3** where the phone offers it: ordinary colours keep their exact look, strong ones reach a little further

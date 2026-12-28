@@ -172,6 +172,7 @@ static int natural() {
   auto faded = [&](int k) { const uint8_t q[3] = {(uint8_t)(patch[k][0] * .6f + 75), (uint8_t)(patch[k][1] * .6f + 75), (uint8_t)(patch[k][2] * .6f + 75)}; return of(q); };
   printf("     faded: leaf x%.2f, sky x%.2f, pale face x%.2f\n", patchNow(6).s() / faded(6).s(), patchNow(7).s() / faded(7).s(), patchNow(2).s() / faded(2).s());
   bool better = true;
+  for (int k : {1, 2, 6, 7}) printf("     patch %d: %.3f to %.3f, original %.3f\n", k, faded(k).s(), patchNow(k).s(), before(k).s());
   for (int k : {1, 2, 6, 7}) better &= patchNow(k).s() > faded(k).s() * 1.1f && patchNow(k).s() < before(k).s() * 1.35f;
   check("faded colours come back, but not beyond the original", better);
   check("greys stay grey", patchNow(4).s() < .012f && patchNow(5).s() < .012f);
