@@ -76,16 +76,20 @@ internal class SoundRenderer(handler: Handler, listener: AudioRendererEventListe
     override fun getOutputFormat(decoder: SoundPipe): Format = Util.getPcmFormat(C.ENCODING_PCM_16BIT, decoder.channels, decoder.rate)
 }
 
-/** Runs [Voices] and [Room] on 16-bit sound. */
+/** Runs the voice network, [Voices] and [Room] on 16-bit sound. */
 internal class VoiceStage(context: Context, private val voices: Voices, private val room: Room) : BaseAudioProcessor() {
     private val audio = context.applicationContext.getSystemService(AudioManager::class.java)
     private var input = ShortArray(0)
     private var output = ShortArray(0)
     private var channels = 2
+    private var rate = 0
+    private var lift = 0L
+    private var liftRate = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 2..8) return AudioProcessor.AudioFormat.NOT_SET
         channels = inputAudioFormat.channelCount
+        rate = inputAudioFormat.sampleRate
         val out = voices.configure(inputAudioFormat.sampleRate, channels, keep = channels > 2 && spatial())
         room.leaveToAndroid = out > 2
         room.configure(inputAudioFormat.sampleRate, channels)
@@ -98,15 +102,42 @@ internal class VoiceStage(context: Context, private val voices: Voices, private 
         s.immersiveAudioLevel != Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE && s.isAvailable && s.isEnabled
     }.getOrDefault(false)
 
-    override fun onFlush() = room.reset()
+    override fun onFlush() {
+        room.reset(); room.talk = 0f; voices.talk = -1f
+        // Films with a centre channel have their voices there. In stereo the network has to find them.
+        val want = if (channels == 2 && VoiceNative.available) rate else 0
+        if (want != liftRate) { close(); liftRate = want; if (want > 0) lift = VoiceNative.open(want) }
+        else if (lift != 0L) VoiceNative.reset(lift)
+    }
+    override fun onReset() { close(); liftRate = 0 }
+    private fun close() { if (lift != 0L) VoiceNative.close(lift); lift = 0L }
+
+    /** Sends [count] samples of [input] through the network, which looks a little ahead: what comes back is a bit more or less, but complete and in time. */
+    private fun lifted(count: Int): Int {
+        if (lift == 0L) return count
+        val listens = voices.strength > 0f || voices.automatic || room.active && room.listening == Listening.HEADPHONES
+        val n = VoiceNative.process(lift, input, count, voices.strength, voices.automatic, listens)
+        if (input.size < n) input = ShortArray(n)
+        VoiceNative.take(lift, input)
+        voices.talk = if (listens) VoiceNative.talk(lift) else -1f
+        room.talk = voices.talk.coerceAtLeast(0f)
+        return n
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val n = inputBuffer.remaining() / 2
         if (n == 0) return
-        if (input.size < n) { input = ShortArray(n); output = ShortArray(n) }
+        if (input.size < n) input = ShortArray(n)
         inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer().get(input, 0, n)
         inputBuffer.position(inputBuffer.limit())
-        val made = voices.process(input, n, output)
+        pass(lifted(n))
+    }
+    override fun onQueueEndOfStream() { if (lift != 0L) pass(lifted(0)) }
+
+    private fun pass(n: Int) {
+        if (n == 0) return
+        if (output.size < n) output = ShortArray(n)
+        val made = voices.process(input, n, output, if (lift != 0L) 0f else voices.strength)
         if (!room.leaveToAndroid) room.process(input, made / 2, output, voices.strength)
         val out = replaceOutputBuffer(made * 2)
         out.asShortBuffer().put(output, 0, made)

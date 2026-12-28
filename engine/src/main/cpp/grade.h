@@ -56,6 +56,13 @@ inline Features features(const Frame& f) {
   last = left;
   for (int x = left; x < f.width; x += g) if (!darkColumn(x, top, bottom)) last = x;
   right = last + 1;
+  // The line next to a bar is half bar. Its darkness is not the darkness of the film.
+  if (bottom - top > 8 * g && right - left > 8 * g) {
+    if (top > h) top += g;
+    if (bottom + g <= f.height) bottom -= g;
+    if (left > h) left += g;
+    if (right + g <= f.width) right -= g;
+  }
   int light[256] = {}, vivid[256] = {}, n = 0, grey = 0;
   double sy = 0, ss = 0, su = 0, sv = 0;
   const int cols = (right - left + g - 1) / g;
@@ -124,21 +131,24 @@ inline Correction judge(const Features& f) {
   if (std::fabs(r.saturation - 1) < .03f) r.saturation = 1;
   // What good photos show: brightness 5 to 6 % away from its surroundings, and a mean colourfulness near 0.09.
   const float stretch = 1 / (r.white - r.black), flat = 1 - f.local * stretch / .055f, light = in(f.v[5] / .15f, 0, 1);
-  // Only a veil lifts the darkest parts as well. White fur or a wall is pale too, but next to it something is black.
-  const float veil = in((f.v[0] - .07f) / .1f, 0, 1);
-  r.clarity = in(.06f + .22f * flat + .4f * flat * veil, .06f, .5f) * light;
-  r.haze = in(.1f + (.5f + .5f * flat) * veil, .1f, 1) * light;
-  r.care = 1;
+  // The film's own colours and light are the natural ones. They change visibly only where something is clearly wrong:
+  // a veil lifts the darkest parts as well, and a colour cast is there when even the greys are far from grey.
+  // Pale fur, lamps of different colours or a dim room are no faults.
+  // Strong colours prove that nothing lies in front of them.
+  const float veil = in((f.v[0] - .09f) / .05f, 0, 1) * in((.3f - f.v[7]) / .1f, 0, 1);
+  const float cast = in((std::sqrt(r.u * r.u + r.v * r.v) - .018f) / .015f, 0, 1);
+  const float much = .12f + .88f * veil;
+  r.black *= veil;
+  r.white = 1 - (1 - r.white) * much;
+  r.gamma = 1 + (r.gamma - 1) * much;
+  r.saturation = 1 + (std::min(r.saturation, 1.4f) - 1) * veil;
+  r.u *= cast; r.v *= cast;
+  r.clarity = in(.04f + (.2f + .55f * flat) * veil, .04f, .5f) * light;
+  r.haze = in((.55f + .5f * flat) * veil, 0, 1) * light;
+  r.care = std::max(veil, cast);
   const float colour = f.v[6] * r.saturation;
-  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .15f + .6f * veil) * light;  // black-and-white films stay that way
-  r.saturation = std::min(r.saturation, 1.03f + .37f * veil);
-  r.most = 1.08f + .7f * veil;
-  // Detail in the shadows is worth more than deep black, so black only moves as far as the veil reaches.
-  r.black = std::min(r.black, std::max(0.f, f.v[0] - .04f) * (.3f + .7f * veil));
-  // Taken in too little light: nothing in it is bright, not even what is white. Night scenes, which are much darker, stay night.
-  const float under = in((.45f - f.v[5]) / .15f, 0, 1) * in((.76f - f.v[4]) / .15f, 0, 1) * in((f.v[5] - .14f) / .1f, 0, 1);
-  r.white = std::min(r.white, 1 - .22f * under);
-  r.gamma = std::max(.75f, r.gamma * (1 - .1f * under));
+  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .75f) * veil * light;  // black-and-white films stay that way
+  r.most = 1 + .75f * veil;
   return r;
 }
 

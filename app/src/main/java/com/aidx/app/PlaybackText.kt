@@ -15,10 +15,12 @@ internal object PlaybackText {
     private fun judged(j: FloatArray) = if (j[0] < 0f) "" else "%s: judging the picture %.1f ms · clean-up %d %%".format(java.util.Locale.ROOT, if (j[2] > 0f) "NPU" else "Judge on the CPU", j[1], Math.round(j[0] * 100))
 
     /** What immersive sound does right now; empty when it rests. */
-    fun sound(active: Boolean, android: Boolean, on: Listening) = when {
-        active -> "Sound: immersive on ${on.label}"
-        android -> "Sound: surround, placed by Android"
-        else -> ""
+    fun sound(active: Boolean, android: Boolean, on: Listening, talk: Float = -1f): String {
+        val parts = listOf(
+            when { active -> "immersive on ${on.label}"; android -> "surround, placed by Android"; else -> "" },
+            when { talk < 0f -> ""; talk > 0.5f -> "voice AI hears talk"; else -> "voice AI listens" },
+        ).filter { it.isNotEmpty() }
+        return if (parts.isEmpty()) "" else "Sound: " + parts.joinToString(", ")
     }
 
     fun stats(

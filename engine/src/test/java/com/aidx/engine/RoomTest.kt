@@ -111,6 +111,14 @@ class RoomTest {
         play(film(2, x.size) { c, i -> if (c == 0) x[i] else y[i] }, 2, Listening.HEADPHONES, room = r); assertTrue(r.open > 0.3f)
     }
 
+    @Test fun lessRoomWhileSomebodySpeaks() {
+        val x = noise(rate * 3, 21); val y = noise(rate * 3, 22)
+        val f = film(2, x.size) { c, i -> if (i > rate * 2) 0f else if (c == 0) x[i] else y[i] }
+        /** What the walls send back after the sound has stopped. */
+        fun echo(talk: Float) = play(f, 2, Listening.HEADPHONES, room = Room().apply { listening = Listening.HEADPHONES; configure(rate, 2); this.talk = talk }).second.let { rms(ear(it, 0, rate * 2 + 500).copyOf(1200)) }
+        assertTrue(echo(1f) < echo(0f) * 0.6)
+    }
+
     @Test fun knowsWhatTheSoundComesOutOf() {
         fun of(vararg o: Pair<Int, String>) = Listening.of(o.toList())
         assertEquals(Listening.HEADPHONES, of(8 to "Pixel Buds Pro")); assertEquals(Listening.HEADPHONES, of(22 to "USB-C headset")); assertEquals(Listening.HEADPHONES, of(26 to "FreeBuds"))

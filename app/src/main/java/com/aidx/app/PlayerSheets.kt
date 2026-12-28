@@ -145,7 +145,7 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
 private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
     if (ui.audioTracks.size > 1) Chips("Audio track", ui.audioTracks.map { it.label }, ui.audioTracks.indexOfFirst { it.selected }) { actions.audioTrack(ui.audioTracks[it]) }
     Switcher("Immersive sound", "Places the film around you on headphones, wider on the phone's speakers", ui.immersive, actions::immersive)
-    Switcher("Clearer voices", "Puts dialogue in front of music and effects", ui.clearVoices, actions::clearVoices)
+    Switcher("Clearer voices", "A voice AI lifts talk out of music and noise. It already helps a little by itself where talk is hard to hear", ui.clearVoices, actions::clearVoices)
     Folded("More") {
         if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
         if (ui.canBoost) {

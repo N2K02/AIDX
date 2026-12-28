@@ -51,6 +51,8 @@ class Room {
     @Volatile var leaveToAndroid = false
     /** How far open the recording is, 0 for one voice in the middle to 1. */
     @Volatile var open = 0f; private set
+    /** Somebody speaks, 0 to 1. Rooms make talk harder to follow, so there is less of it then. */
+    @Volatile var talk = 0f
     val active get() = wanted && !leaveToAndroid && listening != Listening.OTHER
 
     private var rate = 48_000
@@ -154,7 +156,7 @@ class Room {
                 for (t in 0..3) { a += (if (t % 2 == 0) wallR else wallL)[tapsL[t]] * FADE[t]; b += (if (t % 2 == 0) wallL else wallR)[tapsR[t]] * FADE[t] }
                 soft[0] += smooth * (a - soft[0]); soft[1] += smooth * (b - soft[1])
                 soft[2] += low * (soft[0] - soft[2]); soft[3] += low * (soft[1] - soft[3])
-                level += cut * (walls(open, surround) - level)
+                level += cut * (walls(open, surround) * (1 - 0.6f * talk) - level)
                 left += (soft[0] - soft[2]) * level; right += (soft[1] - soft[3]) * level
             }
             out[f * 2] = limit(dryL + (left - dryL) * amount)

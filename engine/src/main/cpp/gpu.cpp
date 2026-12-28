@@ -246,13 +246,13 @@ void main() {
     // it; making that hint stronger paints white fur green and purple. Colour may follow brightness, but not run ahead.
     float have = length(own), now = length(c);
     float skin = smoothstep(0.8, 0.95, dot(own / max(have, 1e-4), vec2(-0.53, 0.848))) * smoothstep(0.05, 0.09, have);  // a face that has its colour already
-    float most = mix(mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)), 1.0 + 0.3 * (e.z - 1.08), skin) * clamp((y + 0.02) / (light0 + 0.02), 0.8, 1.35);
+    float most = mix(mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)), 1.0 + 0.3 * (e.z - 1.0), skin) * clamp((y + 0.02) / (light0 + 0.02), 0.8, 1.35);
     if (now > have * most) c *= have * most / now;
   }
   c *= k.z;
   if (s1 > 0.004 && e.y > 0.0) {
     float near = smoothstep(0.86, 0.97, dot(c / max(length(c), 1e-4), vec2(-0.53, 0.848)));
-    if (wide && !plain) c *= 1.0 + 0.08 * e.y * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
+    if (wide && !plain) c *= 1.0 + 0.1 * (e.z - 1.0) * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
   }
   y = (y - 0.5) * k.y + 0.5 + k.x;
 #ifdef CHIP

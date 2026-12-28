@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <algorithm>
 #include "sound.h"
+#include "voice.h"
 using aidx::Sound;
 
 namespace { struct Handle { std::unique_ptr<Sound> sound; std::vector<int16_t> out; }; }
@@ -33,3 +34,27 @@ FN(jint, rate)(JNIEnv*, jobject, jlong h) { return reinterpret_cast<Handle*>(h)-
 FN(jint, channels)(JNIEnv*, jobject, jlong h) { return reinterpret_cast<Handle*>(h)->sound->channels(); }
 FN(void, flush)(JNIEnv*, jobject, jlong h) { reinterpret_cast<Handle*>(h)->sound->flush(); }
 FN(void, close)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Handle*>(h); }
+
+// Voices in the sound (voice.h). One thread at a time as well.
+#define VFN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_aidx_engine_VoiceNative_##name
+namespace { struct Lift { aidx::VoiceLift lift; std::vector<int16_t> in, out; explicit Lift(int rate) : lift(rate) {} }; }
+
+VFN(jlong, open)(JNIEnv*, jobject, jint rate) { return rate >= 16000 && rate <= 192000 ? reinterpret_cast<jlong>(new Lift(rate)) : 0; }
+// Returns how many 16-bit samples wait for [take]. count 0: the sound has ended, give the rest.
+VFN(jint, process)(JNIEnv* e, jobject, jlong h, jshortArray in, jint count, jfloat strength, jboolean automatic, jboolean listen) {
+  auto* s = reinterpret_cast<Lift*>(h);
+  s->out.clear();
+  if (count <= 0) { s->lift.finish(strength, automatic, listen, &s->out); return (jint)s->out.size(); }
+  count = std::min(count, e->GetArrayLength(in)) / 2 * 2;
+  s->in.resize(count);
+  e->GetShortArrayRegion(in, 0, count, s->in.data());
+  s->lift.process(s->in.data(), count / 2, strength, automatic, listen, &s->out);
+  return (jint)s->out.size();
+}
+VFN(void, take)(JNIEnv* e, jobject, jlong h, jshortArray to) {
+  auto& o = reinterpret_cast<Lift*>(h)->out;
+  e->SetShortArrayRegion(to, 0, std::min(e->GetArrayLength(to), (jint)o.size()), o.data());
+}
+VFN(jfloat, talk)(JNIEnv*, jobject, jlong h) { return reinterpret_cast<Lift*>(h)->lift.talk(); }
+VFN(void, reset)(JNIEnv*, jobject, jlong h) { reinterpret_cast<Lift*>(h)->lift.reset(); }
+VFN(void, close)(JNIEnv*, jobject, jlong h) { delete reinterpret_cast<Lift*>(h); }

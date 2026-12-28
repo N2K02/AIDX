@@ -13,6 +13,10 @@ import kotlin.math.tanh
 class Voices {
     /** 0 leaves the balance of the film, 1 puts voices clearly in front. */
     @Volatile var strength = 0f
+    /** The voice network helps by itself where talk drowns in music or noise. */
+    @Volatile var automatic = true
+    /** How sure the network is that somebody speaks right now, 0 to 1; below 0 while it does not listen. */
+    @Volatile var talk = -1f
     private var channels = 2
     private var stereo = true
     private var b0 = 0f; private var a1 = 0f; private var a2 = 0f
@@ -31,7 +35,7 @@ class Voices {
     }
 
     /** Works on whole frames; returns the number of samples written to [out]. */
-    fun process(s: ShortArray, count: Int, out: ShortArray): Int {
+    fun process(s: ShortArray, count: Int, out: ShortArray, strength: Float = this.strength): Int {
         val k = strength.coerceIn(0f, 1f)
         val n = channels
         val frames = count / n

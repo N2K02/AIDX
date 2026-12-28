@@ -26,6 +26,8 @@ class PlaybackTextTest {
         val both = PlaybackText.stats(false, "c2.test", 0, 0f, 0, EnhanceStage.NONE, 0f, "", 0, 0, "", 10, 1, 0, chip = com.aidx.engine.ChipWork.FULL, judge = floatArrayOf(0.3f, 2f, 1f))
         assertTrue(PlaybackText.stats(false, "", 0, 0f, 0, EnhanceStage.NONE, 0f, "", 0, 0, "", 1, 0, 0, chip = com.aidx.engine.ChipWork.FULL, upscaleMs = 12f).contains("NPU: upscaling to twice the size 12.0 ms"))
         assertEquals("Sound: immersive on headphones", PlaybackText.sound(true, false, com.aidx.engine.Listening.HEADPHONES))
+        assertEquals("Sound: voice AI hears talk", PlaybackText.sound(false, false, com.aidx.engine.Listening.OTHER, 0.9f))
+        assertEquals("Sound: immersive on phone speakers, voice AI listens", PlaybackText.sound(true, false, com.aidx.engine.Listening.SPEAKER, 0.1f))
         assertEquals("", PlaybackText.sound(false, false, com.aidx.engine.Listening.OTHER))
         assertTrue(both.contains("GPU: AI colour, clean-up, sharpening") && both.contains("NPU: judging the picture 2.0 ms · clean-up 30 %"))
     }

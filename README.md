@@ -29,7 +29,7 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Black-and-white films stay that way. Tested on nine photos: with haze and faded colour added they come about 5 dB closer to the original, darkened to 62 % about 7 dB, and the untouched photos stay within 38 dB of themselves
+- **AI colour** keeps the colours and the light the film was made with. It steps in only where something is clearly wrong: a faded or foggy picture gets its contrast and colour back, a strong colour cast goes. Pale things, coloured lamps, dim rooms and hazy distances are no faults. Nine good photos come out within 53 dB of themselves; with haze and faded colour added they come about 5 dB closer to the original
 - **Area by area**: a faded background is cleared more than the people in front of it
 - **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
 - **Display P3** where the phone offers it: ordinary colours keep their exact look, strong ones reach a little further
@@ -73,13 +73,13 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
-- **AI colour** mostly corrects light: rooms filmed too dark get brighter without closing the shadows, fog clears, and skin, greys and strong colours keep their strength. It learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
+- **AI colour** keeps natural colours natural and repairs faded, foggy or tinted pictures. It learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
 - **Press and hold a video**: details of the file, share, open with another app, rename, favourite, watched, play from the beginning, move to the private folder, move to the bin
 - **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed
 - **Scenes**: looks through a film once, finds where place and mood change, and shows a picture and the first words of each scene
 - **Immersive sound**: on headphones the film is placed around you, surround channels beside and behind; on the phone's own speakers left and right move further apart. Voices keep their sound. How much room is added follows the recording. This is signal processing with fixed rules, not a neural network. Where Android places surround sound itself, it is left to Android
-- **Clearer voices**: puts dialogue in front of music and effects
+- **Clearer voices**: a small neural network (GTCRN, 23 000 numbers, about 1 to 2 % of one core) finds speech in stereo sound and lifts it out of music and noise. By itself it helps a little where talk is hard to hear; the switch does more, about 3 to 4 dB in tests. Music without talk stays as it is. Surround films have their voices in the centre channel, which is lifted instead
 - **What did they say?** goes back to the start of the last line and shows it
 
 ## Player

@@ -656,7 +656,7 @@ class PlayerActivity : ComponentActivity() {
         speech?.busy = ui.aidx && EngineStats.threads >= 5
         pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
-            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening))
+            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying && ui.look.automatic) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
@@ -673,6 +673,7 @@ class PlayerActivity : ComponentActivity() {
         }
         seen(at, p.duration)
         explore(p, at)
+        tuning.voices.automatic = ui.brainOn && !tuning.saveBattery
         tuning.voices.strength = if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())

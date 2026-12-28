@@ -69,6 +69,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 **FFmpeg** 7.1.3 provides the decoders for Dolby, DTS, MPEG and Apple Lossless sound (`libavcodec` and `libavutil`, nothing else). It is downloaded at build time from a fixed commit, unchanged, and built without its GPL parts; `core/ffmpeg.cmake` holds the exact configuration, so anyone can rebuild `libaidx_sound.so` with another version. GNU Lesser General Public License 2.1 or later: [licenses/FFmpeg-COPYING.LGPLv2.1.txt](licenses/FFmpeg-COPYING.LGPLv2.1.txt).
 
+**GTCRN** by Rong Xiaobin finds voices in the sound. `engine/src/main/cpp/voice_model.h` holds its published weights, trained on the DNS3 data; the code that runs them is AIDX's own. MIT licence: [licenses/GTCRN.txt](licenses/GTCRN.txt).
+
 Subtitle search uses the service of OpenSubtitles.com with the user's own key.
 
 `core/src/mpeg4_tables.h` holds the coefficient codes defined by the MPEG-4 part 2 standard, with values as published in the Android Open Source Project's m4v_h263 decoder, Copyright 1998-2009 PacketVideo, Apache License 2.0. Notice and licence: [licenses/m4v_h263-NOTICE.txt](licenses/m4v_h263-NOTICE.txt).

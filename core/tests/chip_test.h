@@ -162,20 +162,32 @@ static int natural() {
     printf("     face %d: hue %.0f to %.0f (natural %.0f), colour %.3f to %.3f\n", k, a.hue(), b.hue(), line, a.s(), b.s());
     check("face not further from natural, never orange", std::fabs(b.hue() - line) < std::fabs(a.hue() - line) + 5 && b.s() < std::max(a.s() * 1.3f, .15f));
   }
-  check("pale face gets colour", patchNow(2).s() > before(2).s() * 1.12f);
+  // An ordinary scene is right as it is: no colour gets stronger, weaker or another tint.
+  bool kept = true;
+  for (int k = 0; k < 8; k++) { const C a = before(k), b = patchNow(k); kept &= std::fabs(a.y - b.y) < .025f && std::fabs(a.u - b.u) < .006f && std::fabs(a.v - b.v) < .006f; }
+  check("an ordinary scene keeps its colours", kept);
+  // The same scene faded: contrast and colour come back, and the greys stay grey.
+  put([&](int x, int y, int* c) { const int k = y / 240 * 4 + x / 120, t = ((x / 4 + y / 4) % 9) * 5 - 20; for (int i = 0; i < 3; i++) c[i] = (int)((patch[k][i] + t) * .6f + 75); });
+  draw(false, true);
+  auto faded = [&](int k) { const uint8_t q[3] = {(uint8_t)(patch[k][0] * .6f + 75), (uint8_t)(patch[k][1] * .6f + 75), (uint8_t)(patch[k][2] * .6f + 75)}; return of(q); };
+  printf("     faded: leaf x%.2f, sky x%.2f, pale face x%.2f\n", patchNow(6).s() / faded(6).s(), patchNow(7).s() / faded(7).s(), patchNow(2).s() / faded(2).s());
+  bool better = true;
+  for (int k : {1, 2, 6, 7}) better &= patchNow(k).s() > faded(k).s() * 1.1f && patchNow(k).s() < before(k).s() * 1.35f;
+  check("faded colours come back, but not beyond the original", better);
   check("greys stay grey", patchNow(4).s() < .012f && patchNow(5).s() < .012f);
-  printf("     leaf x%.2f, sky x%.2f\n", patchNow(6).s() / before(6).s(), patchNow(7).s() / before(7).s());
-  check("leaf and sky come alive", patchNow(6).s() > before(6).s() * 1.02f && patchNow(7).s() > before(7).s() * 1.02f);
-  // The upper half lies behind a veil: it gains contrast and colour, the clear lower half much less.
+  // Fog over everything goes; a hazy distance behind a clear front is how the world looks and stays.
   auto scene = [](int x, int y, int c) { return 50 + 120 * ((x / 24 + y / 24) & 1) + (c == 1 ? 30 : c == 2 ? -15 : 0) * ((x / 48) & 1); };
-  put([&](int x, int y, int* c) { const float v = y < S / 2 ? .5f : 0; for (int i = 0; i < 3; i++) c[i] = (int)(scene(x, y, i) * (1 - v) + 190 * v); });
   auto spread = [&](const auto& get, int from, int to) { double s = 0, q = 0; int n = 0; for (int y = from; y < to; y += 3) for (int x = 5; x < S; x += 3) { const double v = get(x, y); s += v; q += v * v; n++; } return std::sqrt(q / n - s / n * s / n); };
   auto was = [&](int x, int y) { return of(&px[(y * S + x) * 3]).y; };
   auto is = [&](int x, int y) { return at(x, y).y; };
-  draw(false, true);
-  const double far = spread(is, 60, 180) / spread(was, 60, 180), near = spread(is, 300, 420) / spread(was, 300, 420);
-  printf("     contrast behind the veil x%.2f, in front x%.2f\n", far, near);
-  check("faded background gains more than the front", far > 1.15 && far > near * 1.02);
+  double gain[2];
+  for (int fog = 0; fog < 2; fog++) {
+    put([&](int x, int y, int* c) { const float v = fog || y < S / 2 ? .5f : 0; for (int i = 0; i < 3; i++) c[i] = (int)((scene(x, y, i) - (fog ? 0 : 40)) * (1 - v) + 190 * v); });
+    draw(false, true);
+    gain[fog] = spread(is, 60, 180) / spread(was, 60, 180);
+  }
+  printf("     contrast: distance x%.2f, fog x%.2f\n", gain[0], gain[1]);
+  check("fog clears, distance stays", gain[1] > 1.15 && gain[0] < 1.1);
   // P3: the same grey, the same colours in other numbers, and strong colours reach further than before.
   put([&](int x, int, int* c) { const int k = x / 160; c[0] = k == 0 ? 120 : k == 1 ? 255 : 30; c[1] = k == 0 ? 120 : k == 1 ? 0 : 200; c[2] = k == 0 ? 120 : k == 1 ? 0 : 60; });
   draw(true, false);
@@ -185,11 +197,11 @@ static int natural() {
   check("red keeps its colour", std::abs(raw(240, 0) - 233) <= 3 && std::abs(raw(240, 1) - 54) <= 4 && std::abs(raw(240, 2) - 40) <= 4);
   const int plain = raw(400, 1) - raw(400, 0);
   draw(true, true);
-  check("strong colours use the wider range", raw(400, 1) - raw(400, 0) > plain + 3);
+  check("a wider screen shows the same colours, not stronger ones", std::abs(raw(400, 1) - raw(400, 0) - plain) <= 3);
   return wrong;
 }
 
-// A pale animal under lamps of different colours: greys keep their hint of colour instead of turning green and purple.
+// A pale animal under lamps of different colours keeps every colour as it was filmed.
 static int whiteFur() {
   using namespace aidx;
   int wrong = 0;
@@ -214,7 +226,7 @@ static int whiteFur() {
   };
   for (int k = 0; k < 4; k++) {
     const double was = strength(off, k), is = strength(on, k);
-    const bool ok = is <= was * 1.3 + .01;
+    const bool ok = is <= was * 1.03 + .004 && is >= was * .95 - .004;
     printf("%s white fur %d: colour %.3f -> %.3f\n", ok ? "ok  " : "FAIL", k, was, is); wrong += !ok;
   }
   return wrong;
@@ -232,8 +244,9 @@ static int judgement() {
   check("only pale pictures lose much haze", made(.5f, .03f, .015f).haze > .7f && made(.4f, .1f, .07f, .04f).haze < .35f);
   // Too little light: brighter, and the shadows are not pushed down. Night and good pictures stay as they are.
   auto lit = [](float darkest, float mean, float most) { Features f; const float v[11] = {darkest, mean * .5f, mean, mean * 1.5f, most, mean, .06f, .1f, 0, 0, .3f}; std::copy(v, v + 11, f.v); f.local = .05f; f.ok = true; return judge(f); };
-  check("a dim room gets light", lit(.07f, .32f, .58f).white < .86f && lit(.07f, .32f, .58f).black < .015f);
-  check("night stays night", lit(.01f, .12f, .5f).white >= lit(.01f, .12f, .99f).white - .16f && lit(.01f, .12f, .6f).gamma > .8f);
+  const Correction dim = lit(.07f, .32f, .58f), night = lit(.01f, .12f, .5f);
+  check("a dim room keeps its light and colours", dim.white > .96f && dim.gamma > .97f && dim.black == 0 && dim.saturation == 1 && dim.vivid == 0 && dim.haze == 0 && dim.most == 1);
+  check("night stays night", night.white > .95f && night.gamma > .96f && night.black == 0);
   // White fur in a dim room is pale as well, but its black nose says that there is no fog.
   check("white things are not fog", made(.33f, .036f, .033f, .06f).haze <= .3f && made(.33f, .036f, .033f, .06f).most <= 1.22f && made(.33f, .036f, .033f, .06f).clarity < .3f);
   check("limits", made(.4f, .03f, 0).clarity <= .5f && made(.04f, .03f, 0).clarity < .2f);
