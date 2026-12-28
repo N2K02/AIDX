@@ -25,8 +25,11 @@ import java.nio.ByteOrder
 
 internal class SoundProblem(message: String) : DecoderException(message)
 
-/** Feeds [SoundDecoder] on Media3's decoder thread. */
-internal class SoundPipe(format: Format) : SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, SoundProblem>(arrayOfNulls<DecoderInputBuffer>(16), arrayOfNulls<SimpleDecoderOutputBuffer>(16)) {
+/** Feeds [SoundDecoder] on Media3's decoder thread. Media3 fills the empty places of both lists itself. */
+@Suppress("UNCHECKED_CAST")
+internal class SoundPipe(format: Format) : SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, SoundProblem>(
+    arrayOfNulls<DecoderInputBuffer>(16) as Array<DecoderInputBuffer>, arrayOfNulls<SimpleDecoderOutputBuffer>(16) as Array<SimpleDecoderOutputBuffer>,
+) {
     private val decoder = SoundDecoder.open(format.sampleMimeType, format.initializationData.firstOrNull(), format.sampleRate.coerceAtLeast(0), format.channelCount.coerceAtLeast(0))
         ?: throw SoundProblem("${SoundFormats.label(format.sampleMimeType)} could not be started")
     @Volatile var rate = 0; private set
