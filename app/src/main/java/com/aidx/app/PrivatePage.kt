@@ -44,6 +44,7 @@ internal fun PrivatePage(modifier: Modifier, play: (List<RecentVideo>, String) -
     var note by remember { mutableStateOf("") }
     var work by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<PrivateVideo?>(null) }
+    var details by remember { mutableStateOf<PrivateVideo?>(null) }
     var chosen by remember { mutableStateOf(emptyList<Uri>()) }
     fun refresh() { scope.launch { videos = withContext(Dispatchers.IO) { store.list() } } }
     fun opened() { open = true; note = ""; refresh() }
@@ -99,6 +100,7 @@ internal fun PrivatePage(modifier: Modifier, play: (List<RecentVideo>, String) -
                                 work = ""; refresh()
                             }
                         })
+                        DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; details = v })
                         DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; deleting = v })
                     }
                 },
@@ -125,6 +127,7 @@ internal fun PrivatePage(modifier: Modifier, play: (List<RecentVideo>, String) -
         },
         dismissButton = { TextButton(onClick = { chosen = emptyList() }) { Text("Cancel") } },
     )
+    details?.let { v -> DetailsDialog(RecentVideo(store.uri(v), v.title), LibraryVideo(store.uri(v), v.title, "Private folder", 0, v.bytes, 0, 0)) { details = null } }
     deleting?.let { v ->
         AlertDialog(
             onDismissRequest = { deleting = null }, title = { Text("Delete this video?") }, text = { Text("${v.title} cannot be restored.") },

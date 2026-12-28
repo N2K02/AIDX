@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.aidx.app
 
@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit) {
+internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit, onChange: () -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
     val marks = remember(context) { Marks(context) }
@@ -65,6 +66,8 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
     var watched by remember(refresh) { mutableStateOf(marks.watched()) }
+    /** The video whose menu is open. */
+    var held by remember { mutableStateOf<RecentVideo?>(null) }
     val series = remember(videos) { SeriesRules.group(videos) }
     var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
     /** An episode plays with its series behind it, everything else with the list it was chosen from. */
@@ -91,12 +94,12 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
         val follow = newest?.takeIf { it.uri in watched }?.let { SeriesRules.of(series, it.uri) }?.let { SeriesRules.next(it, watched, recent) }
         if (newest != null) item(key = "hero", span = full) {
             val v = follow?.let { f -> recent.firstOrNull { it.uri == f.uri } ?: RecentVideo(f.uri, f.title) } ?: newest
-            Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) })
+            Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) }, onHold = { held = v })
         }
         if (recent.size > 1) item(key = "recent", span = full) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { it.uri }) { v ->
-                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem()) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
+                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem(), onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
                 }
             }
         }
@@ -153,12 +156,17 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
             VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
-                modifier = Modifier.animateItem(),
+                modifier = Modifier.animateItem(), onHold = { held = recent.firstOrNull { it.uri == v.uri }?.copy(title = v.title) ?: RecentVideo(v.uri, v.title) },
             ) { playVideo(v.uri, shown) }
         }
     }
     openSeries?.let { first -> SeriesRules.of(series, first) }?.let { s ->
         SeriesSheet(s, watched, recent, onDismiss = { openSeries = null }, onMark = { uri, on -> marks.setWatched(uri, on); watched = marks.watched() }) { uri -> openSeries = null; playVideo(uri, emptyList()) }
+    }
+    held?.let { v ->
+        VideoMenu(v, videos.firstOrNull { it.uri == v.uri }, recent.any { it.uri == v.uri }, marks, onDismiss = { held = null }, onChange = { favourites = marks.favourites(); refresh++; onChange() }) {
+            playVideo(v.uri, shown.takeIf { list -> list.any { it.uri == v.uri } } ?: listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)))
+        }
     }
     if (link) LinkDialog(onDismiss = { link = false }) { url -> link = false; play(listOf(RecentVideo(url, StreamLink.title(url))), url) }
 }
@@ -183,7 +191,7 @@ private fun SeriesSheet(s: Series, watched: Set<String>, recent: List<RecentVide
 }
 
 @Composable
-private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit) = Card(onClick = onPlay, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit, onHold: () -> Unit) = Card(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onPlay), shape = RoundedCornerShape(28.dp)) {
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
         Picture(context, v.uri, v.title, 960)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xDD000000))))
@@ -210,8 +218,8 @@ private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: 
 }
 
 @Composable
-private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, detail: String = "", play: () -> Unit) =
-    Card(onClick = play, modifier = modifier, shape = RoundedCornerShape(20.dp)) {
+private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, detail: String = "", onHold: (() -> Unit)? = null, play: () -> Unit) =
+    Card(modifier = modifier.clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = if (onHold == null) null else "Options", onLongClick = onHold, onClick = play), shape = RoundedCornerShape(20.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             Picture(context, uri, title, 480)
             if (info != null && info.durationMs > 0) Text(

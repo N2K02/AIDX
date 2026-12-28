@@ -43,7 +43,25 @@ class AidxVideoRenderer(
     private var screen = 0L
     private val guard = ScreenGuard()
 
+    private val pacer = Pacer()
+    private var positionUs = 0L
+    private var sampledNs = 0L
+    private var speed = 1f
+
     override fun getName() = "AidxVideoRenderer"
+
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        this.positionUs = positionUs
+        sampledNs = System.nanoTime() - (android.os.SystemClock.elapsedRealtime() * 1000 - elapsedRealtimeUs).coerceIn(0, 50_000) * 1000
+        super.render(positionUs, elapsedRealtimeUs)
+    }
+    override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) {
+        super.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
+        speed = currentPlaybackSpeed
+        pacer.forget()
+    }
+    override fun onPositionReset(positionUs: Long, joining: Boolean) { pacer.forget(); super.onPositionReset(positionUs, joining) }
+    override fun onStarted() { pacer.forget(); super.onStarted() }
 
     override fun supportsFormat(format: Format): Int {
         val codec = codecOf(format.sampleMimeType)
@@ -82,11 +100,13 @@ class AidxVideoRenderer(
     override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) {
         try {
             if (screen == 0L) screen = AidxNative.screenCreate()
-            val sharpen = if (EngineStats.stage == EnhanceStage.GPU) tuning.sharpness else 0f
+            // The network already adds what sharpening would only guess, but the clean-up before it is needed either way.
+            val sharpen = when (EngineStats.stage) { EnhanceStage.GPU -> tuning.sharpness; EnhanceStage.NPU -> tuning.sharpness * 0.5f; else -> 0f }
+            val due = if (state == Renderer.STATE_STARTED) pacer.due(System.nanoTime(), sampledNs, positionUs, outputBuffer.timeUs, speed) else 0L
             val degrees = outputBuffer.format?.rotationDegrees ?: 0
             val began = android.os.SystemClock.elapsedRealtimeNanos()
             val note = AidxNative.screenDraw(screen, outputBuffer.decoderPrivate, surface, sharpen, degrees, tuning.look.values(tuning.compare, tuning.crop),
-                FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1)).orEmpty()
+                FileColour.space(outputBuffer.format?.colorInfo?.colorSpace ?: -1), FileColour.transfer(outputBuffer.format?.colorInfo?.colorTransfer ?: -1), due).orEmpty()
             val ms = (android.os.SystemClock.elapsedRealtimeNanos() - began) / 1e6f
             EngineStats.screenMs = if (EngineStats.screenMs == 0f) ms else EngineStats.screenMs * 0.95f + ms * 0.05f
             EngineStats.gpuNote = note

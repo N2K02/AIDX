@@ -36,6 +36,7 @@ internal class RecentVideos(context: Context) {
     fun load(): List<RecentVideo> = RecentCodec.decode(prefs.getString("list", "").orEmpty())
     fun find(uri: String): RecentVideo? = load().firstOrNull { it.uri == uri }
     fun save(video: RecentVideo) = store(RecentCodec.touch(load(), video))
+    fun rename(uri: String, title: String) = store(load().map { if (it.uri == uri) it.copy(title = title) else it })
     fun remove(uri: String) = store(load().filter { it.uri != uri })
     private fun store(list: List<RecentVideo>) = prefs.edit().putString("list", RecentCodec.encode(list)).apply()
 }

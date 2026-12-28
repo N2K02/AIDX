@@ -114,7 +114,7 @@ FN(void, screenDestroy)(JNIEnv*, jobject, jlong h) {
   if (s->win) ANativeWindow_release(s->win);
   delete s;
 }
-FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look, jint space, jint transfer) {
+FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surface, jfloat sharpen, jint degrees, jfloatArray look, jint space, jint transfer, jlong showAt) {
   Look k;
   static_assert(sizeof(Look) == 19 * sizeof(float));
   e->GetFloatArrayRegion(look, 0, 19, &k.brightness);
@@ -125,7 +125,7 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
   if (!f.colorspace) f.colorspace = space;  // some formats leave this to the file around them
   if (f.transfer == 0 || f.transfer == 2) f.transfer = transfer;
   s->consult(sharpen > 0);
-  bool ok = s->gpu.draw(f, w, sharpen, degrees, k);
+  bool ok = s->gpu.draw(f, w, sharpen, degrees, k, showAt);
   s->keep(w);
   return ok ? nullptr : str(e, s->gpu.error());
 }

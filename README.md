@@ -75,6 +75,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
 - **AI colour** learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
+- **Press and hold a video**: details of the file, share, open with another app, rename, favourite, watched, play from the beginning, move to the private folder, move to the bin
 - **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed
 - **Scenes**: looks through a film once, finds where place and mood change, and shows a picture and the first words of each scene
 - **Immersive sound**: on headphones the film is placed around you, surround channels beside and behind; on the phone's own speakers left and right move further apart. Voices keep their sound. How much room is added follows the recording. This is signal processing with fixed rules, not a neural network. Where Android places surround sound itself, it is left to Android

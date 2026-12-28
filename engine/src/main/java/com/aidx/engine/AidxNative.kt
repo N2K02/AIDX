@@ -41,7 +41,8 @@ internal object AidxNative {
 
     external fun screenCreate(): Long
     external fun screenDestroy(screen: Long)
-    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int): String?
+    /** [showAtNs] is the moment the picture is due on the clock of System.nanoTime, or 0 for at once. */
+    external fun screenDraw(screen: Long, frame: Long, surface: Surface, sharpen: Float, degrees: Int, look: FloatArray, space: Int, transfer: Int, showAtNs: Long): String?
 
     /** The texture that receives the video chip's pictures, or 0. All chip calls belong to one thread. */
     external fun chipOpen(screen: Long): Int

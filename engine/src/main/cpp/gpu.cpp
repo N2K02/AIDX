@@ -93,14 +93,14 @@ void main() { color = vec4(vec3(Y((floor(uv * step1) + 0.5 + floor(size * 0.5 - 
 // The screen: sharp enlarging (9 taps), repair of interlacing and compression, sharpening, colour.
 const char* kScreenPass = R"(
 uniform float sharpen;
-uniform float detail; // 1 when a network supplied what enlarging adds
+uniform float detail; // how much of what a network adds is used: less where the video is damaged, or it would draw the damage finer
 uniform float cover;  // share of its width that the picture fills
 uniform float clean;  // differences between neighbours up to this size count as damage
 uniform float smooth1; // colour steps in soft areas up to this size are smoothed out
 uniform vec4 look;    // brightness, contrast, saturation, gamma
 uniform vec4 fix;     // AI colour: black, white, colour cast u, v
 uniform vec4 fix2;    // AI colour: gamma, saturation, clarity, life for dull colours
-uniform vec2 fix3;    // AI colour: haze per area, care for skin
+uniform vec3 fix3;    // AI colour: haze per area, care for skin, the most that any colour may gain
 uniform bool wide;    // the screen takes Display P3
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
@@ -185,10 +185,10 @@ void main() {
     if (!plain) y += still * sharpen * high;
   }
 #ifdef CHIP
-  if (detail > 0.0 && !plain) y += (texture(td, vec2(uv.x * cover, uv.y)).r - 128.0 / 255.0) * 255.0 / 219.0;
+  if (detail > 0.0 && !plain) y += detail * (texture(td, vec2(uv.x * cover, uv.y)).r - 128.0 / 255.0) * 255.0 / 219.0;
 #endif
 #ifndef CHIP
-  if (detail > 0.0 && !plain) y += still * (texture(td, uv).r - 128.0 / 255.0);
+  if (detail > 0.0 && !plain) y += detail * still * (texture(td, uv).r - 128.0 / 255.0);
   y = light(y);
   vec2 c = vec2(dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick), dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick));
   if (direct) {
@@ -199,7 +199,8 @@ void main() {
 #endif
   vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look, a = plain ? vec4(0.0, 1.0, 0.0, 0.0) : fix;
   vec4 b = plain ? vec4(1.0, 1.0, 0.0, 0.0) : fix2;
-  vec2 e = plain ? vec2(0.0) : fix3;
+  vec3 e = plain ? vec3(0.0, 0.0, 1.0) : fix3;
+  vec2 own = c - a.zw; float light0 = y;
   vec3 area = b.z > 0.0 ? texture(ta, uv).rgb : vec3(0.0);
   if (e.x > 0.0 && b.z > 0.0) {
     // A veil adds the same light everywhere in an area. Taking it away brings back contrast and colour there. Around
@@ -218,7 +219,7 @@ void main() {
   if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
   c -= a.zw;
   if (b.z > 0.0) c *= clamp((y + 0.05) / (before + 0.05), 0.8, 1.25);  // colour follows brightness, as it does in real light
-  c *= b.y * k.z;
+  c *= b.y;
   float s1 = length(c);
   if (s1 > 0.004 && (b.w > 0.0 || e.y > 0.0)) {
     vec2 way = c / s1;
@@ -226,13 +227,24 @@ void main() {
     float near = smoothstep(0.86, 0.97, dot(way, SKIN));
     // Dull colours gain most, the greens and blues of nature a little more, faces less so they never turn orange.
     float nature = smoothstep(0.1, 0.8, -way.y);
-    c *= 1.0 + b.w * max(0.0, 1.0 - s1 / 0.3) * (1.0 - 0.65 * near) * (1.0 + 0.35 * nature) * smoothstep(0.004, 0.03, s1);
+    c *= 1.0 + b.w * max(0.0, 1.0 - s1 / 0.3) * (1.0 - 0.65 * near) * (1.0 + 0.35 * nature) * smoothstep(0.02, 0.09, s1);
     float face = e.y * near * smoothstep(0.025, 0.05, s1) * (1.0 - smoothstep(0.2, 0.3, s1)) * smoothstep(0.12, 0.28, y) * (1.0 - smoothstep(0.88, 0.98, y));
     if (face > 0.0) {
       vec2 off = c - SKIN * dot(c, SKIN);   // greenish or purple towards the natural line
       c -= off * 0.45 * face;
       c *= 1.0 + 0.4 * face * max(0.0, 1.0 - length(c) / 0.12);  // pale faces get some blood
     }
+  }
+  if (b.z > 0.0) {
+    // All of the above together. What is nearly grey is white, grey or black in life, with a hint of the light around
+    // it; making that hint stronger paints white fur green and purple. Colour may follow brightness, but not run ahead.
+    float have = length(own), now = length(c);
+    float most = mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)) * clamp((y + 0.05) / (light0 + 0.05), 0.85, 1.15);
+    if (now > have * most) c *= have * most / now;
+  }
+  c *= k.z;
+  if (s1 > 0.004 && e.y > 0.0) {
+    float near = smoothstep(0.86, 0.97, dot(c / max(length(c), 1e-4), vec2(-0.53, 0.848)));
     if (wide && !plain) c *= 1.0 + 0.16 * e.y * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
   }
   y = (y - 0.5) * k.y + 0.5 + k.x;
@@ -522,7 +534,7 @@ bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correc
   glUniform4f(at(p, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
   glUniform4f(at(p, "fix"), x.black, x.white, x.u, x.v);
   glUniform4f(at(p, "fix2"), x.gamma, x.saturation, x.clarity, x.vivid);
-  glUniform2f(at(p, "fix3"), x.haze, x.care);
+  glUniform3f(at(p, "fix3"), x.haze, x.care, x.most);
   glUniform1i(at(p, "wide"), wide_);
   glUniform1f(at(p, "split"), look.compare > 0 ? (float)(sw_ / 2) : 0.f);
   glUniformMatrix3fv(at(p, "grade"), 1, GL_TRUE, look.grade);
@@ -570,7 +582,7 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   }
   const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, true);
   if (!p) return false;
-  glUniform1f(at(p, "detail"), larger ? 1.f : 0.f);
+  glUniform1f(at(p, "detail"), larger ? 1 - .6f * faded_ : 0.f);
   glUniform1f(at(p, "cover"), (float)c.width / ((c.width + 3) / 4 * 4));
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, sw_, sh_);
@@ -580,9 +592,9 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   return finish(p, sharpen, look, x, c.showAtNs);
 }
 
-bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look) {
+bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look, int64_t showAtNs) {
   if (!attach(window)) return false;
-  eglSwapInterval(dpy_, 0);  // the player already paces frames
+  eglSwapInterval(dpy_, showAtNs ? 1 : 0);  // with a time to be shown at, no picture may replace the one before it
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   const bool deep = f.depth > 8;
   const GLenum format = deep ? GL_RG : GL_RED;
@@ -629,11 +641,11 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
   glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
   glUniform1i(at(p, "curve"), f.transfer == 16 ? 1 : f.transfer == 18 ? 2 : 0);
-  glUniform1f(at(p, "detail"), f.detail ? 1.f : 0.f);
+  glUniform1f(at(p, "detail"), f.detail ? 1 - .6f * faded_ : 0.f);
   glUniform1i(at(p, "weave"), f.interlaced);
   glUniform1i(at(p, "direct"), f.colorspace == 4);
   glUniformMatrix2fv(at(p, "turn"), 1, GL_FALSE, t.m);
-  return finish(p, sharpen, look, x, 0);
+  return finish(p, sharpen, look, x, showAtNs);
 }
 
 void Gpu::release() {

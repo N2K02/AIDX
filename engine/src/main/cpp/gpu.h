@@ -27,7 +27,7 @@ class Gpu {
   // `offscreen`: draw into a hidden square of that size instead of a window (tests).
   explicit Gpu(int offscreen = 0) : offscreen_(offscreen) {}
   ~Gpu() { release(); }
-  bool draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look);
+  bool draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look, int64_t showAtNs = 0);
   // `extras` false: only colour, for a phone that is busy.
   bool draw(const ChipPicture& p, EGLNativeWindowType window, float sharpen, const Look& look, bool extras, const Enlarge* enlarge = nullptr);
   // Prepares drawing without a screen, so a texture for the chip can exist first.

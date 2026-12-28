@@ -132,7 +132,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
     ) { padding ->
         AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
         if (screen == Screen.HOME) {
-            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onPrivate = { page = Screen.PRIVATE }, onRemove = { store.remove(it.uri); reload() })
+            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onPrivate = { page = Screen.PRIVATE }, onRemove = { store.remove(it.uri); reload() }, onChange = reload)
             return@AnimatedContent
         }
         if (screen == Screen.PRIVATE) {

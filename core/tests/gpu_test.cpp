@@ -103,7 +103,7 @@ int main() {
     printf("%s black bars: %.3f %.3f %.3f %.3f, corners %d and %d\n", ok ? "ok  " : "FAIL", b.left, b.top, b.right, b.bottom, c[0], d[0]);
     bad += !ok;
   }
-  bad += chip() + realTexture() + natural() + judgement();
+  bad += chip() + realTexture() + natural() + judgement() + whiteFur();
   printf(bad ? "gpu test FAILED\n" : "gpu test passed\n");
   return bad > 0;
 }

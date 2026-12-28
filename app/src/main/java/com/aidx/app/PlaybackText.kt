@@ -28,7 +28,7 @@ internal object PlaybackText {
     ): String = buildList {
         if (aidx) {
             add("AIDX engine · CPU threads $threads · %.1f ms of work per picture".format(workMs) + when (ease) { 0 -> ""; 1 -> " · less smoothing"; else -> " · side pictures left out" })
-            add(if (gpuNote.isEmpty()) "GPU: colour and scaling" + (if (stage == EnhanceStage.GPU) ", clean-up, sharpening" else "") else "GPU: $gpuNote")
+            add(if (gpuNote.isEmpty()) "GPU: colour and scaling" + (if (stage != EnhanceStage.NONE) ", clean-up, sharpening" else "") else "GPU: $gpuNote")
             add(if (stage == EnhanceStage.NPU) "NPU: ${task.label} %.1f ms".format(npuMs) else if (judged(judge).isEmpty()) "NPU: resting" + if (reason.isEmpty()) "" else " ($reason)" else judged(judge))
             add("Processor switches $switches · pictures ready $ready")
         } else {

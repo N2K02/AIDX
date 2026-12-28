@@ -11,8 +11,8 @@ namespace aidx {
 // Undoes the faults: y = ((y - black) / (white - black)) ^ gamma, colour = (colour - cast) * saturation.
 // `clarity` lifts the haze by strengthening each area against its surroundings, `vivid` gives dull colours more life
 // and leaves strong ones alone. `haze` clears each area by how veiled it is, so a pale background gains more than the
-// people in front of it. `care` keeps skin natural.
-struct Correction { float black = 0, white = 1, u = 0, v = 0, gamma = 1, saturation = 1, clarity = 0, vivid = 0, haze = 0, care = 0; };
+// people in front of it. `care` keeps skin natural. `most` is how much stronger any colour may get in the end, whatever the others add up to.
+struct Correction { float black = 0, white = 1, u = 0, v = 0, gamma = 1, saturation = 1, clarity = 0, vivid = 0, haze = 0, care = 0, most = 1; };
 
 // Brightness at 1, 10, 50, 90 and 99 % of the pixels, its mean, mean and 90 % saturation, colour cast u and v
 // of the nearly grey areas, and the share of those areas.
@@ -124,11 +124,15 @@ inline Correction judge(const Features& f) {
   if (std::fabs(r.saturation - 1) < .03f) r.saturation = 1;
   // What good photos show: brightness 5 to 6 % away from its surroundings, and a mean colourfulness near 0.09.
   const float stretch = 1 / (r.white - r.black), flat = 1 - f.local * stretch / .055f, light = in(f.v[5] / .15f, 0, 1);
-  r.clarity = in(.2f + .6f * flat, .16f, .5f) * light;
-  r.haze = in(.45f + .8f * flat, .25f, 1) * light;
+  // Only a veil lifts the darkest parts as well. White fur or a wall is pale too, but next to it something is black.
+  const float veil = in((f.v[0] - .07f) / .1f, 0, 1);
+  r.clarity = in(.1f + .3f * flat + .3f * flat * veil, .1f, .5f) * light;
+  r.haze = in(.2f + (.4f + .5f * flat) * veil, .2f, 1) * light;
   r.care = 1;
   const float colour = f.v[6] * r.saturation;
-  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .75f) * light;  // black-and-white films stay that way
+  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .3f + .45f * veil) * light;  // black-and-white films stay that way
+  r.saturation = std::min(r.saturation, 1.08f + .32f * veil);
+  r.most = 1.22f + .55f * veil;
   return r;
 }
 
@@ -153,13 +157,13 @@ class AutoGrade {
   /** Moves a little towards what the last picture needed. Once per picture shown. */
   Correction step() {
     float *n = &now_.black, *g = &goal_.black;
-    for (int i = 0; i < 10; i++) n[i] += (g[i] - n[i]) * .04f;
+    for (int i = 0; i < 11; i++) n[i] += (g[i] - n[i]) * .04f;
     return now_;
   }
   const Features& seen() const { return seen_; }
   const Correction& now() const { return now_; }
  private:
-  static_assert(sizeof(Correction) == 10 * sizeof(float));
+  static_assert(sizeof(Correction) == 11 * sizeof(float));
   Correction now_, goal_;
   Features seen_;
   long count_ = 0;
