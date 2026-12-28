@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
 internal enum class Screen(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Movie),
     NETWORK("Network folders", Icons.Rounded.Lan),
+    PRIVATE("Private folder", Icons.Rounded.Lock),
     SETTINGS("Settings", Icons.Rounded.Settings),
     BRAIN("Brain", Icons.Rounded.AutoAwesome),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
@@ -89,7 +90,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         PlayQueue.set(queue)
         context.startActivity(PlayerActivity.intent(context, Uri.parse(uri)))
     }
-    BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS || page == Screen.NETWORK) Screen.HOME else Screen.SETTINGS }
+    BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS || page == Screen.NETWORK || page == Screen.PRIVATE) Screen.HOME else Screen.SETTINGS }
 
     Scaffold(
         topBar = {
@@ -109,13 +110,13 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = page == Screen.HOME || page == Screen.NETWORK,
+                    selected = page == Screen.HOME || page == Screen.NETWORK || page == Screen.PRIVATE,
                     onClick = { page = Screen.HOME },
                     icon = { Icon(Icons.Rounded.Movie, null) },
                     label = { Text("Home") },
                 )
                 NavigationBarItem(
-                    selected = page != Screen.HOME && page != Screen.NETWORK,
+                    selected = page != Screen.HOME && page != Screen.NETWORK && page != Screen.PRIVATE,
                     onClick = { page = Screen.SETTINGS },
                     icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updaterState) { Icon(Icons.Rounded.Settings, null) } },
                     label = { Text("Settings") },
@@ -131,7 +132,11 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
     ) { padding ->
         AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
         if (screen == Screen.HOME) {
-            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onRemove = { store.remove(it.uri); reload() })
+            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onPrivate = { page = Screen.PRIVATE }, onRemove = { store.remove(it.uri); reload() })
+            return@AnimatedContent
+        }
+        if (screen == Screen.PRIVATE) {
+            PrivatePage(Modifier.padding(padding), play = ::play)
             return@AnimatedContent
         }
         if (screen == Screen.NETWORK) {
@@ -143,7 +148,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (screen) {
-                Screen.HOME, Screen.NETWORK -> Unit
+                Screen.HOME, Screen.NETWORK, Screen.PRIVATE -> Unit
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
                     SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, gestures") { page = it }

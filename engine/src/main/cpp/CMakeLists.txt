@@ -9,6 +9,13 @@ target_compile_options(aidx PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(aidx aidx_core android EGL GLESv3 dl)
 target_link_options(aidx PRIVATE -Wl,-z,max-page-size=16384)
 
+# Sound formats Android lacks. A library of its own, so the LGPL part can be replaced.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/ffmpeg.cmake)
+add_library(aidx_sound SHARED sound_jni.cpp sound.cpp)
+target_compile_options(aidx_sound PRIVATE -O2 -Wall)
+target_link_libraries(aidx_sound ffmpeg_sound)
+target_link_options(aidx_sound PRIVATE -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -Wl,-Bsymbolic)
+
 # Automatic subtitles (whisper.cpp, MIT). Fetched at build time from a fixed release.
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)

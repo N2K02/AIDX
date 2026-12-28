@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">AIDX</string>
-    <string name="switched_error">AIDX could not decode this video. Using Android\'s decoder.</string>
+    <string name="switched_error">AIDX could not decode this video. Using the video chip.</string>
     <string name="cannot_play">This video cannot be played (%1$s)</string>
     <string name="subtitle_unsupported">Use an SRT, VTT, ASS or TTML subtitle file</string>
     <string name="picture_saved">Picture saved in Pictures/AIDX</string>
@@ -12,6 +12,12 @@
     <string name="cast_failed">Connect the phone to the same Wi-Fi as the TV</string>
     <string name="switched_battery">Using the video chip so the battery lasts to the end</string>
     <string name="download_failed">The download did not finish: %1$s</string>
+    <string name="nothing_shared">No video address found in what was shared</string>
+    <string name="not_a_video">This address is a web page, not a video</string>
+    <string name="connection_lost">The connection is gone. Press play to try again.</string>
+    <string name="reconnecting">Connection lost, trying again…</string>
+    <string name="sound_unknown">AIDX cannot play the sound of this video (%1$s)</string>
+    <string name="private_video">Private video</string>
     <string name="nothing_heard">No speech found yet</string>
     <string name="subtitles_saved">Subtitles saved</string>
     <string name="subtitles_failed">The subtitles could not be saved</string>

@@ -5,12 +5,14 @@ import android.content.Context
 internal data class RecentVideo(val uri: String, val title: String, val positionMs: Long = 0, val durationMs: Long = 0) {
     val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     /** Restart from the beginning when only the last moments are left. */
-    val resumeMs: Long get() = if (durationMs > 0 && positionMs > durationMs - 10_000) 0 else positionMs
+    val resumeMs: Long get() = if (durationMs > 0 && (positionMs > durationMs - 10_000 || SeriesRules.seen(positionMs, durationMs))) 0 else positionMs
 }
 
 /** Recent list rules and text format, free of Android so they can be tested directly. */
 internal object RecentCodec {
-    const val LIMIT = 12
+    /** Positions are remembered for this many videos, but only the newest are shown. */
+    const val LIMIT = 500
+    const val SHOWN = 12
     private fun clean(s: String) = s.replace(Regex("[\\t\\r\\n]"), " ")
 
     fun encode(list: List<RecentVideo>): String =

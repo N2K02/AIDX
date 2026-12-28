@@ -49,6 +49,11 @@ internal class AppSettings(context: Context) {
     var gestures by flag("gestures", true)
     var resume by flag("resume", true)
     var autoNext by flag("autoNext", true)
+    /** Openings found in series, see [IntroBook]. */
+    var intros: String
+        get() = prefs.getString("intros", null).orEmpty()
+        set(v) = prefs.edit().putString("intros", v).apply()
+    var clearVoices by flag("clearVoices", false)
     var ambient by flag("ambient", true)
     var batteryPlan by flag("batteryPlan", true)
     var speech by flag("speech", false)

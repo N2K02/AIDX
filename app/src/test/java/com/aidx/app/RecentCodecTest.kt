@@ -28,9 +28,10 @@ class RecentCodecTest {
 
     @Test fun listIsLimited() {
         var list = emptyList<RecentVideo>()
-        repeat(30) { list = RecentCodec.touch(list, v(it)) }
+        repeat(600) { list = RecentCodec.touch(list, v(it)) }
         assertEquals(RecentCodec.LIMIT, list.size)
-        assertEquals(v(29), list.first())
+        assertEquals(v(599), list.first())
+        assertTrue("positions outlive the short list", RecentCodec.LIMIT > 10 * RecentCodec.SHOWN)
     }
 
     @Test fun finishedVideosRestart() {

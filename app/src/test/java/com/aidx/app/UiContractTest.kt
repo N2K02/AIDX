@@ -93,4 +93,49 @@ class UiContractTest {
         assertTrue(chip.indexOf("give(s.input)") in 0 until chip.indexOf("s.attach(to"))
         assertTrue(chip.contains("if (output !== to) { screen?.detach(); give(to) }"))
     }
+
+    @Test fun oneBadVideoDoesNotDecideForTheNext() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        val change = player.substringAfter("override fun onPositionDiscontinuity(").substringBefore("override fun onIsPlayingChanged")
+        assertTrue(change.contains("tuning.refuse = false") && change.contains("pilot.newVideo(") && change.contains("askAgain"))
+        assertFalse(player.contains("forceAndroid"))
+    }
+
+    @Test fun playWorksAfterAnError() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.substringAfter("override fun playPause()").substringBefore("override fun skip").let { it.contains("STATE_IDLE") && it.contains("it.prepare()") })
+        assertTrue("nothing goes on after the player is gone", player.substringAfter("private fun stop() {").substringBefore("p.release()").contains("stopTrying()"))
+    }
+
+    @Test fun privateVideosLeaveNoTrace() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.contains("remember = !hidden &&") && player.contains("FLAG_SECURE") && player.contains("if (hidden && !isFinishing) finish()"))
+        assertTrue(player.contains("keep = !hidden") && player.contains("if (hidden) getString(R.string.private_video)"))
+        assertTrue(player.indexOf("PrivateRules.mayOpen(") in 0 until player.indexOf("hidden = PrivateStore.holds("))
+        assertTrue(src("app/src/main/java/com/aidx/app/PrivatePage.kt").let { it.contains("FLAG_SECURE") && it.contains("open = false") })
+        assertTrue(src("app/src/main/AndroidManifest.xml").contains("android:allowBackup=\"false\""))
+        // The original goes only after the copy was checked.
+        val hide = src("app/src/main/java/com/aidx/app/PrivateStore.kt").substringAfter("fun hide(").substringBefore("fun show(")
+        assertTrue(hide.indexOf("The copy is not complete") in 0 until hide.indexOf("deleteDocument("))
+    }
+
+    @Test fun otherAppsCannotOpenAidxsOwnFiles() {
+        val own = "/data/user/0/com.aidx.app"
+        for (bad in listOf("file:///data/user/0/com.aidx.app/files/private/a.mp4", "file:///data/data/com.aidx.app/files/private/a.mp4", "file:///sdcard/../data/user/0/com.aidx.app/files/private/a.mp4", "file:///data/user/0/com.aidx.app/files/%70rivate/a.mp4", "/data/user/0/com.aidx.app/files/private/a.mp4"))
+            assertFalse(bad, PrivateRules.mayOpen(bad, false, own))
+        for (good in listOf("file:///sdcard/Movies/a.mp4", "content://media/external/video/1", "https://a.org/x.mp4")) assertTrue(good, PrivateRules.mayOpen(good, false, own))
+        assertTrue(PrivateRules.mayOpen("file:///data/user/0/com.aidx.app/files/private/a.mp4", true, own))
+        assertEquals("ab12.mkv", PrivateRules.fileName("ab-12", "Film.MKV")); assertEquals("x.mp4", PrivateRules.fileName("../x", "bad/../name.sh"))
+    }
+
+    @Test fun theSubtitleKeyStaysOnThePhoneAndGoesToOneServer() {
+        val s = src("app/src/main/java/com/aidx/app/OnlineSubtitles.kt")
+        assertTrue(s.contains("Secret.encrypt(") && s.contains("instanceFollowRedirects = false") && SubtitleRules.HOST.startsWith("https://api.opensubtitles.com/"))
+        assertEquals("sent in one place only", 2, s.split("\"Api-Key\"").size)
+    }
+
+    @Test fun videosAndLinksCanBeSharedWithAidx() {
+        val m = src("app/src/main/AndroidManifest.xml")
+        for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegURL")) assertTrue(part, m.contains(part))
+    }
 }

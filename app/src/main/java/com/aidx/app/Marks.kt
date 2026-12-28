@@ -21,6 +21,9 @@ internal class Marks(context: Context) {
     fun bookmarks(uri: String): List<Long> = MarkRules.decode(bookmarks.getString(uri, "").orEmpty())
     fun setBookmarks(uri: String, list: List<Long>) =
         bookmarks.edit().apply { if (list.isEmpty()) remove(uri) else putString(uri, MarkRules.encode(list)) }.apply()
+    private val watched = context.applicationContext.getSharedPreferences("aidx_watched", Context.MODE_PRIVATE)
+    fun watched(): Set<String> = watched.all.keys.toSet()
+    fun setWatched(uri: String, on: Boolean) = watched.edit().apply { if (on) putBoolean(uri, true) else remove(uri) }.apply()
     fun favourites(): Set<String> = favourites.getStringSet("uris", emptySet()).orEmpty().toSet()
     fun setFavourites(set: Set<String>) = favourites.edit().putStringSet("uris", set).apply()
 }

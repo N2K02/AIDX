@@ -2,12 +2,15 @@
 
 package com.aidx.app
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -15,6 +18,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.ColourHelp
@@ -32,6 +41,29 @@ internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet
                 modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
             )
         }
+    }
+}
+
+/** Pictures of the scenes AIDX found, with the first words when automatic subtitles know them. */
+@Composable
+private fun SceneRow(s: Scene, now: Boolean, words: String, go: () -> Unit) = ListItem(
+    headlineContent = { Text(TimeText.clock(s.atMs), color = if (now) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+    supportingContent = if (words.isEmpty()) null else ({ Text(words, maxLines = 2, overflow = TextOverflow.Ellipsis) }),
+    leadingContent = {
+        Box(Modifier.size(112.dp, 63.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            s.picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    },
+    modifier = Modifier.clickable(onClick = go),
+)
+
+@Composable
+internal fun SceneSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
+    Text("Scenes", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+    if (ui.scenesNote.isNotEmpty()) Text(ui.scenesNote, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val current = ui.scenes.indexOfLast { it.atMs <= ui.positionMs }
+    LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+        itemsIndexed(ui.scenes) { i, s -> SceneRow(s, i == current, remember(s) { actions.sceneWords(s.atMs) }) { ui.panel = Panel.NONE; actions.seek(s.atMs) } }
     }
 }
 
@@ -105,6 +137,7 @@ private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
         Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
         Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
     }
+    Switcher("Clearer voices", "Puts dialogue in front of music and effects", ui.clearVoices, actions::clearVoices)
     Stepper("Audio delay", ui.audioDelay, actions::audioDelay)
 }
 
@@ -135,9 +168,44 @@ private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
     } else Text("Automatic subtitles need a newer processor than this phone has.")
     if (ui.textTracks.isNotEmpty()) Chips("Subtitles in this video", listOf("Off") + ui.textTracks.map { it.label }, ui.textTracks.indexOfFirst { it.selected } + 1) { actions.textTrack(ui.textTracks.getOrNull(it - 1)) }
     OutlinedButton(onClick = { ui.panel = Panel.NONE; actions.addSubtitle() }) { Text("Add subtitle file") }
+    OnlineSearch(ui, actions)
     val sizes = listOf(75, 100, 130, 170)
     Chips("Size", listOf("Small", "Normal", "Large", "Largest"), sizes.indexOf(ui.subtitlePercent)) { actions.subtitlePercent(sizes[it]) }
     Stepper("Delay", ui.subtitleDelay, actions::subtitleDelay)
+}
+
+@Composable
+private fun OnlineSearch(ui: PlayerUi, actions: PlayerActions) {
+    var asking by remember { mutableStateOf(false) }
+    var known by remember { mutableStateOf(actions.hasSubtitleKey) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { if (known) actions.searchSubtitles() else asking = true }) { Text("Search online") }
+        if (known) TextButton(onClick = { asking = true }) { Text("Change key") }
+    }
+    if (ui.onlineNote.isNotEmpty()) Text(ui.onlineNote, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ui.online.forEach { s ->
+        ListItem(
+            headlineContent = { Text(s.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }, leadingContent = { Text(s.language.uppercase()) },
+            supportingContent = { Text(listOfNotNull("made for this file".takeIf { s.exact }, "machine translation".takeIf { s.machine }, "for hard of hearing".takeIf { s.hearing }, "${s.downloads} downloads").joinToString(" · ")) },
+            modifier = Modifier.clickable { actions.takeSubtitle(s) },
+        )
+    }
+    if (asking) {
+        var key by remember { mutableStateOf("") }
+        val browser = LocalUriHandler.current
+        AlertDialog(
+            onDismissRequest = { asking = false }, title = { Text("OpenSubtitles key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Searching needs your own free key from OpenSubtitles.com. AIDX sends the title and a fingerprint of the file, only when you search. The key is stored encrypted on this phone.")
+                    TextButton(onClick = { browser.openUri("https://www.opensubtitles.com/en/consumers") }) { Text("Get a free key") }
+                    OutlinedTextField(key, { key = it.trim() }, singleLine = true, label = { Text("Key") }, visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = { TextButton(enabled = key.isNotEmpty(), onClick = { actions.subtitleKey(key); known = true; asking = false; actions.searchSubtitles() }) { Text("Save and search") } },
+            dismissButton = { if (known) TextButton(onClick = { actions.subtitleKey(""); known = false; asking = false }) { Text("Remove key") } else TextButton(onClick = { asking = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

@@ -58,6 +58,9 @@ class Tuning {
     @Volatile var look = PictureLook()
     /** What the GPU manages on top of the video chip, kept between videos. */
     val chip = ChipBook()
+    /** AIDX's own decoder failed on this video, so it stays out until the next one. */
+    @Volatile var refuse = false
+    val voices = Voices()
     /** The brain may improve pictures. */
     @Volatile var brainOn = true
     /** Shows the untouched picture on the left half. */

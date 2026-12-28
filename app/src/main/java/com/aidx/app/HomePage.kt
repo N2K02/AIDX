@@ -12,8 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -44,7 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onRemove: (RecentVideo) -> Unit) {
+internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
     val marks = remember(context) { Marks(context) }
@@ -62,6 +64,11 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
     var link by rememberSaveable { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
+    var watched by remember(refresh) { mutableStateOf(marks.watched()) }
+    val series = remember(videos) { SeriesRules.group(videos) }
+    var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
+    /** An episode plays with its series behind it, everything else with the list it was chosen from. */
+    fun playVideo(uri: String, list: List<LibraryVideo>) = play((SeriesRules.of(series, uri)?.episodes?.map { it.second } ?: list).map { RecentVideo(it.uri, it.title) }, uri)
     val shown = remember(videos, folder, query, sort, onlyFavourites, favourites) {
         LibraryRules.view(if (onlyFavourites) videos.filter { it.uri in favourites } else videos, folder?.takeIf { f -> videos.any { it.folder == f } }, query, sort)
     }
@@ -79,11 +86,17 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        recent.firstOrNull()?.let { v -> item(key = "hero", span = full) { Hero(context, v, Modifier.animateItem(), onPlay = { play(listOf(v), v.uri) }, onRemove = { onRemove(v) }) } }
+        val newest = recent.firstOrNull()
+        // A finished episode makes room for the one after it.
+        val follow = newest?.takeIf { it.uri in watched }?.let { SeriesRules.of(series, it.uri) }?.let { SeriesRules.next(it, watched, recent) }
+        if (newest != null) item(key = "hero", span = full) {
+            val v = follow?.let { f -> recent.firstOrNull { it.uri == f.uri } ?: RecentVideo(f.uri, f.title) } ?: newest
+            Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) })
+        }
         if (recent.size > 1) item(key = "recent", span = full) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(recent.drop(1), key = { it.uri }) { v ->
-                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem()) { play(listOf(v), v.uri) }
+                items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { it.uri }) { v ->
+                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem()) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
                 }
             }
         }
@@ -92,6 +105,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                 Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*")) }
                 Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { link = true }
                 Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
+                Source(Icons.Rounded.Lock, "Private", Modifier.weight(1f), onPrivate)
             }
         }
         if (!allowed) {
@@ -105,6 +119,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                 }
             }
             return@LazyVerticalGrid
+        }
+        if (series.isNotEmpty()) item(key = "series", span = full) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
+                    val now = SeriesRules.next(s, watched, recent)
+                    VideoCard(context, (now ?: s.episodes.first().second).uri, s.show, null, s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size, null, Modifier.width(168.dp).animateItem(), detail = now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched") { openSeries = s.episodes.first().second.uri }
+                }
+            }
         }
         item(key = "search", span = full) {
             TextField(
@@ -132,21 +154,43 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
                 modifier = Modifier.animateItem(),
-            ) { play(shown.map { RecentVideo(it.uri, it.title) }, v.uri) }
+            ) { playVideo(v.uri, shown) }
         }
+    }
+    openSeries?.let { first -> SeriesRules.of(series, first) }?.let { s ->
+        SeriesSheet(s, watched, recent, onDismiss = { openSeries = null }, onMark = { uri, on -> marks.setWatched(uri, on); watched = marks.watched() }) { uri -> openSeries = null; playVideo(uri, emptyList()) }
     }
     if (link) LinkDialog(onDismiss = { link = false }) { url -> link = false; play(listOf(RecentVideo(url, StreamLink.title(url))), url) }
 }
 
+/** All episodes in order. The tick says that one was watched and can be set by hand. */
 @Composable
-private fun Hero(context: Context, v: RecentVideo, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit) = Card(onClick = onPlay, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+private fun SeriesSheet(s: Series, watched: Set<String>, recent: List<RecentVideo>, onDismiss: () -> Unit, onMark: (String, Boolean) -> Unit, play: (String) -> Unit) = ModalBottomSheet(onDismissRequest = onDismiss) {
+    val next = SeriesRules.next(s, watched, recent)
+    Text(s.show, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+    LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+        items(s.episodes, key = { it.second.uri }) { (e, v) ->
+            val seen = v.uri in watched
+            val progress = recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f
+            ListItem(
+                headlineContent = { Text(if (s.seasons.size > 1) e.label else "Episode ${e.number}", color = if (v == next) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+                supportingContent = { Column { Text(listOfNotNull(TimeText.clock(v.durationMs).takeIf { v.durationMs > 0 }, "continue here".takeIf { v == next }).joinToString(" · ")); if (progress > 0 && !seen) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) } },
+                trailingContent = { IconButton(onClick = { onMark(v.uri, !seen) }) { Icon(if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, if (seen) "Mark ${e.label} as not watched" else "Mark ${e.label} as watched", tint = if (seen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) } },
+                modifier = Modifier.clickable { play(v.uri) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit) = Card(onClick = onPlay, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
         Picture(context, v.uri, v.title, 960)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xDD000000))))
         IconButton(onClick = onRemove, modifier = Modifier.align(Alignment.TopEnd), colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White)) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
         Row(Modifier.align(Alignment.BottomStart).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Continue watching", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelLarge)
+                Text(label, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelLarge)
                 Text(v.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (v.progress > 0) LinearProgressIndicator(progress = { v.progress }, modifier = Modifier.fillMaxWidth(0.8f), color = MaterialTheme.colorScheme.primaryContainer, trackColor = Color(0x55FFFFFF))
             }
@@ -166,7 +210,7 @@ private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: 
 }
 
 @Composable
-private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, play: () -> Unit) =
+private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, detail: String = "", play: () -> Unit) =
     Card(onClick = play, modifier = modifier, shape = RoundedCornerShape(20.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             Picture(context, uri, title, 480)
@@ -183,6 +227,7 @@ private fun VideoCard(context: Context, uri: String, title: String, info: Librar
         }
         Column(Modifier.padding(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             if (info != null) Text(LibraryRules.detail(info.copy(durationMs = 0)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }

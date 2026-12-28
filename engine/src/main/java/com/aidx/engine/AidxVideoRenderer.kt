@@ -19,6 +19,7 @@ import androidx.media3.decoder.VideoDecoderOutputBuffer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -49,6 +50,7 @@ class AidxVideoRenderer(
         return RendererCapabilities.create(
             when {
                 codec == null || !AidxNative.available -> C.FORMAT_UNSUPPORTED_TYPE
+                tuning.refuse -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null -> C.FORMAT_UNSUPPORTED_DRM
                 uncovered(codec, format) != null -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 // Android's renderer is next in line, so refusing here hands the video to the video chip.
@@ -182,7 +184,6 @@ private class DelayedTextRenderer(private val inner: Renderer, private val tunin
 /** Puts AIDX ahead of the video chip, whose pictures AIDX draws as well. Formats it does not cover fall through automatically. */
 class AidxRenderersFactory(
     context: Context,
-    private val useAidx: Boolean,
     private val tuning: Tuning,
 ) : DefaultRenderersFactory(context) {
     init { setEnableDecoderFallback(true) }
@@ -190,9 +191,17 @@ class AidxRenderersFactory(
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
         DelayedAudioSink(
             DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(LevellerStage(tuning.leveller))).build(),
+                .setAudioProcessors(arrayOf(VoiceStage(context, tuning.voices), LevellerStage(tuning.leveller))).build(),
             tuning,
         )
+
+    override fun buildAudioRenderers(
+        context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
+        audioSink: AudioSink, eventHandler: Handler, eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
+    ) {
+        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+        out.add(SoundRenderer(eventHandler, eventListener, audioSink))
+    }
 
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
         val made = ArrayList<Renderer>()
@@ -210,7 +219,7 @@ class AidxRenderersFactory(
         allowedVideoJoiningTimeMs: Long,
         out: ArrayList<Renderer>,
     ) {
-        if (useAidx) out.add(AidxVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))
+        out.add(AidxVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))
         out.add(
             ChipRenderer(
                 MediaCodecVideoRenderer.Builder(context).setCodecAdapterFactory(codecAdapterFactory).setMediaCodecSelector(mediaCodecSelector)

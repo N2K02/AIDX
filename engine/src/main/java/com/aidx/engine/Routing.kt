@@ -38,6 +38,7 @@ object Coverage {
         Entry("MPEG-4 (DivX, Xvid)", "Simple and Advanced Simple, with quarter samples, global motion and interlacing", true),
         Entry("MPEG-2 and MPEG-1", "DVD and TV recordings, 4:2:0 and 4:2:2, interlaced too", true),
         Entry("Motion JPEG", "4:2:0, 4:2:2 and 4:4:4", true),
+        Entry("Dolby and DTS sound", "Dolby Digital, Digital Plus, TrueHD, DTS, MPEG layer 1 and 2, Apple Lossless", true),
         Entry("Rare studio formats", "H.265 screen content and 16-bit tools, VP9 with 4:2:2 or 4:4:4 colour: Android decoder", false),
         Entry("Protected video (DRM)", "Only Android may decode it", false),
     )

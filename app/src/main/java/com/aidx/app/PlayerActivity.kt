@@ -15,6 +15,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,6 +56,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -76,6 +80,7 @@ import com.aidx.engine.EnhanceStage
 import com.aidx.engine.Pilot
 import com.aidx.engine.Processors
 import com.aidx.engine.Situation
+import com.aidx.engine.SoundFormats
 import com.aidx.engine.PictureLook
 import com.aidx.engine.SpeechEngine
 import com.aidx.engine.Tuning
@@ -103,7 +108,19 @@ class PlayerActivity : ComponentActivity() {
     private var index = 0
     private var remember = false
     private val subtitles = HashMap<String, Pair<Uri, String>>()
-    private var forceAndroid = false
+    private val reconnect = Reconnect()
+    /** Time of the picture on the screen in microseconds, -1 before the first. */
+    @Volatile private var shownUs = -1L
+    private var zoom = Zoom()
+    private var intros: IntroFinder? = null
+    private var intro: LongRange? = null
+    private var scenes: SceneFinder? = null
+    private lateinit var online: OnlineSubtitles
+    /** The video comes from the private folder: no trace in lists, no screenshots, closed when left. */
+    private var hidden = false
+    private var soundTold = false
+    private var recallEnds: Runnable? = null
+    private var textWasOff = false
     private var decoder = ""
     private var positionMs = 0L
     private var lengthMs = 0L
@@ -162,6 +179,7 @@ class PlayerActivity : ComponentActivity() {
         settings = AppSettings(this)
         recents = RecentVideos(this)
         marks = Marks(this)
+        online = OnlineSubtitles(this)
         audio = getSystemService(AudioManager::class.java)
         view = GestureVideoView(this, touch).apply {
             setBackgroundColor(Color.BLACK)
@@ -189,6 +207,7 @@ class PlayerActivity : ComponentActivity() {
         models = SpeechModels(this)
         ui.preset = settings.preset
         ui.showStats = settings.showStats
+        ui.clearVoices = settings.clearVoices
         ui.speechCapable = SpeechEngine.available
         ui.translate = settings.translate
         ui.model = settings.model
@@ -213,15 +232,20 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun open(intent: Intent) {
-        val uri = intent.data?.toString() ?: run { finish(); return }
+        val shared = intent.action == Intent.ACTION_SEND
+        val address = if (!shared) intent.data else sharedFile(intent) ?: SharedText.link(intent.getStringExtra(Intent.EXTRA_TEXT))?.let(Uri::parse)
+        val uri = address?.toString() ?: run { if (shared) toast(R.string.nothing_shared); finish(); return }
         val waiting = PlayQueue.take(uri)
-        remember = waiting != null || recents.find(uri) != null // also true when Android restores the screen
-        queue = waiting?.first ?: listOf(RecentVideo(uri, displayName(this, intent.data!!)))
+        if (!PrivateRules.mayOpen(uri, waiting != null, applicationInfo.dataDir)) { finish(); return }
+        hidden = PrivateStore.holds(this, uri)
+        if (hidden) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        remember = !hidden && (waiting != null || recents.find(uri) != null) // also true when Android restores the screen
+        queue = waiting?.first ?: listOf(RecentVideo(uri, displayName(this, address)))
         index = waiting?.second ?: 0
         positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
         playWhenReady = true
         ui.queue = queue
-        forceAndroid = false
+        tuning.refuse = false
         memory.forget()
         readPhone()
         pilot.newVideo(adaptive = adaptive())
@@ -229,6 +253,9 @@ class PlayerActivity : ComponentActivity() {
         showItem(queue[index])
         ui.touch()
     }
+
+    @Suppress("DEPRECATION")
+    private fun sharedFile(intent: Intent): Uri? = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
 
     private fun adaptive() = queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER }
     private val meter = NetMeter()
@@ -248,6 +275,14 @@ class PlayerActivity : ComponentActivity() {
         ownSubtitles = false
         preview?.close()
         preview = FramePreview(RoutingDataSource.Factory(this), v.uri) { ui.preview = it }
+        endRecall(false)
+        setZoom(Zoom())
+        soundTold = false; calm = 0
+        reconnect.worked()
+        intros?.close(); intros = null
+        intro = if (hidden) null else IntroBook.find(settings.intros, videoKey(v.uri))
+        scenes?.close(); scenes = null
+        ui.scenes = emptyList(); ui.scenesNote = ""; ui.offer = null; ui.online = emptyList(); ui.onlineNote = ""
         restartSpeech()
     }
 
@@ -274,11 +309,13 @@ class PlayerActivity : ComponentActivity() {
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
         super.onStop()
+        if (hidden && !isFinishing) finish() // coming back needs the fingerprint again
     }
 
     override fun onDestroy() {
         speech?.stop(); speech = null
         preview?.close(); preview = null
+        intros?.close(); scenes?.close()
         EngineStats.listener = null
         clock.removeCallbacksAndMessages(null)
         endCast()
@@ -292,13 +329,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Player
-    private val usingAidx get() = !forceAndroid
-
     private fun start() {
         if (player != null || queue.isEmpty()) return
         policy.reset()
         decoder = ""
-        val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, usingAidx, tuning))
+        val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
             .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(this, meter.takeUnless { adaptive() })))
             .setLoadControl(PatientLoadControl(meter))
             .setSeekBackIncrementMs(SEEK_MS).setSeekForwardIncrementMs(SEEK_MS).build()
@@ -316,6 +351,8 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         p.addListener(listener)
+        shownUs = -1
+        p.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> shownUs = presentationTimeUs }
         p.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long,
@@ -342,8 +379,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun item(v: RecentVideo): MediaItem {
-        val b = MediaItem.Builder().setUri(v.uri).setMediaId(v.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(v.title).build())
-        subtitles[v.uri]?.let { (uri, mime) ->
+        val b = MediaItem.Builder().setUri(v.uri).setMediaId(v.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(if (hidden) getString(R.string.private_video) else v.title).build())
+        val added = subtitles[v.uri] ?: online.saved(v.uri)?.let { Uri.fromFile(it) to MimeTypes.APPLICATION_SUBRIP }
+        added?.let { (uri, mime) ->
             b.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).setLabel("Added file").build()))
         }
@@ -355,7 +393,11 @@ class PlayerActivity : ComponentActivity() {
             AppLog.add("player", "${error.errorCodeName} with ${decoder.ifEmpty { "no decoder" }}: ${error.cause?.message}")
             // Network and missing-file errors are not the decoder's fault.
             val decoding = error.errorCode in 4000..4999 || error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED
-            if (usingAidx && decoding) switchToAndroid(R.string.switched_error)
+            val address = queue.getOrNull(index)?.uri.orEmpty()
+            val status = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+            if (Reconnect.worthIt(address, error.errorCode, status)) tryAgain()
+            else if (!tuning.refuse && decoding) switchToChip(R.string.switched_error)
+            else if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && address.startsWith("http", true)) toast(R.string.not_a_video)
             else Toast.makeText(this@PlayerActivity, getString(R.string.cannot_play, error.errorCodeName), Toast.LENGTH_LONG).show()
         }
 
@@ -363,6 +405,10 @@ class PlayerActivity : ComponentActivity() {
             lag.reset()
             if (old.mediaItemIndex == new.mediaItemIndex) return
             save(old.mediaItemIndex, old.positionMs, lengthMs)
+            // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
+            tuning.refuse = false
+            pilot.newVideo(adaptive = adaptive())
+            player?.let { it.trackSelectionParameters = TrackMemory.askAgain(it.trackSelectionParameters) }
             index = new.mediaItemIndex
             lengthMs = 0
             positionMs = 0
@@ -378,13 +424,15 @@ class PlayerActivity : ComponentActivity() {
             val now = SystemClock.elapsedRealtime()
             if (playbackState == Player.STATE_BUFFERING) { stallAt = now; lag.reset() }
             else if (stallAt > 0) { stalls++; stalledMs += now - stallAt; stallAt = 0 }
-            if (playbackState == Player.STATE_ENDED) ui.touch()
+            if (playbackState == Player.STATE_READY && reconnect.trying) { reconnect.worked(); hint("") }
+            if (playbackState == Player.STATE_ENDED) { ui.touch(); seen(1, 1, ended = true) }
         }
         override fun onTracksChanged(tracks: Tracks) {
             player?.let { p -> memory.restore(tracks, p.trackSelectionParameters)?.let { p.trackSelectionParameters = it } }
             ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
             ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
             helpToRead(tracks)
+            tellAboutSound(tracks)
         }
         override fun onVideoSizeChanged(videoSize: VideoSize) { view.post(::shape); updatePip() } // after the view has set its own shape
     }
@@ -418,6 +466,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun stop() {
         val p = player ?: return
+        stopTrying()
         positionMs = p.currentPosition
         playWhenReady = p.playWhenReady
         if (p.duration != C.TIME_UNSET) lengthMs = p.duration
@@ -442,13 +491,102 @@ class PlayerActivity : ComponentActivity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
-    /** After an error the old player is unusable, so a new one takes over. */
-    private fun switchToAndroid(message: Int) {
+    /** AIDX's decoder failed on this video: the chip continues at the same place, for this video only. */
+    private fun switchToChip(message: Int) {
+        val p = player ?: return
         pilot.useChip()
-        stop()
-        forceAndroid = true
-        start()
+        tuning.refuse = true
+        policy.reset()
+        p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)
+        p.prepare()
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    // ---- The connection broke: keep the place and try again
+    private val retry = Runnable { player?.let { if (it.playbackState == Player.STATE_IDLE) it.prepare() } }
+    private var networkWatch: ConnectivityManager.NetworkCallback? = null
+
+    private fun tryAgain() {
+        val wait = reconnect.next()
+        clock.removeCallbacks(retry)
+        if (wait == null) { reconnect.worked(); hint(""); toast(R.string.connection_lost); ui.touch(); return }
+        hint(getString(R.string.reconnecting), keep = true)
+        clock.postDelayed(retry, wait)
+        if (networkWatch == null) runCatching {
+            // As soon as a new network is there, waiting makes no sense any more.
+            val call = object : ConnectivityManager.NetworkCallback() {
+                private var known: Network? = null
+                override fun onAvailable(network: Network) { val new = known != null && known != network; known = network; if (new) clock.post { if (reconnect.trying) { clock.removeCallbacks(retry); clock.postDelayed(retry, 300) } } }
+                override fun onLost(network: Network) { known = null; lost = true }
+                private var lost = false
+                override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) { if (lost && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) { lost = false; clock.post { if (reconnect.trying) { clock.removeCallbacks(retry); clock.postDelayed(retry, 300) } } } }
+            }
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(call)
+            networkWatch = call
+        }
+    }
+    private fun stopTrying() {
+        clock.removeCallbacks(retry)
+        networkWatch?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        networkWatch = null
+        if (reconnect.trying) { reconnect.worked(); hint("") }
+    }
+
+    /** A silent film without a word would look like a broken phone. */
+    private fun tellAboutSound(tracks: Tracks) {
+        val sound = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (soundTold || sound.isEmpty() || sound.any { it.isSupported }) return
+        soundTold = true
+        Toast.makeText(this, getString(R.string.sound_unknown, SoundFormats.label(sound[0].getTrackFormat(0).sampleMimeType)), Toast.LENGTH_LONG).show()
+    }
+
+    /** Remembers videos that were watched to the credits. */
+    private fun seen(positionMs: Long, durationMs: Long, ended: Boolean = false) {
+        val v = queue.getOrNull(index) ?: return
+        if (remember && v.uri != seenUri && (ended || SeriesRules.seen(positionMs, durationMs))) { seenUri = v.uri; marks.setWatched(v.uri, true) }
+    }
+    private var seenUri = ""
+
+    // ---- Openings, scenes and what to offer right now
+    private fun offer(p: ExoPlayer, at: Long) {
+        val skip = IntroBook.skipTo(intro, at)
+        val next = queue.getOrNull(index + 1)
+        ui.offer = when {
+            skip != null -> Offer("Skip intro", skip)
+            next != null && p.duration > 300_000 && SeriesRules.seen(at, p.duration) -> Offer(SeriesRules.parse(next.title)?.let { "Next: ${it.label}" } ?: "Next video", null)
+            else -> null
+        }
+    }
+
+    /** Work for quiet moments: the opening of a series and the scenes of a film. */
+    private fun explore(p: ExoPlayer, at: Long) {
+        val v = queue.getOrNull(index) ?: return
+        if (!p.isPlaying || !ui.brainOn || tuning.saveBattery || tuning.thermal >= 2 || !nearby(v.uri) || p.totalBufferedDuration < 5_000) return
+        if (++calm < 15) return
+        if (intros == null && !hidden) {
+            intros = IntroFinder(this, RoutingDataSource.Factory(this), settings).also { it.start(v.uri, SeriesRules.neighbours(queue.map { q -> q.title }, index).map { i -> queue[i].uri }) }
+        } else if (intro == null && ticks % 40 == 0) intro = IntroBook.find(settings.intros, videoKey(v.uri))
+        val size = p.videoSize
+        if (scenes == null && p.duration > 600_000 && size.width.toLong() * size.height <= 1920L * 1088) findScenes()
+    }
+    private var calm = 0
+
+    private fun findScenes() {
+        val v = queue.getOrNull(index) ?: return
+        val length = player?.duration?.takeIf { it > 0 } ?: return
+        if (scenes != null) return
+        if (!nearby(v.uri) && !v.uri.startsWith("smb:", true) || Build.VERSION.SDK_INT < 27) { ui.scenesNote = "Scenes are found in videos on this phone and in shared folders."; return }
+        ui.scenesNote = "Looking through the video"
+        scenes = SceneFinder(this, RoutingDataSource.Factory(this), v.uri, keep = !hidden).also { f ->
+            f.start(length, { ui.scenesNote = "Looking through the video, $it %" }) { ui.scenes = it; ui.scenesNote = if (it.isEmpty()) "No separate scenes found." else "" }
+        }
+    }
+
+    // ---- Zoom
+    private fun setZoom(z: Zoom) {
+        if (z == zoom) return
+        zoom = z
+        view.videoSurfaceView?.apply { scaleX = z.scale; scaleY = z.scale; translationX = z.x; translationY = z.y }
     }
 
     private fun attachSubtitle(uri: Uri) {
@@ -456,6 +594,9 @@ class PlayerActivity : ComponentActivity() {
             Toast.makeText(this, R.string.subtitle_unsupported, Toast.LENGTH_LONG).show(); return
         }
         subtitles[queue[index].uri] = uri to mime
+        reloadSubtitles()
+    }
+    private fun reloadSubtitles() {
         memory.forget(C.TRACK_TYPE_TEXT) // show the new file, keep the chosen sound
         stop()
         start()
@@ -474,6 +615,7 @@ class PlayerActivity : ComponentActivity() {
         ab.jump(at)?.let { if (p.isPlaying) p.seekTo(it) }
         if (sleep.fired(now)) p.pause()
         showSpoken(at, now)
+        offer(p, at)
         ticks++
         if (ticks % 2 == 0) keepFinishTime(p, at)
         if (ticks % 4 != 0) return
@@ -505,6 +647,9 @@ class PlayerActivity : ComponentActivity() {
             autopilot.tell(now, "Loading ahead, the connection is slower than this video")
             ui.decisions = autopilot.notes()
         }
+        seen(at, p.duration)
+        explore(p, at)
+        tuning.voices.strength = if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(settings.ambient && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
@@ -696,6 +841,14 @@ class PlayerActivity : ComponentActivity() {
         if (kotlin.math.abs(speed - p.playbackParameters.speed) > 0.03f) p.setPlaybackSpeed(Math.round(speed * 100) / 100f)
     }
 
+    /** Subtitles shown only for a replay go away again. [now] false: a new video starts, and only the timer must not reach it. */
+    private fun endRecall(now: Boolean) {
+        val r = recallEnds ?: return
+        clock.removeCallbacks(r); recallEnds = null
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, textWasOff).build() }
+        if (!now) recallUntilMs = 0
+    }
+
     // ---- Automatic subtitles
     private fun showSpoken(at: Long, now: Long) {
         val s = speech
@@ -740,6 +893,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         ui.pip = isInPictureInPictureMode
+        setZoom(Zoom())
         if (isInPictureInPictureMode) ui.panel = Panel.NONE
         // Closed with the X rather than expanded: stop, even when background sound is on.
         else if (lifecycle.currentState == Lifecycle.State.CREATED) { stop(); finish() }
@@ -784,6 +938,13 @@ class PlayerActivity : ComponentActivity() {
             if (kind == DragKind.BRIGHTNESS) window.attributes = window.attributes.apply { screenBrightness = v.coerceAtLeast(0.01f) }
             else audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(v * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
         }
+        override val zoomed get() = zoom.on
+        override fun pinch(factor: Float, x: Float, y: Float, dx: Float, dy: Float) {
+            val s = view.videoSurfaceView ?: return
+            setZoom(ZoomRules.pinch(zoom, factor, x, y, dx, dy, s.width, s.height))
+            if (factor != 1f) hint("%.1f×".format(zoom.scale))
+        }
+        override fun pinchEnd() = setZoom(ZoomRules.settle(zoom))
         override fun dragEnd(kind: DragKind, cancelled: Boolean) {
             ui.level = null
             if (kind == DragKind.SEEK) { actions.scrub(null); if (!cancelled) actions.seek(target) }
@@ -793,7 +954,7 @@ class PlayerActivity : ComponentActivity() {
     private val actions = object : PlayerActions {
         private val shown: Player? get() = view.player
         override fun close() = finish()
-        override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
+        override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_IDLE) { reconnect.worked(); clock.removeCallbacks(retry); it.prepare(); it.play() } else if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
         override fun skip(forward: Boolean) {
             shown?.let { if (forward) it.seekForward() else it.seekBack() }
             ui.flash = (kotlin.math.abs(ui.flash) + 1) * if (forward) 1 else -1
@@ -808,6 +969,39 @@ class PlayerActivity : ComponentActivity() {
             ui.positionMs = to
         }
         override fun enterPip() = this@PlayerActivity.enterPip()
+        override fun frame(forward: Boolean) {
+            val p = player ?: return
+            if (p.isPlaying) { p.pause(); return }
+            if (p.playbackState == Player.STATE_BUFFERING) return // the last step is still on its way
+            seek(FrameStep.target(if (shownUs >= 0) shownUs else p.currentPosition * 1000, realFps(p.videoFormat?.frameRate ?: 0f), forward))
+        }
+        override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.seekTo != null) seek(o.seekTo) else next() }
+        override fun scenes() { ui.panel = Panel.SCENES; if (ui.scenes.isEmpty()) findScenes() }
+        override fun sceneWords(atMs: Long): String = speech?.track?.all().orEmpty().firstOrNull { it.startMs in atMs..atMs + 60_000 }?.text.orEmpty()
+        override fun clearVoices(on: Boolean) { ui.clearVoices = on; settings.clearVoices = on; tuning.voices.strength = if (on) 1f else 0f }
+        override fun subtitleKey(key: String) { online.key = key; ui.onlineNote = "" }
+        override val hasSubtitleKey get() = online.key.isNotEmpty()
+        override fun searchSubtitles() {
+            val v = queue.getOrNull(index) ?: return
+            val list = resources.configuration.locales
+            val languages = (0 until list.size()).map { list[it].language } + "en"
+            ui.online = emptyList(); ui.onlineNote = "Searching…"
+            lifecycleScope.launch {
+                val found = withContext(Dispatchers.IO) { runCatching { online.search(v.title, v.uri, RoutingDataSource.Factory(this@PlayerActivity), languages) } }
+                if (queue.getOrNull(index)?.uri != v.uri) return@launch
+                ui.online = found.getOrDefault(emptyList()).take(20)
+                ui.onlineNote = found.fold({ if (it.isEmpty()) "Nothing found for “${SubtitleRules.ask(v.title).title}”" else "" }, { it.message ?: "The search did not work" })
+            }
+        }
+        override fun takeSubtitle(s: FoundSubtitle) {
+            val v = queue.getOrNull(index) ?: return
+            ui.onlineNote = "Loading…"
+            lifecycleScope.launch {
+                val got = withContext(Dispatchers.IO) { runCatching { online.download(s, v.uri) } }
+                ui.onlineNote = got.fold({ "" }, { it.message ?: "The download did not work" })
+                if (got.isSuccess && queue.getOrNull(index)?.uri == v.uri) { ui.panel = Panel.NONE; subtitles.remove(v.uri); reloadSubtitles() }
+            }
+        }
         override fun lock(on: Boolean) { ui.locked = on; ui.touch(); updatePip() }
         override fun rotate() {
             val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -881,6 +1075,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun textTrack(choice: TrackChoice?) {
+            recallEnds?.let(clock::removeCallbacks); recallEnds = null // from now on the user decides
             hands(Autopilot.Part.SUBTITLES, undoes = choice == null && ownSubtitles)
             choose(C.TRACK_TYPE_TEXT, choice)
         }
@@ -923,8 +1118,10 @@ class PlayerActivity : ComponentActivity() {
             // Show subtitles for the replay only, then put everything back.
             val hidden = ui.textTracks.none { it.selected }
             if (hidden && ui.textTracks.isNotEmpty() && !ui.speechOn) {
+                textWasOff = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes
                 choose(C.TRACK_TYPE_TEXT, ui.textTracks.first(), remember = false)
-                clock.postDelayed({ choose(C.TRACK_TYPE_TEXT, null, remember = false) }, (until - back).coerceIn(3_000, 20_000) + 2_000)
+                recallEnds?.let(clock::removeCallbacks)
+                recallEnds = Runnable { endRecall(true) }.also { clock.postDelayed(it, (until - back).coerceIn(3_000, 20_000) + 2_000) }
             }
             recallUntilMs = SystemClock.elapsedRealtime() + (until - back) + 2_000
             seek(back)
@@ -1006,7 +1203,7 @@ class PlayerActivity : ComponentActivity() {
         val surface = view.videoSurfaceView as? SurfaceView
         val size = player?.videoSize ?: VideoSize.UNKNOWN
         if (surface == null || size.width <= 0 || Build.VERSION.SDK_INT < 29) { toast(R.string.picture_failed); return }
-        val bitmap = Bitmap.createBitmap(size.width, (size.height * (tuning.crop?.let { 1 - it.top - it.bottom } ?: 1f)).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap((size.width * (tuning.crop?.let { 1 - it.left - it.right } ?: 1f)).toInt().coerceAtLeast(1), (size.height * (tuning.crop?.let { 1 - it.top - it.bottom } ?: 1f)).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         runCatching {
             PixelCopy.request(surface, bitmap, { result ->
                 if (result != PixelCopy.SUCCESS) { toast(R.string.picture_failed); return@request }

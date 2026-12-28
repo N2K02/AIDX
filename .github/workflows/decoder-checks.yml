@@ -21,6 +21,8 @@ jobs:
         run: cmake -S core -B build/core -G Ninja && cmake --build build/core
       - name: NPU runtime against a simulated device, and the choice of cores
         run: ctest --test-dir build/core --output-on-failure
+      - name: Sound formats against FFmpeg, and damaged sound
+        run: python3 core/tests/sound.py build/core/sound_cli
       - name: Byte-for-byte comparison with FFmpeg
         run: python3 core/tests/conformance.py build/core/aidx_cli && python3 core/tests/fields.py build/core/aidx_cli
       - name: Byte-for-byte comparison of H.265

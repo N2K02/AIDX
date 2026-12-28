@@ -45,7 +45,9 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 internal data class TrackChoice(val label: String, val group: Int, val track: Int, val selected: Boolean)
-internal enum class Panel { NONE, MORE, QUEUE }
+internal enum class Panel { NONE, MORE, QUEUE, SCENES }
+/** A button that appears by itself at the right moment. Without [seekTo] it starts the next video. */
+internal data class Offer(val label: String, val seekTo: Long?)
 
 /** Everything the player screen shows. The activity writes it, Compose reads it. */
 internal class PlayerUi {
@@ -98,6 +100,9 @@ internal class PlayerUi {
     var finishText by mutableStateOf("")
     var batteryText by mutableStateOf("")
     var bookmarks by mutableStateOf(emptyList<Long>())
+    var offer by mutableStateOf<Offer?>(null)
+    var scenes by mutableStateOf(emptyList<Scene>())
+    var scenesNote by mutableStateOf("")
 
     var audioTracks by mutableStateOf(emptyList<TrackChoice>())
     var textTracks by mutableStateOf(emptyList<TrackChoice>())
@@ -106,6 +111,9 @@ internal class PlayerUi {
     var canBoost by mutableStateOf(false)
     var boost by mutableIntStateOf(0)
     var audioDelay by mutableIntStateOf(0)
+    var clearVoices by mutableStateOf(false)
+    var online by mutableStateOf(emptyList<FoundSubtitle>())
+    var onlineNote by mutableStateOf("")
 
     var subtitlePercent by mutableIntStateOf(100)
     var subtitleDelay by mutableIntStateOf(0)
@@ -138,6 +146,16 @@ internal interface PlayerActions {
     fun scrub(ms: Long?)
     fun seek(ms: Long)
     fun enterPip()
+    fun frame(forward: Boolean)
+    fun takeOffer()
+    fun scenes()
+    /** What is said at the beginning of a scene, when automatic subtitles know it. */
+    fun sceneWords(atMs: Long): String
+    fun clearVoices(on: Boolean)
+    val hasSubtitleKey: Boolean
+    fun subtitleKey(key: String)
+    fun searchSubtitles()
+    fun takeSubtitle(s: FoundSubtitle)
     fun lock(on: Boolean)
     fun rotate()
     fun stats(on: Boolean)
@@ -188,6 +206,11 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Spoken(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = if (visible) 132.dp else 28.dp), 20f)
             SkipFlash(ui.flash)
+            ui.offer?.let { o ->
+                AnimatedVisibility(!ui.locked, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = if (visible) 140.dp else 36.dp), enter = fadeIn() + slideInHorizontally { it / 2 }, exit = fadeOut()) {
+                    Button(onClick = actions::takeOffer) { Text(o.label); Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.SkipNext, null) }
+                }
+            }
             ui.level?.let { (kind, value) -> LevelPill(kind, value, Modifier.align(if (kind == DragKind.VOLUME) Alignment.CenterStart else Alignment.CenterEnd)) }
             AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) { TopRow(ui, canPip, actions) }
             AnimatedVisibility(visible, Modifier.align(Alignment.Center), enter = fadeIn() + scaleIn(initialScale = 0.85f), exit = fadeOut() + scaleOut(targetScale = 0.85f)) { Transport(ui, actions) }
@@ -208,6 +231,7 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
     when (ui.panel) {
         Panel.MORE -> MoreSheet(ui, actions)
         Panel.QUEUE -> QueueSheet(ui, actions)
+        Panel.SCENES -> SceneSheet(ui, actions)
         Panel.NONE -> Unit
     }
 }
@@ -301,8 +325,13 @@ private fun BottomArea(ui: PlayerUi, actions: PlayerActions) = Column(Modifier.f
     Timeline(ui, actions)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Pill(Icons.Rounded.Lock, "Lock") { actions.lock(true) }
+        if (!ui.playing && !ui.casting) {
+            Pill(Icons.Rounded.ChevronLeft, "Frame") { ui.touch(); actions.frame(false) }
+            Pill(Icons.Rounded.ChevronRight, "Frame") { ui.touch(); actions.frame(true) }
+        }
         Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), ui.speed != 1f) { ui.touch(); actions.speed(if (ui.speed >= 2f) 1f else ui.speed + 0.25f) }
         Pill(Icons.Rounded.Subtitles, "Subtitles", ui.speechOn || ui.textTracks.any { it.selected }) { ui.panel = Panel.MORE; ui.moreTab = 2 }
+        Pill(Icons.Rounded.Movie, "Scenes", ui.scenes.isNotEmpty()) { actions.scenes() }
         Pill(Icons.Rounded.Hearing, "What did they say?") { ui.touch(); actions.recall() }
         Pill(Icons.Rounded.AspectRatio, ui.aspect.label, ui.aspect != Aspect.FIT) { ui.touch(); actions.aspect(ui.aspect.next()) }
         Pill(Icons.Rounded.ScreenRotation, "Rotate") { ui.touch(); actions.rotate() }
@@ -390,6 +419,7 @@ private fun Timeline(ui: PlayerUi, actions: PlayerActions) {
                 }
                 drawPath(path, played, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
+            ui.scenes.drop(1).forEach { s -> val at = s.atMs.toFloat() / duration * size.width; drawLine(Color(0x99FFFFFF), Offset(at, y - 7.dp.toPx()), Offset(at, y + 7.dp.toPx()), 1.5.dp.toPx()) }
             ui.bookmarks.forEach { drawCircle(Color(0xFFFFB74D), 4.dp.toPx(), Offset(it.toFloat() / duration * size.width, y)) }
             drawCircle(Color.White, thumb.toPx(), Offset(x, y))
         }

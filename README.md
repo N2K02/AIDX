@@ -44,6 +44,8 @@ What the user changes by hand stays that way for the rest of the video.
 - **MPEG-2 and MPEG-1**: 4:2:0 and 4:2:2, field and frame pictures
 - **Motion JPEG**: baseline, 4:2:0, 4:2:2 and 4:4:4
 
+**Sound** that phones often lack is decoded by AIDX as well: Dolby Digital, Digital Plus and TrueHD, DTS (the core and lossless DTS-HD), MPEG layer 1 and 2, and Apple Lossless. It uses the decoders of [FFmpeg](https://ffmpeg.org) under the LGPL, in a library of its own. Surround sound is folded into two channels with the dialogue kept in front, or passed on whole to headphones with spatial sound. If a sound format is still unknown, AIDX says so instead of playing a silent film.
+
 Interlaced video is repaired on the GPU, only where something moved between the two fields.
 
 Protected video (DRM) and rare studio formats (H.265 range-extension and screen-content tools, VP9 with 4:2:2 or 4:4:4 colour, separate colour planes) play through Android's decoder. If AIDX meets a stream it cannot handle, playback moves to Android's decoder at the same position. 
@@ -67,11 +69,20 @@ The chip's pictures arrive as GPU textures, so colours, clean-up, sharpening and
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
 - **AI colour** learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
+- **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed
+- **Scenes**: looks through a film once, finds where place and mood change, and shows a picture and the first words of each scene
+- **Clearer voices**: puts dialogue in front of music and effects
 - **What did they say?** goes back to the start of the last line and shows it
 
 ## Player
 
 - Picture in picture, background sound with a media notification, screen lock, rotation
+- Series: episodes in order with watched marks, what to watch next, and the next episode offered during the credits
+- Private folder behind the fingerprint, face or screen lock. The videos are in AIDX's own storage, not encrypted a second time, and are deleted when AIDX is uninstalled
+- Share a link or a video with AIDX from any app
+- A broken connection is tried again for about four minutes and continues at the same place
+- Two fingers zoom up to six times; paused videos move picture by picture
+- Subtitles from OpenSubtitles.com with your own free key
 - Video library with folders, search, sorting and thumbnails; plays the list in order and resumes where you stopped
 - Files, and HTTP, HLS, DASH and RTSP links
 - Swipes for seek, brightness and volume; double-tap to skip; hold for 2x
@@ -99,12 +110,13 @@ python3 core/tests/vp9.py build/core/aidx_cli                # and for VP9
 python3 core/tests/av1.py build/core/aidx_cli                # and for AV1, against dav1d
 python3 core/tests/mpeg2.py build/core/aidx_cli              # MPEG-1 and 2, almost exact: the transform is free to round
 python3 core/tests/mpeg4.py build/core/aidx_cli              # MPEG-4 from FFmpeg and Xvid
+python3 core/tests/sound.py build/core/sound_cli             # every sound format against FFmpeg, and damaged packets
 python3 core/tests/links.py build/core/aidx_cli              # public clips: exact, and faster than they play
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```
 
-FFmpeg is used only by the tests, never by the app.
+The app contains FFmpeg's sound decoders only; everything else of FFmpeg is used by the tests alone.
 
 ## Releases
 
@@ -113,6 +125,7 @@ Pull requests publish `AIDX <version>-experimental.<n>`; pushes to `main` publis
 ## Limits
 
 - The NPU path uses NNAPI, which Android has deprecated. When it is missing or refuses the filter, the GPU does the work.
-- H.264 may be covered by patents in some countries; no patent review was done.
+- H.264, H.265, Dolby and DTS formats may be covered by patents in some countries; no patent review was done.
+- Openings are searched only in videos on the phone, and only while a video plays without trouble.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for the source of the CABAC constant tables.

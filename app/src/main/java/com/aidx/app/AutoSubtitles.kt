@@ -12,6 +12,9 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.MediaExtractorCompat
+import androidx.media3.extractor.DefaultExtractorsFactory
+import com.aidx.engine.SoundDecoder
 import com.aidx.engine.SpeechEngine
 import com.aidx.engine.SpeechRules
 import java.io.File
@@ -104,21 +107,97 @@ internal class StreamSource(private val sources: DataSource.Factory, private val
     @Synchronized override fun close() { source?.close(); source = null; at = -1 }
 }
 
-/** Reads a stretch of the sound track as 16 kHz mono samples. */
-internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseable {
+/** Packets of a file's sound track. Android's reader is quick; Media3's also knows the formats Android leaves out. */
+private interface Packets : AutoCloseable {
+    val count: Int
+    fun format(i: Int): MediaFormat
+    fun select(i: Int)
+    fun unselect(i: Int)
+    fun seek(us: Long)
+    fun read(to: ByteBuffer): Int
+    val timeUs: Long
+    fun advance()
+}
+
+private class PhonePackets(sources: DataSource.Factory, uri: Uri) : Packets {
     private val input = StreamSource(sources, uri)
-    private val extractor = MediaExtractor().apply { setDataSource(input) }
-    private val track = (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+    private val x = MediaExtractor().apply { try { setDataSource(input) } catch (e: Exception) { release(); input.close(); throw e } }
+    override val count get() = x.trackCount
+    override fun format(i: Int) = x.getTrackFormat(i)
+    override fun select(i: Int) = x.selectTrack(i)
+    override fun unselect(i: Int) = x.unselectTrack(i)
+    override fun seek(us: Long) = x.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    override fun read(to: ByteBuffer) = x.readSampleData(to, 0)
+    override val timeUs get() = x.sampleTime
+    override fun advance() { x.advance() }
+    override fun close() { x.release(); input.close() }
+}
+
+private class PlayerPackets(sources: DataSource.Factory, uri: Uri) : Packets {
+    private val x = MediaExtractorCompat(DefaultExtractorsFactory(), sources).apply { setDataSource(uri, 0) }
+    override val count get() = x.trackCount
+    override fun format(i: Int) = x.getTrackFormat(i)
+    override fun select(i: Int) = x.selectTrack(i)
+    override fun unselect(i: Int) = x.unselectTrack(i)
+    override fun seek(us: Long) = x.seekTo(us, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+    override fun read(to: ByteBuffer) = x.readSampleData(to, 0)
+    override val timeUs get() = x.sampleTime
+    override fun advance() { x.advance() }
+    override fun close() = x.release()
+}
+
+/** Reads a stretch of the sound track as 16 kHz mono samples. Dolby and DTS go through AIDX's own decoder. */
+internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseable {
+    private val input: Packets
+    private val track: Int?
+    init {
+        val phone = runCatching { PhonePackets(sources, uri) }.getOrNull()
+        val first = phone?.let(::sound)
+        if (phone != null && first != null) { input = phone; track = first }
+        else { phone?.close(); input = PlayerPackets(sources, uri); track = sound(input) }
+    }
     val hasSound: Boolean get() = track != null
+
+    private fun mime(p: Packets, i: Int) = p.format(i).getString(MediaFormat.KEY_MIME).orEmpty()
+    private fun playable(mime: String) = SoundDecoder.can(mime) || runCatching { MediaCodec.createDecoderByType(mime).release() }.isSuccess
+    private fun sound(p: Packets): Int? = (0 until p.count).filter { mime(p, it).startsWith("audio/") }.firstOrNull { playable(mime(p, it)) }
 
     /** Fills [out] from [startMs]; returns the number of samples. Fewer than requested means the sound ended. */
     fun read(startMs: Long, out: FloatArray, stop: () -> Boolean): Int {
         val index = track ?: return 0
-        extractor.selectTrack(index)
-        extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        val format = extractor.getTrackFormat(index)
-        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME).orEmpty())
+        input.select(index)
+        input.seek(startMs * 1000)
         val mixer = SoundMixer(out, startMs * 1000)
+        try {
+            val format = input.format(index)
+            if (SoundDecoder.can(format.getString(MediaFormat.KEY_MIME))) own(format, mixer, stop) else phone(format, mixer, stop)
+        } finally { input.unselect(index) }
+        return mixer.count
+    }
+
+    private fun own(format: MediaFormat, mixer: SoundMixer, stop: () -> Boolean) {
+        val config = format.getByteBuffer("csd-0")?.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }
+        val decoder = SoundDecoder.open(format.getString(MediaFormat.KEY_MIME), config, format.getInteger(MediaFormat.KEY_SAMPLE_RATE), format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)) ?: throw IOException("The sound could not be opened")
+        decoder.use { d ->
+            val packet = ByteBuffer.allocateDirect(1 shl 18)
+            var sound = ByteBuffer.allocateDirect(1 shl 16)
+            while (!stop() && !mixer.full) {
+                packet.clear()
+                val n = input.read(packet)
+                if (n < 0) break
+                val time = input.timeUs
+                input.advance()
+                val size = d.decode(packet, 0, n)
+                if (size == 0) continue
+                if (sound.capacity() < size) sound = ByteBuffer.allocateDirect(size)
+                d.take(sound)
+                mixer.add(sound, 0, size, d.channels, d.rate, false, time)
+            }
+        }
+    }
+
+    private fun phone(format: MediaFormat, mixer: SoundMixer, stop: () -> Boolean) {
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME).orEmpty())
         try {
             codec.configure(format, null, null, 0)
             codec.start()
@@ -128,9 +207,9 @@ internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseabl
                 if (!fed) {
                     val i = codec.dequeueInputBuffer(10_000)
                     if (i >= 0) {
-                        val n = extractor.readSampleData(checkNotNull(codec.getInputBuffer(i)), 0)
+                        val n = input.read(checkNotNull(codec.getInputBuffer(i)))
                         if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
-                        else { codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0); extractor.advance() }
+                        else { codec.queueInputBuffer(i, 0, n, input.timeUs, 0); input.advance() }
                     }
                 }
                 val o = codec.dequeueOutputBuffer(info, 10_000)
@@ -147,12 +226,10 @@ internal class SoundReader(sources: DataSource.Factory, uri: Uri) : AutoCloseabl
         } finally {
             runCatching { codec.stop() }
             codec.release()
-            extractor.unselectTrack(index)
         }
-        return mixer.count
     }
 
-    override fun close() { extractor.release(); input.close() }
+    override fun close() = input.close()
 }
 
 /** Mixes any channel layout down to mono and resamples to 16 kHz by averaging. */
