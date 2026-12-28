@@ -126,13 +126,19 @@ inline Correction judge(const Features& f) {
   const float stretch = 1 / (r.white - r.black), flat = 1 - f.local * stretch / .055f, light = in(f.v[5] / .15f, 0, 1);
   // Only a veil lifts the darkest parts as well. White fur or a wall is pale too, but next to it something is black.
   const float veil = in((f.v[0] - .07f) / .1f, 0, 1);
-  r.clarity = in(.1f + .3f * flat + .3f * flat * veil, .1f, .5f) * light;
-  r.haze = in(.2f + (.4f + .5f * flat) * veil, .2f, 1) * light;
+  r.clarity = in(.06f + .22f * flat + .4f * flat * veil, .06f, .5f) * light;
+  r.haze = in(.1f + (.5f + .5f * flat) * veil, .1f, 1) * light;
   r.care = 1;
   const float colour = f.v[6] * r.saturation;
-  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .3f + .45f * veil) * light;  // black-and-white films stay that way
-  r.saturation = std::min(r.saturation, 1.08f + .32f * veil);
-  r.most = 1.22f + .55f * veil;
+  r.vivid = f.v[6] < .008f ? 0 : in((.12f - colour) / .1f, 0, .15f + .6f * veil) * light;  // black-and-white films stay that way
+  r.saturation = std::min(r.saturation, 1.03f + .37f * veil);
+  r.most = 1.08f + .7f * veil;
+  // Detail in the shadows is worth more than deep black, so black only moves as far as the veil reaches.
+  r.black = std::min(r.black, std::max(0.f, f.v[0] - .04f) * (.3f + .7f * veil));
+  // Taken in too little light: nothing in it is bright, not even what is white. Night scenes, which are much darker, stay night.
+  const float under = in((.45f - f.v[5]) / .15f, 0, 1) * in((.76f - f.v[4]) / .15f, 0, 1) * in((f.v[5] - .14f) / .1f, 0, 1);
+  r.white = std::min(r.white, 1 - .22f * under);
+  r.gamma = std::max(.75f, r.gamma * (1 - .1f * under));
   return r;
 }
 

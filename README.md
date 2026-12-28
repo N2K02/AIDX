@@ -29,7 +29,7 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Black-and-white films stay that way. Of nine photos with haze and faded colour added, every one came closer to its original, by 6 dB on average; the untouched ones changed little
+- **AI colour** measures every scene and undoes what is wrong: lost blacks and whites, colour casts, haze and dull colours. Black-and-white films stay that way. Tested on nine photos: with haze and faded colour added they come about 5 dB closer to the original, darkened to 62 % about 7 dB, and the untouched photos stay within 38 dB of themselves
 - **Area by area**: a faded background is cleared more than the people in front of it
 - **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
 - **Display P3** where the phone offers it: ordinary colours keep their exact look, strong ones reach a little further
@@ -73,7 +73,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
-- **AI colour** learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
+- **AI colour** mostly corrects light: rooms filmed too dark get brighter without closing the shadows, fog clears, and skin, greys and strong colours keep their strength. It learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
 - **Press and hold a video**: details of the file, share, open with another app, rename, favourite, watched, play from the beginning, move to the private folder, move to the bin
 - **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed

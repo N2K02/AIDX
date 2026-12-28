@@ -173,9 +173,13 @@ void main() {
     float most = max(max(d.x, d.y), max(d.z, d.w));
     y = mix(dot(far, vec4(0.25)), y, smoothstep(0.7, 1.0, most / smooth1));
   }
-  if ((sharpen > 0.0 || clean > 0.0) && still > 0.0) {
+  float lowest = 0.0, highest = 1.0;
+  if ((sharpen > 0.0 || clean > 0.0 || detail > 0.0) && still > 0.0) {
     vec4 d = vec4(Y(uv + vec2(o.x, 0.0)), Y(uv - vec2(o.x, 0.0)), Y(uv + vec2(0.0, o.y)), Y(uv - vec2(0.0, o.y))) - y;
     float high = -0.25 * dot(d, vec4(1.0));
+    // Sharper, but hardly darker or brighter than what is around: more than that looks painted and closes dark eyes.
+    float a = y + min(0.0, min(min(d.x, d.y), min(d.z, d.w))), b = y + max(0.0, max(max(d.x, d.y), max(d.z, d.w)));
+    lowest = a - 0.15 * (b - a) - 0.02; highest = b + 0.15 * (b - a) + 0.02;
     if (clean > 0.0 && !plain) {
       // Each neighbour pulls by how close it already is, so edges stay; then only what is stronger is sharpened.
       vec4 w = max(vec4(0.0), 1.0 - abs(d) / clean);
@@ -186,9 +190,11 @@ void main() {
   }
 #ifdef CHIP
   if (detail > 0.0 && !plain) y += detail * (texture(td, vec2(uv.x * cover, uv.y)).r - 128.0 / 255.0) * 255.0 / 219.0;
+  if (!plain) y = clamp(y, lowest, highest);
 #endif
 #ifndef CHIP
   if (detail > 0.0 && !plain) y += detail * still * (texture(td, uv).r - 128.0 / 255.0);
+  if (!plain) y = clamp(y, lowest, highest);
   y = light(y);
   vec2 c = vec2(dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick), dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick));
   if (direct) {
@@ -206,19 +212,19 @@ void main() {
     // A veil adds the same light everywhere in an area. Taking it away brings back contrast and colour there. Around
     // the brightness of the area itself, so it does not simply become dark; white stays white.
     float veil = 0.55 * e.x * smoothstep(0.08, 0.5, area.g - a.x) * (1.0 - 0.6 * smoothstep(0.75, 0.95, area.r));
-    float pivot = mix(area.r, 0.92, 0.35);
-    y = (y - pivot * veil) / (1.0 - veil);
+    float pivot = mix(area.r, 0.92, 0.35), part = veil * smoothstep(0.04, 0.24, y);  // what is dark has no veil to lose
+    y = (y - pivot * part) / (1.0 - part);
     c /= 1.0 - veil;
   }
   float before = y;
   if (b.z > 0.0) {  // soft limit: strong edges get no halo, black and white stay
     float d = y - area.r;
-    y += b.z * d * exp(-d * d * 24.0) * smoothstep(0.0, 0.12, y) * smoothstep(1.0, 0.85, y);
+    y += b.z * d * exp(-d * d * 24.0) * (d < 0.0 ? 0.6 * smoothstep(0.03, 0.3, y) : smoothstep(0.0, 0.12, y)) * smoothstep(1.0, 0.85, y);
   }
   y = (y - a.x) / (a.y - a.x);
   if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
   c -= a.zw;
-  if (b.z > 0.0) c *= clamp((y + 0.05) / (before + 0.05), 0.8, 1.25);  // colour follows brightness, as it does in real light
+  if (b.z > 0.0) c *= clamp((y + 0.05) / (before + 0.05), 0.8, 1.35);  // colour follows brightness, as it does in real light
   c *= b.y;
   float s1 = length(c);
   if (s1 > 0.004 && (b.w > 0.0 || e.y > 0.0)) {
@@ -239,13 +245,14 @@ void main() {
     // All of the above together. What is nearly grey is white, grey or black in life, with a hint of the light around
     // it; making that hint stronger paints white fur green and purple. Colour may follow brightness, but not run ahead.
     float have = length(own), now = length(c);
-    float most = mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)) * clamp((y + 0.05) / (light0 + 0.05), 0.85, 1.15);
+    float skin = smoothstep(0.8, 0.95, dot(own / max(have, 1e-4), vec2(-0.53, 0.848))) * smoothstep(0.05, 0.09, have);  // a face that has its colour already
+    float most = mix(mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)), 1.0 + 0.3 * (e.z - 1.08), skin) * clamp((y + 0.02) / (light0 + 0.02), 0.8, 1.35);
     if (now > have * most) c *= have * most / now;
   }
   c *= k.z;
   if (s1 > 0.004 && e.y > 0.0) {
     float near = smoothstep(0.86, 0.97, dot(c / max(length(c), 1e-4), vec2(-0.53, 0.848)));
-    if (wide && !plain) c *= 1.0 + 0.16 * e.y * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
+    if (wide && !plain) c *= 1.0 + 0.08 * e.y * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
   }
   y = (y - 0.5) * k.y + 0.5 + k.x;
 #ifdef CHIP
@@ -528,7 +535,7 @@ bool Gpu::tile(std::vector<uint8_t>* out) {
 bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correction& x, int64_t showAt) {
   faded_ += (clean - faded_) * .05f;  // never a visible jump
   glUniform1f(at(p, "sharpen"), sharpen);
-  glUniform1f(at(p, "clean"), sharpen > 0 && faded_ > .03f ? faded_ * kReach : 0);
+  glUniform1f(at(p, "clean"), sharpen > 0 && faded_ > .03f ? faded_ * kReach * .6f : 0);
   // Four more samples per point are only spent where the video is not larger than Full HD.
   glUniform1f(at(p, "smooth1"), sharpen > 0 && (int64_t)w_ * h_ <= 2200000 ? (1.2f + 2 * faded_) / 255 : 0);
   glUniform4f(at(p, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
