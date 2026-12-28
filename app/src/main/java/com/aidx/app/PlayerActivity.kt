@@ -228,7 +228,7 @@ class PlayerActivity : ComponentActivity() {
         stop()
         ab.clear(); ui.abLabel = ab.label
         open(intent)
-        start()
+        if (!isFinishing) start() // what was shared may not be a video
     }
 
     private fun open(intent: Intent) {
