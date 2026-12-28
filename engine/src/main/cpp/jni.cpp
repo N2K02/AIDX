@@ -24,7 +24,7 @@ struct Screen {
   }
   void keep(ANativeWindow* w) { if (win) ANativeWindow_release(win); win = w; }  // so its address stays unique
 };
-struct NpuStage { std::unique_ptr<Npu> npu; std::vector<std::shared_ptr<std::vector<uint8_t>>> pool; };
+struct NpuStage { Upscaler upscaler; std::vector<std::shared_ptr<std::vector<uint8_t>>> pool; };
 template <class T> T* as(jlong h) { return reinterpret_cast<T*>(h); }
 jstring str(JNIEnv* e, const std::string& s) { return e->NewStringUTF(s.c_str()); }
 }  // namespace
@@ -131,7 +131,7 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
 
 // The video chip's pictures. chipOpen returns the texture they arrive in, 0 when the GPU cannot be used.
 FN(jint, chipOpen)(JNIEnv*, jobject, jlong h) { auto& g = as<Screen>(h)->gpu; return g.open() ? (jint)g.chipTexture() : 0; }
-FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray place, jint width, jint height, jobject surface, jfloat sharpen, jfloatArray look, jlong showAt, jboolean extras, jboolean enlarge) {
+FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray place, jint width, jint height, jobject surface, jfloat sharpen, jfloatArray look, jlong showAt, jboolean extras, jint enlarge) {
   Look k;
   e->GetFloatArrayRegion(look, 0, 19, &k.brightness);
   ChipPicture p;
@@ -141,7 +141,11 @@ FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray pla
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
   s->consult(extras && sharpen > 0);
-  const Enlarge up = [s](const uint8_t* light, int pw, int ph, std::vector<uint8_t>* detail) { return s->upscaler.run(light, pw, ph, detail); };
+  const Enlarge up = [s, enlarge](const uint8_t* light, int pw, int ph, std::vector<uint8_t>* detail) {
+    if (enlarge == 1) { s->upscaler.test(light, pw, pw, ph); return false; }
+    detail->resize((size_t)pw * ph * 4);
+    return s->upscaler.run(light, pw, pw, ph, detail->data());
+  };
   const bool ok = s->gpu.draw(p, w, sharpen, k, extras, enlarge ? &up : nullptr);
   s->keep(w);
   return ok ? nullptr : str(e, s->gpu.error());
@@ -156,12 +160,12 @@ FN(void, screenJudge)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
   e->SetFloatArrayRegion(out, 0, 3, v);
 }
 
-// Fills out with the upscaler's state (0 idle, 1 preparing, 2 working, 3 refused) and its milliseconds per picture.
-FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
-  const auto& u = as<Screen>(h)->upscaler;
-  const jfloat v[2] = {(jfloat)u.state(), u.ms()};
-  e->SetFloatArrayRegion(out, 0, 2, v);
+// Fills out with the upscaler's state (0 idle, 1 testing, 2 ready, 3 refused), its milliseconds per picture and the tests so far.
+static void report(JNIEnv* e, const Upscaler& u, jfloatArray out) {
+  const jfloat v[3] = {(jfloat)u.state(), u.ms(), (jfloat)u.tests()};
+  e->SetFloatArrayRegion(out, 0, 3, v);
 }
+FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<Screen>(h)->upscaler, out); }
 
 // What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care; then 1 for a P3 screen.
 FN(void, screenColour)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
@@ -186,28 +190,28 @@ FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArra
 }
 
 FN(jstring, npuName)(JNIEnv* e, jobject) { return str(e, Npu::find()); }
-FN(jlong, npuOpen)(JNIEnv* e, jobject, jint w, jint h, jboolean upscale, jobjectArray why) {
-  std::string r;
-  auto n = Npu::open(w, h, upscale ? Npu::kUpscalePicture : Npu::kSharpenPicture, &r);
-  if (!n) { e->SetObjectArrayElement(why, 0, str(e, r)); return 0; }
-  auto* s = new NpuStage;
-  s->npu = std::move(n);
-  return reinterpret_cast<jlong>(s);
-}
+FN(jlong, npuOpen)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new NpuStage); }
 FN(void, npuClose)(JNIEnv*, jobject, jlong h) { delete as<NpuStage>(h); }
-// Filters the brightness plane in place of the original, or adds the detail for enlarging. Returns milliseconds, or -1 on failure.
+FN(void, npuState)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<NpuStage>(h)->upscaler, out); }
+// Times the network with this picture, beside the playback.
+FN(void, npuTest)(JNIEnv*, jobject, jlong h, jlong frame) {
+  const Frame& f = *as<Frame>(frame);
+  if (f.depth == 8) as<NpuStage>(h)->upscaler.test(f.plane[0], f.stride[0], f.width, f.height);
+}
+// Adds the detail for enlarging. Returns milliseconds, or -1 on failure.
 FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
   auto* s = as<NpuStage>(h);
   Frame& f = *as<Frame>(frame);
-  if (f.depth > 8 || f.width != s->npu->width() || f.height != s->npu->height()) return -1;
+  if (f.depth > 8) return -1;
+  const size_t size = (size_t)f.width * f.height * 4;
   std::shared_ptr<std::vector<uint8_t>> out;
   for (auto& p : s->pool) if (p.use_count() == 1) { out = p; break; }
-  if (!out) { out = std::make_shared<std::vector<uint8_t>>(s->npu->outSize()); s->pool.push_back(out); }
+  if (!out) { out = std::make_shared<std::vector<uint8_t>>(); s->pool.push_back(out); }
+  out->resize(size);
   auto t = std::chrono::steady_clock::now();
-  if (!s->npu->run(f.plane[0], f.stride[0], out->data())) return -1;
+  if (!s->upscaler.run(f.plane[0], f.stride[0], f.width, f.height, out->data())) return -1;
   float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
-  if (s->npu->kind() == Npu::kUpscalePicture) f.detail = out->data();
-  else { f.plane[0] = out->data(); f.stride[0] = f.width; }
+  f.detail = out->data();
   f.owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(f.owner, out);
   return ms;
 }

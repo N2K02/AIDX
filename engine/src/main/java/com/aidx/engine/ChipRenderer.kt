@@ -134,7 +134,8 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
     private var skipped = 0
     private val matcher = ScreenMatcher()
     private val size = IntArray(2)
-    private val upscaler = FloatArray(2)
+    private val upscaler = FloatArray(3)
+    private val gate = UpscaleGate(NpuJobs.SHARE) { EngineStats.event(SystemClock.elapsedRealtime(), it) }
     private var task = NpuTask.SHARPEN
 
     private fun prepare() {
@@ -206,35 +207,22 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         val enlarged = g.enlarging
         if (!g.shown(SystemClock.elapsedRealtime(), late)) return
         val f = format ?: return
-        if (enlarged && !g.enlarging) { noUpscaling(f, "pictures ran late"); return }
+        if (enlarged && !g.enlarging) { gate.late(SystemClock.elapsedRealtime()); EngineStats.upscaleMs = 0f; return }
         if (tuning.thermal < 3) tuning.chip.learn(f.width, f.height, f.frameRate, g.work)
         work = g.work
         EngineStats.event(SystemClock.elapsedRealtime(), if (g.work == ChipWork.LIGHT) "Brain: fewer extras, the GPU ran late" else "Brain: video chip draws directly, the GPU ran late")
     }
 
-    private fun noUpscaling(f: Format, why: String) {
-        NpuJobs.shared.tooSlow(f.width, f.height)
-        task = NpuTask.SHARPEN
-        EngineStats.event(SystemClock.elapsedRealtime(), "NPU: no upscaling for ${f.width}x${f.height}, %s, %.0f ms".format(java.util.Locale.ROOT, why, EngineStats.upscaleMs))
-        EngineStats.upscaleMs = 0f
-    }
-
-    /** Whether the NPU should enlarge this picture: only where the screen shows more pixels than the video has. */
-    private fun enlarge(f: Format, g: ChipGuard, wanted: Boolean): Boolean {
-        val before = task
+    /** What the NPU does with this picture: 0 nothing, 1 times itself with it, 2 enlarges it. Only where the screen shows more pixels than the video has. */
+    private fun enlarge(f: Format, g: ChipGuard, wanted: Boolean, due: Long): Int {
+        if (due <= 0) return 0
         task = if (!wanted || Processors.npuName.isEmpty() || tuning.saveBattery || tuning.thermal >= 2) NpuTask.SHARPEN
             else NpuJobs.shared.pick(f.width, f.height, false, EngineStats.screenWidth, EngineStats.screenHeight, task)
-        g.enlarging = task == NpuTask.DETAIL && EngineStats.upscaleMs > 0f
-        if (task != NpuTask.DETAIL) { if (before == NpuTask.DETAIL) EngineStats.upscaleMs = 0f; return false }
-        if (pictures % 12 != 0L) return true
         AidxNative.screenUpscaler(native, upscaler)
-        if (upscaler[0] == 3f) { noUpscaling(f, "the NPU refused"); return false }
-        if (upscaler[0] == 2f && upscaler[1] > 0f) {
-            if (EngineStats.upscaleMs == 0f) EngineStats.event(SystemClock.elapsedRealtime(), "Brain: NPU upscales ${f.width}x${f.height} to twice the size")
-            EngineStats.upscaleMs = upscaler[1]
-            if (!NpuJobs.fits(upscaler[1], f.frameRate)) { noUpscaling(f, "too slow"); return false }
-        }
-        return true
+        val step = gate.step(SystemClock.elapsedRealtime(), f.width, f.height, Processors.frameMs(f.frameRate), task == NpuTask.DETAIL, upscaler[0].toInt(), upscaler[1], upscaler[2].toInt())
+        g.enlarging = gate.using
+        EngineStats.upscaleMs = if (gate.using) upscaler[1] else 0f
+        return step.ordinal
     }
 
     private fun draw(due: Long): Boolean {
@@ -243,7 +231,7 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         val upright = f.rotationDegrees % 180 == 0
         val full = work == ChipWork.FULL
         val extras = full && !tuning.rest
-        val larger = guard?.let { enlarge(f, it, extras && tuning.brainOn && due > 0) } ?: false
+        val larger = guard?.let { enlarge(f, it, extras && tuning.brainOn, due) } ?: 0
         val note = AidxNative.chipDraw(native, name, place, if (upright) f.width else f.height, if (upright) f.height else f.width, to,
             // The network already adds what sharpening would only guess.
             if (!extras) 0f else if (EngineStats.upscaleMs > 0f) tuning.sharpness * 0.5f else tuning.sharpness, tuning.look.values(tuning.compare, tuning.crop), due, extras, larger)

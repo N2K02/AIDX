@@ -45,8 +45,8 @@ internal object AidxNative {
 
     /** The texture that receives the video chip's pictures, or 0. All chip calls belong to one thread. */
     external fun chipOpen(screen: Long): Int
-    external fun chipDraw(screen: Long, texture: Int, place: FloatArray, width: Int, height: Int, surface: Surface, sharpen: Float, look: FloatArray, showAtNs: Long, extras: Boolean, enlarge: Boolean): String?
-    /** Fills [out] with the state of the NPU's upscaler (0 idle, 1 preparing, 2 working, 3 refused) and its milliseconds per picture. */
+    external fun chipDraw(screen: Long, texture: Int, place: FloatArray, width: Int, height: Int, surface: Surface, sharpen: Float, look: FloatArray, showAtNs: Long, extras: Boolean, enlarge: Int): String?
+    /** Fills [out] with the state of the NPU's upscaler (0 idle, 1 testing, 2 ready, 3 refused), its milliseconds per picture and the tests so far. */
     external fun screenUpscaler(screen: Long, out: FloatArray)
     external fun chipPark(screen: Long)
     /** Fills [out] with the strength of the clean-up (-1: not judged yet), the milliseconds judging took, and 1 when the NPU did it. */
@@ -59,7 +59,9 @@ internal object AidxNative {
     external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray, bars: FloatArray): Boolean
 
     external fun npuName(): String
-    external fun npuOpen(width: Int, height: Int, upscale: Boolean, why: Array<String?>): Long
+    external fun npuOpen(): Long
+    external fun npuState(npu: Long, out: FloatArray)
+    external fun npuTest(npu: Long, frame: Long)
     external fun npuClose(npu: Long)
     external fun npuRun(npu: Long, frame: Long): Float
 }

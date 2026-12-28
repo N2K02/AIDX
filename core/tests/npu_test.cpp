@@ -46,17 +46,24 @@ int main() {
   judgeCpu(seen.data(), 64, 64, same);
   for (int i = 0; i < 16; i++) CHECK(std::abs(said[i] - kCleanOut[i]) <= 1 && said[i] == same[i]);
   CHECK(!Npu::open(40, 40, Npu::kJudgePicture, &why));
-  {  // The upscaler for the chip's pictures: prepares beside the playback, then gives what the network gives.
+  {  // The upscaler: prepares and times itself beside the playback, then gives what the network gives.
     Upscaler u;
-    std::vector<uint8_t> d, light(kCleanIn, kCleanIn + 64 * 64), want(128 * 128);
-    CHECK(!u.run(light.data(), 64, 64, &d) && u.state() >= 1);
-    for (int i = 0; i < 500 && u.state() == 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    CHECK(u.state() == 2 && u.run(light.data(), 64, 64, &d) && d.size() == 128 * 128 && u.ms() > 0);
-    auto same2 = Npu::open(64, 64, Npu::kUpscalePicture, &why);
-    CHECK(same2 && same2->run(light.data(), 64, want.data()) && d == want);
-    CHECK(!u.run(light.data(), 8, 8, &d));  // too small: refused, and stays so
-    for (int i = 0; i < 500 && u.state() == 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    CHECK(u.state() == 3 && !u.run(light.data(), 8, 8, &d));
+    std::vector<uint8_t> d(128 * 128), light(kCleanIn, kCleanIn + 64 * 64), want(128 * 128);
+    auto wait = [&] { for (int i = 0; i < 500 && u.state() == 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10)); };
+    CHECK(u.state() == 0 && !u.run(light.data(), 64, 64, 64, d.data()));
+    u.test(light.data(), 64, 64, 64); wait();
+    CHECK(u.state() == 2 && u.tests() == 1 && u.ms() > 0 && u.run(light.data(), 64, 64, 64, d.data()));
+    auto plain = Npu::open(64, 64, Npu::kUpscalePicture, &why);
+    CHECK(plain && plain->run(light.data(), 64, want.data()) && d == want);
+    u.test(light.data(), 64, 64, 64); wait();
+    CHECK(u.state() == 2 && u.tests() == 2);  // timed again
+    CHECK(!u.run(light.data(), 64, 32, 32, d.data()));  // another size needs its own test
+    u.test(light.data(), 64, 32, 32); wait();
+    CHECK(u.state() == 2 && u.tests() == 3 && u.run(light.data(), 64, 32, 32, d.data()));
+    u.test(light.data(), 8, 8, 8); wait();
+    CHECK(u.state() == 3 && !u.run(light.data(), 8, 8, 8, d.data()));  // too small: refused
+    Upscaler{}.test(light.data(), 64, 64, 64);  // closing in the middle of it
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
   }
   {  // On its own thread. A flat picture needs no cleaning, and nobody waits.
     Judge j;

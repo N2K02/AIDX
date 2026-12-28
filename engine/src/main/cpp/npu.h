@@ -53,21 +53,26 @@ void judgeCpu(const uint8_t* fine, int w, int h, uint8_t* out);
 // 0 to 1 from the network's answers.
 float verdict(const uint8_t* out, size_t n);
 
-// Enlarges pictures of the video chip while they wait to be shown. The network is prepared on another thread, so no
-// picture is late because of that.
+// Enlarges pictures while they wait to be shown. The network is prepared and timed on another thread, so no picture is
+// late because of that, and closing a video never waits for it.
 class Upscaler {
  public:
-  // Detail for twice the size. False while the network is being prepared, and for good when the NPU refuses this size.
-  bool run(const uint8_t* light, int w, int h, std::vector<uint8_t>* detail);
-  float ms() const { return ms_; }                       // for one picture, lately
-  int state() const { return job_ ? (int)job_->state : 0; }  // 0 idle, 1 preparing, 2 working, 3 refused
+  // Prepares the network for this size if needed and times it with this picture. Ignored while that is going on.
+  void test(const uint8_t* light, int stride, int w, int h);
+  // Detail for twice the size, w * h * 4 bytes. Only after a test of this size.
+  bool run(const uint8_t* light, int stride, int w, int h, uint8_t* detail);
+  float ms() const { return job_ ? (float)job_->ms : 0; }    // for one picture, lately
+  int state() const { return job_ ? (int)job_->state : 0; }  // 0 idle, 1 preparing or testing, 2 ready, 3 refused
+  int tests() const { return job_ ? (int)job_->tests : 0; }  // finished so far
 
  private:
-  // Belongs to the preparing thread as well, so closing a video never waits for it.
-  struct Job { std::unique_ptr<Npu> npu; std::atomic<int> state{1}; };
+  struct Job {
+    std::unique_ptr<Npu> npu;
+    int w = 0, h = 0;
+    std::atomic<int> state{0}, tests{0};
+    std::atomic<float> ms{0};
+  };
   std::shared_ptr<Job> job_;
-  int w_ = 0, h_ = 0;
-  float ms_ = 0;
 };
 
 // Judges the video's compression damage on the NPU, beside the playback: it has its own thread, takes a piece of the

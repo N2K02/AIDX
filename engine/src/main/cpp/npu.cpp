@@ -242,24 +242,42 @@ float verdict(const uint8_t* out, size_t n) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-bool Upscaler::run(const uint8_t* light, int w, int h, std::vector<uint8_t>* detail) {
-  if (!job_ || w != w_ || h != h_) {
-    if (job_ && job_->state == 1) return false;  // one preparation at a time
+namespace {
+float sinceMs(std::chrono::steady_clock::time_point t) { return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count(); }
+}
+
+void Upscaler::test(const uint8_t* light, int stride, int w, int h) {
+  if (!job_ || job_->w != w || job_->h != h) {
+    const int before = tests();
     job_ = std::make_shared<Job>();
-    w_ = w; h_ = h; ms_ = 0;
-    std::thread([job = job_, w, h] {
-      std::string why;
-      job->npu = Npu::open(w, h, Npu::kUpscalePicture, &why);
-      job->state = job->npu ? 2 : 3;
-    }).detach();
-    return false;
+    job_->w = w; job_->h = h; job_->tests = before;
   }
-  if (job_->state != 2) return false;
+  if (job_->state == 1 || job_->state == 3) return;
+  std::vector<uint8_t> copy((size_t)w * h);
+  for (int y = 0; y < h; y++) memcpy(&copy[(size_t)y * w], light + (size_t)y * stride, w);
+  job_->state = 1;
+  std::thread([job = job_, copy = std::move(copy), w, h] {
+    std::string why;
+    if (!job->npu) job->npu = Npu::open(w, h, Npu::kUpscalePicture, &why);
+    if (!job->npu) { job->state = 3; return; }
+    std::vector<uint8_t> out(job->npu->outSize());
+    float sum = 0;
+    for (int i = 0; i < 4; i++) {
+      const auto t = std::chrono::steady_clock::now();
+      if (!job->npu->run(copy.data(), w, out.data())) { job->state = 3; return; }
+      if (i) sum += sinceMs(t);  // the first one wakes the NPU up
+    }
+    job->ms = sum / 3;
+    job->tests++;
+    job->state = 2;
+  }).detach();
+}
+
+bool Upscaler::run(const uint8_t* light, int stride, int w, int h, uint8_t* detail) {
+  if (!job_ || job_->state != 2 || job_->w != w || job_->h != h) return false;
   const auto t = std::chrono::steady_clock::now();
-  detail->resize(job_->npu->outSize());
-  if (!job_->npu->run(light, w, detail->data())) { job_->state = 3; return false; }
-  const float took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
-  ms_ = ms_ == 0 ? took : ms_ * .9f + took * .1f;
+  if (!job_->npu->run(light, stride, detail)) { job_->state = 3; return false; }
+  job_->ms = job_->ms * .9f + sinceMs(t) * .1f;
   return true;
 }
 

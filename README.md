@@ -7,7 +7,7 @@ An Android video player with its **own video decoders**, written from scratch in
 | CPU | Reads up to four pictures of compressed data at the same time and rebuilds finished ones, with their rows spread over several cores |
 | Video chip | Decodes what is too heavy for the processor. AIDX still draws its pictures |
 | GPU | AI colour, haze removal, clean-up of compression damage, sharpening, high-quality scaling, deinterlacing (OpenGL ES 3), whoever decoded the picture |
-| NPU | Judges about twice a second how damaged the video is, beside the playback, and upscales videos to twice their size, by predicting the fine detail that enlarging loses, when the screen is sharper than the video and it is fast enough. This works for pictures of the processor and of the video chip, up to 1920x1088. AIDX's own small NNAPI runtime |
+| NPU | Judges about twice a second how damaged the video is, beside the playback, and upscales videos to twice their size, by predicting the fine detail that enlarging loses, when the screen is sharper than the video and it is fast enough. It is timed beside the playback before it is used; when it gets too slow it pauses and comes back once it is fast enough again. This works for pictures of the processor and of the video chip, up to 1920x1088. AIDX's own small NNAPI runtime |
 
 A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause.
 

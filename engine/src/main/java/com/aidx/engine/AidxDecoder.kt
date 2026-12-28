@@ -52,7 +52,9 @@ internal class AidxDecoder(
 
     // Used by the enhancement thread only.
     private var npu = 0L
-    private var npuTried = false
+    private val npuState = FloatArray(3)
+    private val gate = UpscaleGate(StageScheduler.MAX_SHARE) { EngineStats.event(SystemClock.elapsedRealtime(), it) }
+    private var zoom = NpuTask.SHARPEN
     private var npuTask = NpuTask.SHARPEN
     private var nextCheckMs = 0L
 
@@ -325,34 +327,25 @@ internal class AidxDecoder(
         val now = SystemClock.elapsedRealtime()
         // The right job depends on how much the screen enlarges the picture, known after the first ones.
         if (EngineStats.screenWidth == 0) return
-        val task = JOBS.pick(width, height, deep, EngineStats.screenWidth, EngineStats.screenHeight, npuTask)
-        if (task != npuTask) {
-            npuTask = task
-            if (npu != 0L) AidxNative.npuClose(npu)
-            npu = 0L; npuTried = false
-            scheduler.newJob()
-        }
-        EngineStats.npuTask = npuTask
-        if (npuTask == NpuTask.DETAIL && mode == EnhanceMode.AUTO && !npuTried && !deep) {
-            npuTried = true
-            val why = arrayOfNulls<String>(1)
-            npu = if (Processors.npuName.isEmpty()) 0L else AidxNative.npuOpen(width, height, npuTask == NpuTask.DETAIL, why)
-            if (npu == 0L) EngineStats.event(now, "NPU, ${npuTask.label}: ${why[0] ?: "not offered to apps by this phone"}")
-            if (npu == 0L && npuTask == NpuTask.DETAIL) { JOBS.tooSlow(width, height); return } // the next picture asks for sharpening
-            if (npu == 0L) EngineStats.npuUsable = false
-        }
+        zoom = JOBS.pick(width, height, deep, EngineStats.screenWidth, EngineStats.screenHeight, zoom)
+        val wanted = zoom == NpuTask.DETAIL && mode == EnhanceMode.AUTO && tuning.thermal < 3 && Processors.npuName.isNotEmpty()
+        if (wanted && npu == 0L) npu = AidxNative.npuOpen()
+        if (npu != 0L) AidxNative.npuState(npu, npuState)
+        val step = gate.step(now, width, height, frameMs, wanted, npuState[0].toInt(), npuState[1], npuState[2].toInt())
+        if (step == UpscaleGate.Step.TEST) AidxNative.npuTest(npu, frame)
+        val task = if (step == UpscaleGate.Step.USE) NpuTask.DETAIL else NpuTask.SHARPEN
+        if (task != npuTask) { npuTask = task; scheduler.newJob() }
+        // The brain keeps planning with upscaling while it pauses. Otherwise it would never be tried again.
+        EngineStats.npuTask = zoom
         if (deep) EngineStats.npuUsable = false
         val before = scheduler.switches
         // Cleaning and sharpening belong together, and only the GPU does both in one step.
         val stage = scheduler.decide(now, if (npuTask == NpuTask.SHARPEN && mode == EnhanceMode.AUTO) EnhanceMode.GPU else mode, npu != 0L && !deep, tuning.thermal, synchronized(lock) { outputs.size },
-            if (tuning.saveBattery) "saving battery" else if (tuning.rest) tuning.restWhy else if (npuTask == NpuTask.SHARPEN && mode == EnhanceMode.AUTO) "one step with the clean-up" else if (planned != null) tuning.plannedWhy else "")
+            if (tuning.saveBattery) "saving battery" else if (tuning.rest) tuning.restWhy else if (npuTask == NpuTask.SHARPEN && mode == EnhanceMode.AUTO) (if (zoom == NpuTask.DETAIL) "until the NPU is fast enough" else "one step with the clean-up") else if (planned != null) tuning.plannedWhy else "")
         if (stage == EnhanceStage.NPU) {
             val ms = AidxNative.npuRun(npu, frame)
             if (ms < 0f) EngineStats.npuUsable = false
-            if (scheduler.npuTook(ms, SystemClock.elapsedRealtime()) && npuTask == NpuTask.DETAIL) {
-                JOBS.tooSlow(width, height)
-                EngineStats.event(now, "NPU: upscaling is too slow for this size, %.0f ms".format(java.util.Locale.ROOT, ms))
-            }
+            if (scheduler.npuTook(ms, SystemClock.elapsedRealtime()) && npuTask == NpuTask.DETAIL) gate.slow(now, ms)
             EngineStats.npuMs = scheduler.npuAverageMs
         }
         EngineStats.stage = scheduler.stage
