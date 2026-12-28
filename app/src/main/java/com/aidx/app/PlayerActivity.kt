@@ -73,6 +73,7 @@ import com.aidx.engine.ChipWork
 import com.aidx.engine.Goal
 import com.aidx.engine.Effort
 import com.aidx.engine.LagWatch
+import com.aidx.engine.Listening
 import com.aidx.engine.Mix
 import com.aidx.engine.BatteryReading
 import com.aidx.engine.Brain
@@ -209,6 +210,9 @@ class PlayerActivity : ComponentActivity() {
         ui.preset = settings.preset
         ui.showStats = settings.showStats
         ui.clearVoices = settings.clearVoices
+        ui.immersive = settings.immersive
+        tuning.room.wanted = settings.immersive
+        hearing()
         ui.speechCapable = SpeechEngine.available
         ui.translate = settings.translate
         ui.model = settings.model
@@ -644,12 +648,13 @@ class PlayerActivity : ComponentActivity() {
         val dropped = counters?.droppedBufferCount ?: 0
         ui.aidx = decoder == "AIDX"
         ui.stage = EngineStats.stage
+        if (ticks % 4 == 0) hearing()
         ui.chip = if (ui.aidx) null else EngineStats.chip
-        ui.judging = EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
+        ui.judging = EngineStats.upscaleMs > 0f || EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
         speech?.busy = ui.aidx && EngineStats.threads >= 5
         pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
-            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge)
+            EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening))
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying && ui.look.automatic) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
@@ -673,6 +678,19 @@ class PlayerActivity : ComponentActivity() {
         // Speeding a video up is not the decoder being slow.
         if (!p.isPlaying || p.playbackParameters.speed > 1f || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { policy.reset(); lag.reset(); return }
         share(p, now, shown.toLong(), dropped.toLong())
+    }
+
+    /** Headphones, the phone's own speakers or something else: immersive sound works differently for each. */
+    private fun hearing() {
+        val heard = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                val film = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build()
+                Listening.of(audio.getAudioDevicesForAttributes(film).map { it.type to it.productName.toString() })
+            } else Listening.connected(audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type to it.productName.toString() })
+        }.getOrDefault(Listening.OTHER)
+        if (heard == tuning.room.listening) return
+        tuning.room.listening = heard
+        AppLog.add("sound", "plays on ${heard.label.ifEmpty { "another device" }}")
     }
 
     // ---- AIDX and the video chip share the videos
@@ -711,10 +729,10 @@ class PlayerActivity : ComponentActivity() {
     /** One line of figures per playback, kept so that a problem can still be examined later. */
     private fun report(p: ExoPlayer? = null, shown: Int = 0, dropped: Int = 0) {
         val f = p?.videoFormat
-        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms, network %d kbit/s, picture %s, clean %.2f by %s in %.1f ms".format(
+        if (p != null && f != null) lastPlay = "%s %dx%d %.4g/s %d kbit/s, %s, %d shown %d dropped, work %.0f ms, %d threads, ease %d, %d ready, heat %d, stalls %d for %d ms, buffer %d ms, network %d kbit/s, picture %s, clean %.2f by %s in %.1f ms, upscale %.1f ms".format(
             java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, if (ui.aidx) EngineStats.workMs else 0f, if (ui.aidx) EngineStats.threads else 0,
             if (ui.aidx) EngineStats.ease else 0, if (ui.aidx) EngineStats.ready else 0, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration, meter.speed(),
-            ui.chip?.name ?: if (ui.aidx) "AIDX" else "DIRECT", EngineStats.judge[0], if (EngineStats.judge[2] > 0f) "NPU" else "CPU", EngineStats.judge[1])
+            ui.chip?.name ?: if (ui.aidx) "AIDX" else "DIRECT", EngineStats.judge[0], if (EngineStats.judge[2] > 0f) "NPU" else "CPU", EngineStats.judge[1], if (ui.aidx && EngineStats.npuTask == NpuTask.DETAIL) EngineStats.npuMs else EngineStats.upscaleMs)
         if (lastPlay.isEmpty()) return
         settings.plays = PlayBook.add(settings.plays, playId, lastPlay)
         if (p == null) lastPlay = ""
@@ -1002,6 +1020,7 @@ class PlayerActivity : ComponentActivity() {
         override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.seekTo != null) seek(o.seekTo) else next() }
         override fun scenes() { ui.panel = Panel.SCENES; if (ui.scenes.isEmpty()) findScenes() }
         override fun sceneWords(atMs: Long): String = speech?.track?.all().orEmpty().firstOrNull { it.startMs in atMs..atMs + 60_000 }?.text.orEmpty()
+        override fun immersive(on: Boolean) { ui.immersive = on; settings.immersive = on; tuning.room.wanted = on }
         override fun clearVoices(on: Boolean) { ui.clearVoices = on; settings.clearVoices = on; tuning.voices.strength = if (on) 1f else 0f }
         override fun subtitleKey(key: String) { online.key = key; ui.onlineNote = "" }
         override val hasSubtitleKey get() = online.key.isNotEmpty()

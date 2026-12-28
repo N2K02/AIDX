@@ -242,6 +242,27 @@ float verdict(const uint8_t* out, size_t n) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+bool Upscaler::run(const uint8_t* light, int w, int h, std::vector<uint8_t>* detail) {
+  if (!job_ || w != w_ || h != h_) {
+    if (job_ && job_->state == 1) return false;  // one preparation at a time
+    job_ = std::make_shared<Job>();
+    w_ = w; h_ = h; ms_ = 0;
+    std::thread([job = job_, w, h] {
+      std::string why;
+      job->npu = Npu::open(w, h, Npu::kUpscalePicture, &why);
+      job->state = job->npu ? 2 : 3;
+    }).detach();
+    return false;
+  }
+  if (job_->state != 2) return false;
+  const auto t = std::chrono::steady_clock::now();
+  detail->resize(job_->npu->outSize());
+  if (!job_->npu->run(light, w, detail->data())) { job_->state = 3; return false; }
+  const float took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
+  ms_ = ms_ == 0 ? took : ms_ * .9f + took * .1f;
+  return true;
+}
+
 Judge::~Judge() {
   { std::lock_guard<std::mutex> l(m_); stop_ = true; }
   cv_.notify_all();

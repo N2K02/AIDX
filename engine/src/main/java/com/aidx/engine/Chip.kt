@@ -52,6 +52,8 @@ class ChipGuard(start: ChipWork) {
     private var since = Long.MIN_VALUE
     private var all = 0
     private var late = 0
+    /** The NPU enlarges as well. That is the first thing to go when pictures run late. */
+    @Volatile var enlarging = false
 
     /** After a seek, a pause or a new screen the first moments say nothing. */
     fun settle() { since = Long.MIN_VALUE }
@@ -65,6 +67,7 @@ class ChipGuard(start: ChipWork) {
         val bad = all >= ENOUGH && late > all * SHARE
         since = nowMs; all = 0; late = 0
         if (!bad || work == ChipWork.DIRECT) return false
+        if (enlarging) { enlarging = false; since = Long.MIN_VALUE; return true }
         work = ChipWork.entries[work.ordinal + 1]
         since = Long.MIN_VALUE
         return true

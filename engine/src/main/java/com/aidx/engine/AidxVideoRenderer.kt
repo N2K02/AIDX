@@ -191,7 +191,7 @@ class AidxRenderersFactory(
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
         DelayedAudioSink(
             DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(VoiceStage(context, tuning.voices), LevellerStage(tuning.leveller))).build(),
+                .setAudioProcessors(arrayOf(VoiceStage(context, tuning.voices, tuning.room), LevellerStage(tuning.leveller))).build(),
             tuning,
         )
 

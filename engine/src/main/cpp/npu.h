@@ -53,6 +53,23 @@ void judgeCpu(const uint8_t* fine, int w, int h, uint8_t* out);
 // 0 to 1 from the network's answers.
 float verdict(const uint8_t* out, size_t n);
 
+// Enlarges pictures of the video chip while they wait to be shown. The network is prepared on another thread, so no
+// picture is late because of that.
+class Upscaler {
+ public:
+  // Detail for twice the size. False while the network is being prepared, and for good when the NPU refuses this size.
+  bool run(const uint8_t* light, int w, int h, std::vector<uint8_t>* detail);
+  float ms() const { return ms_; }                       // for one picture, lately
+  int state() const { return job_ ? (int)job_->state : 0; }  // 0 idle, 1 preparing, 2 working, 3 refused
+
+ private:
+  // Belongs to the preparing thread as well, so closing a video never waits for it.
+  struct Job { std::unique_ptr<Npu> npu; std::atomic<int> state{1}; };
+  std::shared_ptr<Job> job_;
+  int w_ = 0, h_ = 0;
+  float ms_ = 0;
+};
+
 // Judges the video's compression damage on the NPU, beside the playback: it has its own thread, takes a piece of the
 // picture now and then, and no picture ever waits for it.
 class Judge {

@@ -3,6 +3,7 @@
 #pragma once
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -15,6 +16,10 @@ namespace aidx {
 // A picture of the video chip. `matrix` is what Android says about its position in the texture, column by column.
 struct ChipPicture { GLuint texture = 0; float matrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; int width = 0, height = 0; int64_t showAtNs = 0; };
 
+// Gets the brightness of a picture in the video's own pixels, 16 to 235, and answers with the detail that twice the size
+// adds (128: nothing). False when there is none this time.
+using Enlarge = std::function<bool(const uint8_t* light, int width, int height, std::vector<uint8_t>* detail)>;
+
 // All calls must come from one thread.
 class Gpu {
  public:
@@ -24,7 +29,7 @@ class Gpu {
   ~Gpu() { release(); }
   bool draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look);
   // `extras` false: only colour, for a phone that is busy.
-  bool draw(const ChipPicture& p, EGLNativeWindowType window, float sharpen, const Look& look, bool extras);
+  bool draw(const ChipPicture& p, EGLNativeWindowType window, float sharpen, const Look& look, bool extras, const Enlarge* enlarge = nullptr);
   // Prepares drawing without a screen, so a texture for the chip can exist first.
   bool open();
   // Lets go of the screen but keeps textures and shaders.
@@ -50,7 +55,7 @@ class Gpu {
 
  private:
   struct Program { GLuint id = 0; std::map<std::string, GLint> at; };
-  enum Pass { kScreen, kSmall, kBlur, kPiece };
+  enum Pass { kScreen, kSmall, kBlur, kPiece, kPack };
   bool fail(const char* w) { err_ = w; release(); return false; }
   bool setup();
   bool attach(EGLNativeWindowType window);
@@ -61,18 +66,20 @@ class Gpu {
   void source(const Program* p, bool chip, const ChipPicture* c);
   void read(int kind, int w, int h);
   void collect();
+  bool pack(const ChipPicture& c);
+  void addDetail(const uint8_t* data, int w, int h);
   bool finish(const Program* p, float sharpen, const Look& look, const Correction& x, int64_t showAt);
   EGLDisplay dpy_ = EGL_NO_DISPLAY;
   EGLContext ctx_ = EGL_NO_CONTEXT;
   EGLSurface surf_ = EGL_NO_SURFACE;
   EGLConfig cfg_ = nullptr;
   EGLNativeWindowType win_ = 0;
-  Program prog_[8];
-  GLuint tex_[4] = {}, vao_ = 0, small_[4] = {}, fbo_[4] = {}, pbo_ = 0;
-  int sizes_[4][2] = {};
+  Program prog_[10];
+  GLuint tex_[4] = {}, vao_ = 0, small_[5] = {}, fbo_[5] = {}, pbo_ = 0;
+  int sizes_[5][2] = {};
   GLsync fence_ = nullptr;
   int reading_ = 0;  // 1: the small picture, 2: a piece
-  std::vector<uint8_t> piece_, planes_;
+  std::vector<uint8_t> piece_, planes_, packed_, detail_;
   bool pieceNew_ = false, parked_ = false;
   const int offscreen_;
   int w_ = 0, h_ = 0, depth_ = 0, ssx_ = 1, ssy_ = 1, dw_ = 0, dh_ = 0;

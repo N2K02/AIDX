@@ -73,6 +73,34 @@ static int chip() {
   double far = 0; int mixed = 0;
   for (int k = -6; k <= 6; k++) { double s = 0; for (int y = 100; y < 600; y++) s += out[(y * S + 324 + k) * 4]; s /= 500; far = std::max(far, std::fabs(s - (59.5 + (324 + k) / 36.))); mixed += s > 68.1 && s < 68.9; }
   check("colour steps smoothed", mixed >= 5 && far < 1);
+  // Upscaling: the network gets every pixel of the picture in the right place, and its detail lands there too. The
+  // width is no multiple of four, as in many 480p videos.
+  p.width = W - 2;
+  fill([&](int x, int y, int* c) { c[0] = c[1] = c[2] = 40 + (x * 3 + y * 5) % 160; });
+  std::vector<uint8_t> narrow((W - 2) * H * 3);
+  for (int y = 0; y < H; y++) std::copy_n(&rgb[y * W * 3], (W - 2) * 3, &narrow[y * (W - 2) * 3]);
+  glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, p.texture); glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, W - 2, H, 0, GL_RGB, GL_UNSIGNED_BYTE, narrow.data());
+  bool exact = true; int asked = 0;
+  const Enlarge enlarge = [&](const uint8_t* light, int w, int h, std::vector<uint8_t>* d) {
+    asked++;
+    exact &= w == W && h == H;
+    for (int y = 0; y < h && exact; y += 7) for (int x = 0; x < W - 2; x += 5) exact &= std::abs(light[y * w + x] - (16 + (40 + (x * 3 + y * 5) % 160) * 219 / 255.)) <= 1.1;
+    d->assign((size_t)w * 4 * h, 128);
+    for (int y = h; y < h * 2; y++) for (int x = 0; x < w; x++) (*d)[(size_t)y * w * 2 + x] = 148;  // lower left quarter brighter
+    return true;
+  };
+  auto shot = [&](const Enlarge* e, const Look& l) { if (!g.draw(p, 0, 0, l, true, e)) wrong++; glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, out.data()); return out; };
+  const auto bare = shot(nullptr, Look()), rich = shot(&enlarge, Look());
+  auto gain = [&](const std::vector<uint8_t>& b, int x, int y) { return b[((S - 1 - y) * S + x) * 4] - bare[((S - 1 - y) * S + x) * 4]; };
+  check("the network sees the whole picture", asked == 1 && exact);
+  check("detail lands where it belongs", close(gain(rich, 100, 600), 23, 2) && gain(rich, 100, 100) == 0 && gain(rich, 600, 600) == 0 && close(gain(rich, 352, 700), 23, 2));
+  Look compare; compare.compare = 1;
+  const auto half = shot(&enlarge, compare);
+  check("comparing shows the video without it", gain(half, 100, 600) == 0);
+  const Enlarge none = [](const uint8_t*, int, int, std::vector<uint8_t>*) { return false; };
+  check("no answer, no change", shot(&none, Look()) == bare);
+  p.width = W;
   // Leaving the screen and coming back keeps the texture.
   g.park();
   fill([&](int, int, int* c) { c[0] = 10; c[1] = 120; c[2] = 250; });

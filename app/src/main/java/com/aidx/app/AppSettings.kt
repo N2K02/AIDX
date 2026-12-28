@@ -52,6 +52,7 @@ internal class AppSettings(context: Context) {
         get() = prefs.getString("intros", null).orEmpty()
         set(v) = prefs.edit().putString("intros", v).apply()
     var clearVoices by flag("clearVoices", false)
+    var immersive by flag("immersive", true)
     var speech by flag("speech", false)
     var translate by flag("translate", false)
     var model: SpeechModel

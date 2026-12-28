@@ -76,8 +76,8 @@ internal class SoundRenderer(handler: Handler, listener: AudioRendererEventListe
     override fun getOutputFormat(decoder: SoundPipe): Format = Util.getPcmFormat(C.ENCODING_PCM_16BIT, decoder.channels, decoder.rate)
 }
 
-/** Runs [Voices] on 16-bit sound. */
-internal class VoiceStage(context: Context, private val voices: Voices) : BaseAudioProcessor() {
+/** Runs [Voices] and [Room] on 16-bit sound. */
+internal class VoiceStage(context: Context, private val voices: Voices, private val room: Room) : BaseAudioProcessor() {
     private val audio = context.applicationContext.getSystemService(AudioManager::class.java)
     private var input = ShortArray(0)
     private var output = ShortArray(0)
@@ -87,6 +87,8 @@ internal class VoiceStage(context: Context, private val voices: Voices) : BaseAu
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 2..8) return AudioProcessor.AudioFormat.NOT_SET
         channels = inputAudioFormat.channelCount
         val out = voices.configure(inputAudioFormat.sampleRate, channels, keep = channels > 2 && spatial())
+        room.leaveToAndroid = out > 2
+        room.configure(inputAudioFormat.sampleRate, channels)
         return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, out, C.ENCODING_PCM_16BIT)
     }
 
@@ -96,6 +98,8 @@ internal class VoiceStage(context: Context, private val voices: Voices) : BaseAu
         s.immersiveAudioLevel != Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE && s.isAvailable && s.isEnabled
     }.getOrDefault(false)
 
+    override fun onFlush() = room.reset()
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         val n = inputBuffer.remaining() / 2
         if (n == 0) return
@@ -103,6 +107,7 @@ internal class VoiceStage(context: Context, private val voices: Voices) : BaseAu
         inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer().get(input, 0, n)
         inputBuffer.position(inputBuffer.limit())
         val made = voices.process(input, n, output)
+        if (!room.leaveToAndroid) room.process(input, made / 2, output, voices.strength)
         val out = replaceOutputBuffer(made * 2)
         out.asShortBuffer().put(output, 0, made)
         out.position(made * 2)

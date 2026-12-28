@@ -351,7 +351,7 @@ internal class AidxDecoder(
             if (ms < 0f) EngineStats.npuUsable = false
             if (scheduler.npuTook(ms, SystemClock.elapsedRealtime()) && npuTask == NpuTask.DETAIL) {
                 JOBS.tooSlow(width, height)
-                EngineStats.event(now, "NPU: adding detail is too slow for this size, %.0f ms".format(java.util.Locale.ROOT, ms))
+                EngineStats.event(now, "NPU: upscaling is too slow for this size, %.0f ms".format(java.util.Locale.ROOT, ms))
             }
             EngineStats.npuMs = scheduler.npuAverageMs
         }
@@ -369,7 +369,7 @@ internal class AidxDecoder(
     init { worker.start(); enhancer.start() }
 
     private companion object {
-        val JOBS = NpuJobs()
+        val JOBS = NpuJobs.shared
         const val INPUTS = 8
     }
 }

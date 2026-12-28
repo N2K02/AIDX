@@ -206,7 +206,7 @@ private fun BrainPage(settings: AppSettings) {
     Node("CPU", "Decodes pictures and sound with AIDX's own code, on up to $cores cores. Also listens for automatic subtitles.", Color(0xFF4FC3F7))
     Node("Chip", "The phone's video chip decodes what would be hard work for the processor.", Color(0xFFCE93D8))
     Node("GPU", "Lifts haze, revives dull colours, cleans compression damage, sharpens and enlarges, whoever decoded the picture.", Color(0xFF81C784))
-    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and adds missing detail to small videos when it is fast enough.", Color(0xFFFFB74D))
+    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and upscales videos to twice their size when the screen is sharper and it is fast enough.", Color(0xFFFFB74D))
     if (lessons.isNotEmpty()) {
         Text("What it learned", style = MaterialTheme.typography.titleMedium)
         lessons.forEach { (what, helped, tried) -> Text("$what: helped $helped of $tried times", style = MaterialTheme.typography.bodyMedium) }

@@ -63,6 +63,8 @@ class Tuning {
     /** Which sound decoder goes first in this video, see [SoundFormats.take]. */
     @Volatile var sound = 0
     val voices = Voices()
+    /** Places the sound around the listener. */
+    val room = Room()
     /** The brain may improve pictures. */
     @Volatile var brainOn = true
     /** Shows the untouched picture on the left half. */

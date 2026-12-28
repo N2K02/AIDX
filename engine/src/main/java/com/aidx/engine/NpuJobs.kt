@@ -1,6 +1,6 @@
 package com.aidx.engine
 
-enum class NpuTask(val label: String) { SHARPEN("sharpening"), DETAIL("adding detail") }
+enum class NpuTask(val label: String) { SHARPEN("sharpening"), DETAIL("upscaling") }
 
 /**
  * Gives the NPU the job that is worth it. Sharpening is something the GPU does just as well. Predicting the
@@ -23,6 +23,11 @@ class NpuJobs {
     companion object {
         const val START = 1.25
         const val STAY = 1.15
-        const val MOST = 1_700_000L
+        const val MOST = 2_100_000L // up to Full HD
+        /** One for the whole app: what is too slow for one decoder is too slow for the other. */
+        internal val shared = NpuJobs()
+        /** Share of the time between two pictures that upscaling may take, so the screen stage has the rest. */
+        const val SHARE = 0.6f
+        fun fits(ms: Float, fps: Float) = ms <= Processors.frameMs(fps) * SHARE
     }
 }

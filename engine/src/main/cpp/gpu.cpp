@@ -24,6 +24,7 @@ precision highp sampler2D;
 in vec2 uv;
 out vec4 color;
 uniform vec2 size;    // the video's pixels as they are shown
+uniform sampler2D td; // what a network adds at twice the size
 #ifdef CHIP
 #ifdef PLAIN
 uniform sampler2D tc;
@@ -35,7 +36,7 @@ uniform mat4 place;   // Android's texture position, whose y points up
 vec3 px(vec2 p) { return texture(tc, (place * vec4(p.x, 1.0 - p.y, 0.0, 1.0)).xy).rgb; }
 float Y(vec2 p) { return dot(px(p), vec3(0.2126, 0.7152, 0.0722)); }
 #else
-uniform sampler2D ty, tu, tv, td;
+uniform sampler2D ty, tu, tv;
 uniform vec4 matrix;  // r from v, g from u, g from v, b from u
 uniform vec3 range;   // black level, brightness scale, colour scale
 uniform vec2 pick;    // joins the low and high byte of deep samples, on the 8-bit scale
@@ -77,6 +78,12 @@ void main() {   // brightness, the weakest of the three colours (high where a ve
   }
   color = vec4(s / n, 1.0);
 }
+#elif PASS == 4
+void main() {   // four neighbours in one pixel, so reading them back is quick
+  vec4 v; vec2 at = vec2(floor(gl_FragCoord.x) * 4.0 + 0.5, gl_FragCoord.y);
+  for (int i = 0; i < 4; i++) v[i] = Y(vec2(min(at.x + float(i), size.x - 0.5), at.y) / size);
+  color = (16.0 + 219.0 * v) / 255.0;
+}
 #else
 void main() { color = vec4(vec3(Y((floor(uv * step1) + 0.5 + floor(size * 0.5 - step1 * 0.5)) / size)), 1.0); }
 #endif
@@ -85,6 +92,8 @@ void main() { color = vec4(vec3(Y((floor(uv * step1) + 0.5 + floor(size * 0.5 - 
 // The screen: sharp enlarging (9 taps), repair of interlacing and compression, sharpening, colour.
 const char* kScreenPass = R"(
 uniform float sharpen;
+uniform float detail; // 1 when a network supplied what enlarging adds
+uniform float cover;  // share of its width that the picture fills
 uniform float clean;  // differences between neighbours up to this size count as damage
 uniform float smooth1; // colour steps in soft areas up to this size are smoothed out
 uniform vec4 look;    // brightness, contrast, saturation, gamma
@@ -97,7 +106,6 @@ uniform mat3 grade;
 uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
 uniform sampler2D ta; // the surroundings: brightness, veil, colourfulness
 #ifndef CHIP
-uniform float detail; // 1 when a network supplied what enlarging adds
 uniform bool weave;   // two moments in alternating lines (interlaced video)
 // Bright HDR pictures on an ordinary screen: decode to light, compress what is brighter than paper white, encode.
 vec3 toScreen(vec3 c) {
@@ -173,10 +181,13 @@ void main() {
       y += still * dot(w, d) / (1.0 + dot(w, vec4(1.0)));
       high *= smoothstep(0.25 * clean, clean, abs(high));
     }
-    y += still * sharpen * high;
+    if (!plain) y += still * sharpen * high;
   }
+#ifdef CHIP
+  if (detail > 0.0 && !plain) y += (texture(td, vec2(uv.x * cover, uv.y)).r - 128.0 / 255.0) * 255.0 / 219.0;
+#endif
 #ifndef CHIP
-  if (detail > 0.0) y += still * (texture(td, uv).r - 128.0 / 255.0);
+  if (detail > 0.0 && !plain) y += still * (texture(td, uv).r - 128.0 / 255.0);
   y = light(y);
   vec2 c = vec2(dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick), dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick));
   if (direct) {
@@ -321,8 +332,8 @@ bool Gpu::attach(EGLNativeWindowType window) {
   if (!vao_) {
     glGenVertexArrays(1, &vao_);
     glGenTextures(4, tex_);
-    glGenTextures(4, small_);
-    glGenFramebuffers(4, fbo_);
+    glGenTextures(5, small_);
+    glGenFramebuffers(5, fbo_);
     glGenBuffers(1, &pbo_);
   }
   glBindVertexArray(vao_);
@@ -463,6 +474,34 @@ void Gpu::collect() {
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 }
 
+// The brightness of every pixel, for the network. Waits for the GPU; the picture is not due yet.
+bool Gpu::pack(const ChipPicture& c) {
+  const int w = (c.width + 3) / 4, h = c.height;
+  target(4, w, h);
+  const Program* p = use(kPack, true);
+  if (!p) return false;
+  source(p, true, &c);
+  glUniform2f(at(p, "size"), (float)c.width, (float)c.height);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  packed_.resize((size_t)w * 4 * h);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, packed_.data());
+  return glGetError() == GL_NO_ERROR;
+}
+
+void Gpu::addDetail(const uint8_t* data, int w, int h) {
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, tex_[3]);
+  if (dw_ != w || dh_ != h) {
+    dw_ = w; dh_ = h;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, data);
+    for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
+    for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
+  } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, data);
+}
+
 bool Gpu::tile(std::vector<uint8_t>* out) {
   if (!pieceNew_) return false;
   pieceNew_ = false;
@@ -496,7 +535,7 @@ bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correc
   return true;
 }
 
-bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, const Look& look, bool extras) {
+bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, const Look& look, bool extras, const Enlarge* enlarge) {
   if (!attach(window)) return false;
   // Pictures arrive ahead of time with the moment they are due, so none may replace another.
   eglSwapInterval(dpy_, 1);
@@ -520,8 +559,16 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
       read(2, kTile, kTile);
     }
   }
+  bool larger = false;
+  if (extras && enlarge && ctx_ != EGL_NO_CONTEXT && pack(c)) {
+    const int w = (c.width + 3) / 4 * 4;
+    larger = (*enlarge)(packed_.data(), w, c.height, &detail_) && detail_.size() == (size_t)w * 4 * c.height;
+    if (larger) addDetail(detail_.data(), w * 2, c.height * 2);
+  }
   const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, true);
   if (!p) return false;
+  glUniform1f(at(p, "detail"), larger ? 1.f : 0.f);
+  glUniform1f(at(p, "cover"), (float)c.width / ((c.width + 3) / 4 * 4));
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, sw_, sh_);
   const Turn t = turn(0);
@@ -551,15 +598,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   w_ = f.width; h_ = f.height; depth_ = f.depth; ssx_ = f.ssx; ssy_ = f.ssy;
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_2D, tex_[3]);
-  if (f.detail) {
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    if (dw_ != w_ * 2 || dh_ != h_ * 2) {
-      dw_ = w_ * 2; dh_ = h_ * 2;
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, dw_, dh_, 0, GL_RED, GL_UNSIGNED_BYTE, f.detail);
-      for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
-      for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
-    } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dw_, dh_, GL_RED, GL_UNSIGNED_BYTE, f.detail);
-  }
+  if (f.detail) addDetail(f.detail, w_ * 2, h_ * 2);
   const float unit = 1.f / (1 << (f.depth - 8));
   pick_[0] = deep ? unit : 1.f; pick_[1] = deep ? 256 * unit : 0.f;
   planeRange_ = range(f.fullRange);
@@ -599,8 +638,8 @@ void Gpu::release() {
     if (surf_ != EGL_NO_SURFACE && ctx_ != EGL_NO_CONTEXT && vao_ && eglMakeCurrent(dpy_, surf_, surf_, ctx_)) {
       if (fence_) glDeleteSync(fence_);
       glDeleteTextures(4, tex_);
-      glDeleteTextures(4, small_);
-      glDeleteFramebuffers(4, fbo_);
+      glDeleteTextures(5, small_);
+      glDeleteFramebuffers(5, fbo_);
       glDeleteBuffers(1, &pbo_);
       glDeleteVertexArrays(1, &vao_);
       for (auto& p : prog_) if (p.id) glDeleteProgram(p.id);

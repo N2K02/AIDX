@@ -7,7 +7,7 @@ An Android video player with its **own video decoders**, written from scratch in
 | CPU | Reads up to four pictures of compressed data at the same time and rebuilds finished ones, with their rows spread over several cores |
 | Video chip | Decodes what is too heavy for the processor. AIDX still draws its pictures |
 | GPU | AI colour, haze removal, clean-up of compression damage, sharpening, high-quality scaling, deinterlacing (OpenGL ES 3), whoever decoded the picture |
-| NPU | Judges about twice a second how damaged the video is, beside the playback, and predicts the fine detail that enlarging a small video loses when it is fast enough. AIDX's own small NNAPI runtime |
+| NPU | Judges about twice a second how damaged the video is, beside the playback, and upscales videos to twice their size, by predicting the fine detail that enlarging loses, when the screen is sharper than the video and it is fast enough. This works for pictures of the processor and of the video chip, up to 1920x1088. AIDX's own small NNAPI runtime |
 
 A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause.
 
@@ -77,6 +77,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - Colour presets and help for colour-weak eyes
 - **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed
 - **Scenes**: looks through a film once, finds where place and mood change, and shows a picture and the first words of each scene
+- **Immersive sound**: on headphones the film is placed around you, surround channels beside and behind; on the phone's own speakers left and right move further apart. Voices keep their sound. How much room is added follows the recording. This is signal processing with fixed rules, not a neural network. Where Android places surround sound itself, it is left to Android
 - **Clearer voices**: puts dialogue in front of music and effects
 - **What did they say?** goes back to the start of the last line and shows it
 

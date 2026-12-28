@@ -46,6 +46,18 @@ int main() {
   judgeCpu(seen.data(), 64, 64, same);
   for (int i = 0; i < 16; i++) CHECK(std::abs(said[i] - kCleanOut[i]) <= 1 && said[i] == same[i]);
   CHECK(!Npu::open(40, 40, Npu::kJudgePicture, &why));
+  {  // The upscaler for the chip's pictures: prepares beside the playback, then gives what the network gives.
+    Upscaler u;
+    std::vector<uint8_t> d, light(kCleanIn, kCleanIn + 64 * 64), want(128 * 128);
+    CHECK(!u.run(light.data(), 64, 64, &d) && u.state() >= 1);
+    for (int i = 0; i < 500 && u.state() == 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(u.state() == 2 && u.run(light.data(), 64, 64, &d) && d.size() == 128 * 128 && u.ms() > 0);
+    auto same2 = Npu::open(64, 64, Npu::kUpscalePicture, &why);
+    CHECK(same2 && same2->run(light.data(), 64, want.data()) && d == want);
+    CHECK(!u.run(light.data(), 8, 8, &d));  // too small: refused, and stays so
+    for (int i = 0; i < 500 && u.state() == 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(u.state() == 3 && !u.run(light.data(), 8, 8, &d));
+  }
   {  // On its own thread. A flat picture needs no cleaning, and nobody waits.
     Judge j;
     CHECK(j.strength() == -1);

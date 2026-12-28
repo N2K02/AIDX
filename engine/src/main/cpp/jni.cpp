@@ -14,6 +14,7 @@ namespace {
 struct Screen {
   Gpu gpu;
   Judge judge;
+  Upscaler upscaler;
   ANativeWindow* win = nullptr;
   std::vector<uint8_t> piece;
   // Between two pictures: the last verdict in, a new piece out.
@@ -130,7 +131,7 @@ FN(jstring, screenDraw)(JNIEnv* e, jobject, jlong h, jlong frame, jobject surfac
 
 // The video chip's pictures. chipOpen returns the texture they arrive in, 0 when the GPU cannot be used.
 FN(jint, chipOpen)(JNIEnv*, jobject, jlong h) { auto& g = as<Screen>(h)->gpu; return g.open() ? (jint)g.chipTexture() : 0; }
-FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray place, jint width, jint height, jobject surface, jfloat sharpen, jfloatArray look, jlong showAt, jboolean extras) {
+FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray place, jint width, jint height, jobject surface, jfloat sharpen, jfloatArray look, jlong showAt, jboolean extras, jboolean enlarge) {
   Look k;
   e->GetFloatArrayRegion(look, 0, 19, &k.brightness);
   ChipPicture p;
@@ -140,7 +141,8 @@ FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray pla
   ANativeWindow* w = ANativeWindow_fromSurface(e, surface);
   if (!w) return str(e, "no screen surface");
   s->consult(extras && sharpen > 0);
-  const bool ok = s->gpu.draw(p, w, sharpen, k, extras);
+  const Enlarge up = [s](const uint8_t* light, int pw, int ph, std::vector<uint8_t>* detail) { return s->upscaler.run(light, pw, ph, detail); };
+  const bool ok = s->gpu.draw(p, w, sharpen, k, extras, enlarge ? &up : nullptr);
   s->keep(w);
   return ok ? nullptr : str(e, s->gpu.error());
 }
@@ -152,6 +154,13 @@ FN(void, screenJudge)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
   const Judge& j = as<Screen>(h)->judge;
   const jfloat v[3] = {j.strength(), j.ms(), j.onNpu() ? 1.f : 0.f};
   e->SetFloatArrayRegion(out, 0, 3, v);
+}
+
+// Fills out with the upscaler's state (0 idle, 1 preparing, 2 working, 3 refused) and its milliseconds per picture.
+FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
+  const auto& u = as<Screen>(h)->upscaler;
+  const jfloat v[2] = {(jfloat)u.state(), u.ms()};
+  e->SetFloatArrayRegion(out, 0, 2, v);
 }
 
 // What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care; then 1 for a P3 screen.

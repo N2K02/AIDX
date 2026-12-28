@@ -134,6 +134,8 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
     private var skipped = 0
     private val matcher = ScreenMatcher()
     private val size = IntArray(2)
+    private val upscaler = FloatArray(2)
+    private var task = NpuTask.SHARPEN
 
     private fun prepare() {
         native = AidxNative.screenCreate()
@@ -201,11 +203,38 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
     }
 
     private fun judge(g: ChipGuard, late: Boolean) {
+        val enlarged = g.enlarging
         if (!g.shown(SystemClock.elapsedRealtime(), late)) return
         val f = format ?: return
+        if (enlarged && !g.enlarging) { noUpscaling(f, "pictures ran late"); return }
         if (tuning.thermal < 3) tuning.chip.learn(f.width, f.height, f.frameRate, g.work)
         work = g.work
         EngineStats.event(SystemClock.elapsedRealtime(), if (g.work == ChipWork.LIGHT) "Brain: fewer extras, the GPU ran late" else "Brain: video chip draws directly, the GPU ran late")
+    }
+
+    private fun noUpscaling(f: Format, why: String) {
+        NpuJobs.shared.tooSlow(f.width, f.height)
+        task = NpuTask.SHARPEN
+        EngineStats.event(SystemClock.elapsedRealtime(), "NPU: no upscaling for ${f.width}x${f.height}, %s, %.0f ms".format(java.util.Locale.ROOT, why, EngineStats.upscaleMs))
+        EngineStats.upscaleMs = 0f
+    }
+
+    /** Whether the NPU should enlarge this picture: only where the screen shows more pixels than the video has. */
+    private fun enlarge(f: Format, g: ChipGuard, wanted: Boolean): Boolean {
+        val before = task
+        task = if (!wanted || Processors.npuName.isEmpty() || tuning.saveBattery || tuning.thermal >= 2) NpuTask.SHARPEN
+            else NpuJobs.shared.pick(f.width, f.height, false, EngineStats.screenWidth, EngineStats.screenHeight, task)
+        g.enlarging = task == NpuTask.DETAIL && EngineStats.upscaleMs > 0f
+        if (task != NpuTask.DETAIL) { if (before == NpuTask.DETAIL) EngineStats.upscaleMs = 0f; return false }
+        if (pictures % 12 != 0L) return true
+        AidxNative.screenUpscaler(native, upscaler)
+        if (upscaler[0] == 3f) { noUpscaling(f, "the NPU refused"); return false }
+        if (upscaler[0] == 2f && upscaler[1] > 0f) {
+            if (EngineStats.upscaleMs == 0f) EngineStats.event(SystemClock.elapsedRealtime(), "Brain: NPU upscales ${f.width}x${f.height} to twice the size")
+            EngineStats.upscaleMs = upscaler[1]
+            if (!NpuJobs.fits(upscaler[1], f.frameRate)) { noUpscaling(f, "too slow"); return false }
+        }
+        return true
     }
 
     private fun draw(due: Long): Boolean {
@@ -213,8 +242,11 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         val f = format ?: return false
         val upright = f.rotationDegrees % 180 == 0
         val full = work == ChipWork.FULL
+        val extras = full && !tuning.rest
+        val larger = guard?.let { enlarge(f, it, extras && tuning.brainOn && due > 0) } ?: false
         val note = AidxNative.chipDraw(native, name, place, if (upright) f.width else f.height, if (upright) f.height else f.width, to,
-            if (full && !tuning.rest) tuning.sharpness else 0f, tuning.look.values(tuning.compare, tuning.crop), due, full && !tuning.rest)
+            // The network already adds what sharpening would only guess.
+            if (!extras) 0f else if (EngineStats.upscaleMs > 0f) tuning.sharpness * 0.5f else tuning.sharpness, tuning.look.values(tuning.compare, tuning.crop), due, extras, larger)
         EngineStats.gpuNote = note.orEmpty()
         if (note != null) { if (++failures >= 5) fail(note); return false }
         failures = 0

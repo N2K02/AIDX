@@ -112,6 +112,7 @@ internal class PlayerUi {
     var boost by mutableIntStateOf(0)
     var audioDelay by mutableIntStateOf(0)
     var clearVoices by mutableStateOf(false)
+    var immersive by mutableStateOf(true)
     var online by mutableStateOf(emptyList<FoundSubtitle>())
     var onlineNote by mutableStateOf("")
 
@@ -152,6 +153,7 @@ internal interface PlayerActions {
     /** What is said at the beginning of a scene, when automatic subtitles know it. */
     fun sceneWords(atMs: Long): String
     fun clearVoices(on: Boolean)
+    fun immersive(on: Boolean)
     val hasSubtitleKey: Boolean
     fun subtitleKey(key: String)
     fun searchSubtitles()

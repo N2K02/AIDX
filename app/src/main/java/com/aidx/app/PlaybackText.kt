@@ -3,6 +3,7 @@ package com.aidx.app
 import com.aidx.engine.Autopilot
 import com.aidx.engine.ChipWork
 import com.aidx.engine.EnhanceStage
+import com.aidx.engine.Listening
 import com.aidx.engine.NpuTask
 
 /** Wording for the live figures shown over the video. */
@@ -13,10 +14,17 @@ internal object PlaybackText {
     /** What the network that judges compression damage said. */
     private fun judged(j: FloatArray) = if (j[0] < 0f) "" else "%s: judging the picture %.1f ms · clean-up %d %%".format(java.util.Locale.ROOT, if (j[2] > 0f) "NPU" else "Judge on the CPU", j[1], Math.round(j[0] * 100))
 
+    /** What immersive sound does right now; empty when it rests. */
+    fun sound(active: Boolean, android: Boolean, on: Listening) = when {
+        active -> "Sound: immersive on ${on.label}"
+        android -> "Sound: surround, placed by Android"
+        else -> ""
+    }
+
     fun stats(
         aidx: Boolean, decoder: String, threads: Int, workMs: Float, ease: Int, stage: EnhanceStage, npuMs: Float, reason: String,
         switches: Int, ready: Int, gpuNote: String, shown: Int, dropped: Int, damaged: Long, task: NpuTask = NpuTask.SHARPEN,
-        chip: ChipWork? = null, judge: FloatArray = floatArrayOf(-1f, 0f, 0f),
+        chip: ChipWork? = null, judge: FloatArray = floatArrayOf(-1f, 0f, 0f), upscaleMs: Float = 0f, sound: String = "",
     ): String = buildList {
         if (aidx) {
             add("AIDX engine · CPU threads $threads · %.1f ms of work per picture".format(workMs) + when (ease) { 0 -> ""; 1 -> " · less smoothing"; else -> " · side pictures left out" })
@@ -26,8 +34,10 @@ internal object PlaybackText {
         } else {
             add("AIDX engine · video chip" + if (decoder.isEmpty()) "" else " · $decoder")
             add(when (chip) { ChipWork.FULL -> "GPU: AI colour, clean-up, sharpening"; ChipWork.LIGHT -> "GPU: AI colour"; else -> "GPU: resting, the chip draws directly" } + if (gpuNote.isEmpty()) "" else " ($gpuNote)")
+            if (upscaleMs > 0f) add("NPU: upscaling to twice the size %.1f ms".format(java.util.Locale.ROOT, upscaleMs))
             if (chip != null && judged(judge).isNotEmpty()) add(judged(judge))
         }
+        if (sound.isNotEmpty()) add(sound)
         add("Shown $shown · dropped $dropped" + if (damaged > 0) " · damaged $damaged" else "")
     }.joinToString("\n")
 }

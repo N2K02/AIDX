@@ -45,7 +45,9 @@ internal object AidxNative {
 
     /** The texture that receives the video chip's pictures, or 0. All chip calls belong to one thread. */
     external fun chipOpen(screen: Long): Int
-    external fun chipDraw(screen: Long, texture: Int, place: FloatArray, width: Int, height: Int, surface: Surface, sharpen: Float, look: FloatArray, showAtNs: Long, extras: Boolean): String?
+    external fun chipDraw(screen: Long, texture: Int, place: FloatArray, width: Int, height: Int, surface: Surface, sharpen: Float, look: FloatArray, showAtNs: Long, extras: Boolean, enlarge: Boolean): String?
+    /** Fills [out] with the state of the NPU's upscaler (0 idle, 1 preparing, 2 working, 3 refused) and its milliseconds per picture. */
+    external fun screenUpscaler(screen: Long, out: FloatArray)
     external fun chipPark(screen: Long)
     /** Fills [out] with the strength of the clean-up (-1: not judged yet), the milliseconds judging took, and 1 when the NPU did it. */
     external fun screenJudge(screen: Long, out: FloatArray)

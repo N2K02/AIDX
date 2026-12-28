@@ -13,7 +13,7 @@ class PlaybackTextTest {
 
     @Test fun npuIsOnlyClaimedWhenItRan() {
         assertTrue(text(true, EnhanceStage.NPU).contains("NPU: sharpening"))
-        assertTrue(PlaybackText.stats(true, "", 2, 4f, 0, EnhanceStage.NPU, 6f, "", 3, 5, "", 10, 1, 0, com.aidx.engine.NpuTask.DETAIL).contains("NPU: adding detail 6.0 ms"))
+        assertTrue(PlaybackText.stats(true, "", 2, 4f, 0, EnhanceStage.NPU, 6f, "", 3, 5, "", 10, 1, 0, com.aidx.engine.NpuTask.DETAIL).contains("NPU: upscaling 6.0 ms"))
         assertTrue(text(true, EnhanceStage.GPU, "the phone is hot").contains("NPU: resting (the phone is hot)"))
         assertTrue(text(true).contains("Processor switches 3"))
     }
@@ -24,6 +24,9 @@ class PlaybackTextTest {
         assertTrue(t.contains("the chip draws directly"))
         assertFalse(t.contains("CPU") || t.contains("NPU"))
         val both = PlaybackText.stats(false, "c2.test", 0, 0f, 0, EnhanceStage.NONE, 0f, "", 0, 0, "", 10, 1, 0, chip = com.aidx.engine.ChipWork.FULL, judge = floatArrayOf(0.3f, 2f, 1f))
+        assertTrue(PlaybackText.stats(false, "", 0, 0f, 0, EnhanceStage.NONE, 0f, "", 0, 0, "", 1, 0, 0, chip = com.aidx.engine.ChipWork.FULL, upscaleMs = 12f).contains("NPU: upscaling to twice the size 12.0 ms"))
+        assertEquals("Sound: immersive on headphones", PlaybackText.sound(true, false, com.aidx.engine.Listening.HEADPHONES))
+        assertEquals("", PlaybackText.sound(false, false, com.aidx.engine.Listening.OTHER))
         assertTrue(both.contains("GPU: AI colour, clean-up, sharpening") && both.contains("NPU: judging the picture 2.0 ms · clean-up 30 %"))
     }
 

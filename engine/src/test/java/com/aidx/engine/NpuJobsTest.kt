@@ -12,10 +12,11 @@ class NpuJobsTest {
         val j = NpuJobs()
         assertEquals(NpuTask.DETAIL, j.at(1280, 720, 1792, 1008))
         assertEquals("a turned video counts the same", NpuTask.DETAIL, j.at(1280, 720, 1008, 1792))
-        assertEquals(NpuTask.SHARPEN, j.at(1920, 1080, 1792, 1008))
+        assertEquals("the screen shows no more than the video has", NpuTask.SHARPEN, j.at(1920, 1080, 1792, 1008))
+        assertEquals("Full HD on a sharper screen", NpuTask.DETAIL, j.at(1920, 1080, 2992, 1683))
         assertEquals("picture in picture", NpuTask.SHARPEN, j.at(1280, 720, 600, 338))
         assertEquals("not known yet", NpuTask.SHARPEN, j.at(1280, 720, 0, 0))
-        assertEquals("too large for the NPU", NpuTask.SHARPEN, j.at(1920, 1080, 3840, 2160))
+        assertEquals("too large for the NPU", NpuTask.SHARPEN, j.at(2560, 1440, 3840, 2160))
         assertEquals(NpuTask.SHARPEN, j.at(1280, 720, 1792, 1008, deep = true))
     }
 
@@ -43,5 +44,18 @@ class NpuJobsTest {
         s.newJob()
         assertEquals(EnhanceStage.NPU, s.decide(now + 40, EnhanceMode.AUTO, true, 0, 5))
         assertFalse(s.npuTook(9f, now + 50))
+    }
+
+    @Test fun upscalingLeavesTimeForTheRest() {
+        assertTrue(NpuJobs.fits(18f, 30f)); assertFalse(NpuJobs.fits(22f, 30f)); assertFalse(NpuJobs.fits(12f, 60f))
+    }
+
+    @Test fun latePicturesEndUpscalingBeforeAnythingElse() {
+        val g = ChipGuard(ChipWork.FULL).apply { enlarging = true }
+        var t = 0L; var changes = 0
+        fun play(seconds: Int, late: Boolean) = repeat(seconds * 30) { t += 33; if (g.shown(t, late && it % 3 == 0)) changes++ }
+        play(5, true); assertEquals(1, changes); assertFalse(g.enlarging); assertEquals(ChipWork.FULL, g.work)
+        play(60, false); assertEquals(ChipWork.FULL, g.work)
+        play(3, true); assertEquals(ChipWork.LIGHT, g.work)
     }
 }
