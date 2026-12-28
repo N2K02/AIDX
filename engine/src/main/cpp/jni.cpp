@@ -15,6 +15,7 @@ struct Screen {
   Gpu gpu;
   Judge judge;
   Upscaler upscaler;
+  float handing = 0;  // milliseconds to get a picture of the chip to the NPU, lately
   ANativeWindow* win = nullptr;
   std::vector<uint8_t> piece;
   // Between two pictures: the last verdict in, a new piece out.
@@ -147,6 +148,7 @@ FN(jstring, chipDraw)(JNIEnv* e, jobject, jlong h, jint texture, jfloatArray pla
     return s->upscaler.run(light, pw, pw, ph, detail->data());
   };
   const bool ok = s->gpu.draw(p, w, sharpen, k, extras, enlarge ? &up : nullptr);
+  if (enlarge) s->handing = s->handing == 0 ? s->gpu.packMs() : s->handing * .8f + s->gpu.packMs() * .2f;
   s->keep(w);
   return ok ? nullptr : str(e, s->gpu.error());
 }
@@ -161,11 +163,11 @@ FN(void, screenJudge)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
 }
 
 // Fills out with the upscaler's state (0 idle, 1 testing, 2 ready, 3 refused), its milliseconds per picture and the tests so far.
-static void report(JNIEnv* e, const Upscaler& u, jfloatArray out) {
-  const jfloat v[3] = {(jfloat)u.state(), u.ms(), (jfloat)u.tests()};
+static void report(JNIEnv* e, const Upscaler& u, float extra, jfloatArray out) {
+  const jfloat v[3] = {(jfloat)u.state(), u.ms() + extra, (jfloat)u.tests()};
   e->SetFloatArrayRegion(out, 0, 3, v);
 }
-FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<Screen>(h)->upscaler, out); }
+FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<Screen>(h)->upscaler, as<Screen>(h)->handing, out); }
 
 // What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care; then 1 for a P3 screen.
 FN(void, screenColour)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
@@ -192,7 +194,7 @@ FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArra
 FN(jstring, npuName)(JNIEnv* e, jobject) { return str(e, Npu::find()); }
 FN(jlong, npuOpen)(JNIEnv*, jobject) { return reinterpret_cast<jlong>(new NpuStage); }
 FN(void, npuClose)(JNIEnv*, jobject, jlong h) { delete as<NpuStage>(h); }
-FN(void, npuState)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<NpuStage>(h)->upscaler, out); }
+FN(void, npuState)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<NpuStage>(h)->upscaler, 0, out); }
 // Times the network with this picture, beside the playback.
 FN(void, npuTest)(JNIEnv*, jobject, jlong h, jlong frame) {
   const Frame& f = *as<Frame>(frame);

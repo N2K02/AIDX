@@ -99,6 +99,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var recents: RecentVideos
     private lateinit var view: GestureVideoView
     private lateinit var audio: AudioManager
+    private var openedAt = 0L
     private val ui = PlayerUi()
     private val policy = FallbackPolicy()
     private val ab = AbRepeat()
@@ -276,6 +277,7 @@ class PlayerActivity : ComponentActivity() {
         playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; toldNet = false; lag.reset()
         autopilot.newVideo()
         tuning.chip.newVideo()
+        openedAt = SystemClock.elapsedRealtime()
         obey(Autopilot.Orders())
         ownSubtitles = false
         preview?.close()
@@ -733,6 +735,7 @@ class PlayerActivity : ComponentActivity() {
             java.util.Locale.ROOT, f.sampleMimeType, f.width, f.height, realFps(f.frameRate), f.bitrate / 1000, decoder, shown, dropped, if (ui.aidx) EngineStats.workMs else 0f, if (ui.aidx) EngineStats.threads else 0,
             if (ui.aidx) EngineStats.ease else 0, if (ui.aidx) EngineStats.ready else 0, tuning.thermal, stalls, stalledMs, p.totalBufferedDuration, meter.speed(),
             ui.chip?.name ?: if (ui.aidx) "AIDX" else "DIRECT", EngineStats.judge[0], if (EngineStats.judge[2] > 0f) "NPU" else "CPU", EngineStats.judge[1], if (ui.aidx && EngineStats.npuTask == NpuTask.DETAIL) EngineStats.npuMs else EngineStats.upscaleMs)
+        if (p != null && lastPlay.isNotEmpty()) lastPlay += EngineStats.history().filter { it.atMs >= openedAt }.take(5).joinToString("") { " | ${(SystemClock.elapsedRealtime() - it.atMs) / 1000} s before: ${it.text}" }
         if (lastPlay.isEmpty()) return
         settings.plays = PlayBook.add(settings.plays, playId, lastPlay)
         if (p == null) lastPlay = ""

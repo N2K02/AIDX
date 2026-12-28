@@ -31,7 +31,8 @@ class PlansTest {
         val p = BatteryPlanner()
         repeat(BatteryPlanner.ENOUGH) { p.update(0, false, 300_000, 1_000_000, hour) }
         assertEquals(BatteryPlanner.Step.SAVER, p.step)
-        repeat(50) { assertFalse(p.update(200_000L + it * 1000, false, 4_000_000, 300_000, hour)) } // no flip-flopping
+        assertEquals("quality returns once there is plenty again, without flip-flopping", 1, (0 until 50).count { p.update(200_000L + it * 1000, false, 4_000_000, 300_000, hour) })
+        assertEquals(BatteryPlanner.Step.FULL, p.step)
     }
 
     @Test fun chargingRestoresQualityAndUnknownBatteriesAreLeftAlone() {

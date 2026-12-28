@@ -31,8 +31,9 @@ internal class BatteryPlanner {
         return when {
             margin < 0.8f -> change(Step.SAVER, nowMs)
             margin < 1.05f -> change(if (step == Step.FULL) Step.LEAN else Step.SAVER, nowMs)
-            margin > 1.6f && step == Step.LEAN -> change(Step.FULL, nowMs)
-            else -> false // the video chip keeps the film: switching decoders back and forth would be visible
+            // The video chip keeps the film, but its pictures get their colours, clean-up and upscaling back.
+            margin > 1.4f && step != Step.FULL -> change(Step.FULL, nowMs)
+            else -> false
         }
     }
 

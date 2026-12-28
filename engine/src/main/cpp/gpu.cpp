@@ -1,4 +1,5 @@
 #include "gpu.h"
+#include <chrono>
 #include <cstring>
 
 namespace aidx {
@@ -484,8 +485,10 @@ bool Gpu::pack(const ChipPicture& c) {
   glUniform2f(at(p, "size"), (float)c.width, (float)c.height);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   packed_.resize((size_t)w * 4 * h);
+  const auto t = std::chrono::steady_clock::now();
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, packed_.data());
+  packMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
   return glGetError() == GL_NO_ERROR;
 }
 

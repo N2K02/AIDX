@@ -129,6 +129,8 @@ The app contains FFmpeg's sound decoders only; everything else of FFmpeg is used
 
 Pull requests publish `AIDX <version>-experimental.<n>`; pushes to `main` publish the stable version, starting at 1.0. The repository needs two Actions secrets, `SIGNING_PASSPHRASE` and `N2K02_PACKAGES_TOKEN`.
 
+When pictures of the video chip run late, AIDX takes its extras away step by step and gives them back after 10 calm seconds; a try that was too early doubles that wait, up to two minutes.
+
 ## Limits
 
 - The NPU path uses NNAPI, which Android has deprecated. When it is missing or refuses the filter, the GPU does the work.

@@ -59,7 +59,16 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         val now = SystemClock.elapsedRealtime()
-        if (now >= nextLookMs) { nextLookMs = now + 400; if (real != null && format != null) route() }
+        if (now >= nextLookMs) { nextLookMs = now + 400
+            val f = format
+            if (real != null && f != null) {
+                if (guard.recover(now, state == Renderer.STATE_STARTED)) {
+                    if (tuning.thermal < 3) tuning.chip.learn(f.width, f.height, f.frameRate, guard.work)
+                    EngineStats.event(now, if (guard.work == ChipWork.FULL) "Brain: clean-up and sharpening are back" else "Brain: the GPU improves the chip's pictures again")
+                }
+                route()
+            }
+        }
         super.render(positionUs, elapsedRealtimeUs)
     }
 
@@ -81,8 +90,11 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
             }
             guard.giveUp()
         }
-        if (output !== to) { screen?.detach(); give(to) }
+        if (output !== to) { screen?.detach(forget = true); give(to) }
         EngineStats.chip = null
+        if (f == null) return
+        val why = ChipRoute.why(guard.refused, ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1), f.drmInitData != null, tuning.brainOn || tuning.look.changed, tuning.saveBattery, tuning.thermal)
+        if (why != EngineStats.gpuNote) { EngineStats.gpuNote = why; EngineStats.event(SystemClock.elapsedRealtime(), "Brain: video chip draws alone, $why") }
     }
 
     private fun give(next: Surface?) {
@@ -157,8 +169,9 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         }
     }
 
-    /** Lets go of the screen before it returns. */
-    fun detach() = wait {
+    /** Lets go of the screen before it returns. [forget]: the next picture here comes later in the video, so the last one must not be shown again. */
+    fun detach(forget: Boolean = false) = wait {
+        if (forget) filled = false
         if (target == null) return@wait
         target = null
         matcher.forget()
@@ -221,6 +234,7 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         AidxNative.screenUpscaler(native, upscaler)
         val step = gate.step(SystemClock.elapsedRealtime(), f.width, f.height, Processors.frameMs(f.frameRate), task == NpuTask.DETAIL, upscaler[0].toInt(), upscaler[1], upscaler[2].toInt())
         g.enlarging = gate.using
+        if (upscaler[0] == 1f) g.settle() // preparing the NPU keeps the phone busy for a moment, which says nothing about the GPU
         EngineStats.upscaleMs = if (gate.using) upscaler[1] else 0f
         return step.ordinal
     }

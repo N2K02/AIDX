@@ -17,6 +17,12 @@ object ChipRoute {
         heat >= 3 && level == ChipWork.FULL -> ChipWork.LIGHT
         else -> level
     }
+    /** Why the chip draws alone, for the live figures and the log. */
+    fun why(refused: Boolean, hdr: Boolean, locked: Boolean, wanted: Boolean, saving: Boolean, heat: Int) = when {
+        hdr -> "HDR video"; locked -> "protected video"; !wanted -> "the brain is off"; saving -> "saving battery"; heat >= 4 -> "the phone is very hot"
+        refused -> "the GPU refused"
+        else -> "pictures ran late, back in a moment"
+    }
     fun hdr(transfer: Int) = FileColour.transfer(transfer) != 0
 }
 
@@ -46,20 +52,29 @@ class ChipBook {
     companion object { const val SECOND_CHANCE = 20; const val MOST = 40 }
 }
 
-/** Takes work away from the GPU stage as soon as pictures reach the screen late, before anyone sees it stutter for long. */
+/**
+ * Takes work away from the GPU stage as soon as pictures reach the screen late, before anyone sees it stutter for long,
+ * and gives it back once playback was calm for a while. When that was too early, the next try waits twice as long.
+ */
 class ChipGuard(start: ChipWork) {
-    @Volatile var work = start; private set
+    // Straight to the screen is never where a video starts: from there nobody would know whether the GPU could do more.
+    @Volatile var work = if (start == ChipWork.DIRECT) ChipWork.LIGHT else start; private set
     private var since = Long.MIN_VALUE
     private var all = 0
     private var late = 0
+    private var lastTick = Long.MIN_VALUE
+    private var calmMs = 0L
+    private var waitMs = FIRST_MS
+    private var raised = false
+    @Volatile var refused = false; private set
     /** The NPU enlarges as well. That is the first thing to go when pictures run late. */
     @Volatile var enlarging = false
 
     /** After a seek, a pause or a new screen the first moments say nothing. */
-    fun settle() { since = Long.MIN_VALUE }
+    @Synchronized fun settle() { since = Long.MIN_VALUE }
 
-    /** For every picture. True when [work] changed. */
-    fun shown(nowMs: Long, wasLate: Boolean): Boolean {
+    /** For every picture. True when something was taken away. */
+    @Synchronized fun shown(nowMs: Long, wasLate: Boolean): Boolean {
         if (since == Long.MIN_VALUE || nowMs - since > 4 * WINDOW_MS) { since = nowMs + SETTLE_MS; all = 0; late = 0; return false }
         if (nowMs < since) return false
         all++; if (wasLate) late++
@@ -67,13 +82,29 @@ class ChipGuard(start: ChipWork) {
         val bad = all >= ENOUGH && late > all * SHARE
         since = nowMs; all = 0; late = 0
         if (!bad || work == ChipWork.DIRECT) return false
-        if (enlarging) { enlarging = false; since = Long.MIN_VALUE; return true }
-        work = ChipWork.entries[work.ordinal + 1]
         since = Long.MIN_VALUE
+        if (enlarging) { enlarging = false; return true }
+        waitMs = if (raised && calmMs < PROVEN_MS) (waitMs * 2).coerceAtMost(LONGEST_MS) else FIRST_MS
+        raised = false; calmMs = 0
+        work = ChipWork.entries[work.ordinal + 1]
         return true
     }
-    /** The GPU refused altogether. */
-    fun giveUp() { work = ChipWork.DIRECT }
 
-    private companion object { const val SETTLE_MS = 1_500L; const val WINDOW_MS = 2_000L; const val ENOUGH = 20; const val SHARE = 0.1f }
+    /** Now and then during playback, also while the chip draws alone. True when one step of work came back. */
+    @Synchronized fun recover(nowMs: Long, playing: Boolean): Boolean {
+        if (playing && lastTick != Long.MIN_VALUE) calmMs += (nowMs - lastTick).coerceIn(0, 1_000)
+        lastTick = nowMs
+        if (refused || work == ChipWork.FULL || calmMs < waitMs) return false
+        work = ChipWork.entries[work.ordinal - 1]
+        raised = true; calmMs = 0; since = Long.MIN_VALUE
+        return true
+    }
+
+    /** The GPU refused altogether. */
+    @Synchronized fun giveUp() { refused = true; work = ChipWork.DIRECT }
+
+    private companion object {
+        const val SETTLE_MS = 1_500L; const val WINDOW_MS = 2_000L; const val ENOUGH = 20; const val SHARE = 0.1f
+        const val FIRST_MS = 10_000L; const val LONGEST_MS = 120_000L; const val PROVEN_MS = 30_000L
+    }
 }

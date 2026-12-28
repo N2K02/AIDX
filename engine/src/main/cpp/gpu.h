@@ -46,6 +46,7 @@ class Gpu {
   float clean = 0;
   // A piece of the brightness in the video's own pixels, kTile square, when a new one is there.
   bool tile(std::vector<uint8_t>* out);
+  float packMs() const { return packMs_; }  // to hand one picture of the chip to the network
   // Tests feed the chip's path from an ordinary texture.
   bool plainTexture = false;
   bool wideTest = false;
@@ -92,6 +93,7 @@ class Gpu {
   float pick_[2] = {1, 0};
   float matrix_[4] = {};
   bool direct_ = false, wide_ = false;
+  float packMs_ = 0;
   std::string err_;
 };
 

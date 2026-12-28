@@ -38,6 +38,36 @@ class ChipTest {
         assertEquals(0, play(g, 70, 20, 1))
     }
 
+    @Test fun extrasComeBackByThemselves() {
+        val g = ChipGuard(ChipWork.FULL)
+        /** Seconds until everything is back; the chip shows its pictures alone meanwhile, so nobody reports them. */
+        fun back(from: Int): Int { for (t in 0..4000) if (g.recover(from * 1000L + t * 400L, true) && g.work == ChipWork.FULL) return t * 400 / 1000; return -1 }
+        play(g, 0, 12, 2); assertEquals(ChipWork.DIRECT, g.work)
+        assertTrue("within half a minute", back(12) in 15..25)
+        play(g, 40, 5, 0)
+        // Too early: every failed try doubles the wait, up to two minutes.
+        play(g, 45, 4, 2); assertEquals(ChipWork.LIGHT, g.work)
+        assertTrue(back(50) in 15..25)
+        play(g, 80, 4, 2); assertTrue(back(90) in 35..45)
+        repeat(6) { k -> play(g, 200 + k * 300, 4, 2); assertTrue(back(210 + k * 300) in 1..122) }
+        // A long good time makes it forget.
+        for (t in 0..100) g.recover(3_000_000L + t * 400, true)
+        play(g, 3100, 4, 2); assertTrue(back(3110) in 5..12)
+    }
+
+    @Test fun saysWhyTheChipDrawsAlone() {
+        assertEquals("saving battery", ChipRoute.why(false, false, false, true, true, 0)); assertEquals("HDR video", ChipRoute.why(false, true, false, true, false, 0))
+        assertTrue(ChipRoute.why(false, false, false, true, false, 0).startsWith("pictures ran late")); assertEquals("the GPU refused", ChipRoute.why(true, false, false, true, false, 0))
+    }
+
+    @Test fun nothingComesBackWhilePausedOrWithoutAGpu() {
+        val g = ChipGuard(ChipWork.LIGHT)
+        for (t in 0..1000) assertFalse(g.recover(t * 400L, false))
+        g.giveUp(); for (t in 1000..3000) assertFalse(g.recover(t * 400L, true))
+        assertEquals(ChipWork.DIRECT, g.work)
+        assertEquals("an old bad memory is no life sentence", ChipWork.LIGHT, ChipGuard(ChipWork.DIRECT).work)
+    }
+
     @Test fun startsAndPausesAreNotHeldAgainstTheGpu() {
         val g = ChipGuard(ChipWork.FULL)
         assertEquals("the first moments", 0, play(g, 0, 1, 1))
