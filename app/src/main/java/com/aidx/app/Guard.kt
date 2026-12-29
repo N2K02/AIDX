@@ -23,7 +23,7 @@ internal object PinRules {
     private fun bytes(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
 
-/** Keeps settings, network, private folder and deleting behind a PIN until AIDX is left. */
+/** Keeps settings, network, private folder and deleting behind a PIN. Going back to the lists locks them again. */
 internal class Guard(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aidx_guard", Context.MODE_PRIVATE)
     val on: Boolean get() = prefs.contains("pin")
@@ -38,6 +38,7 @@ internal class Guard(context: Context) {
         return ok
     }
     fun set(pin: String) { require(PinRules.valid(pin)); prefs.edit().clear().putString("pin", PinRules.seal(pin)).apply(); opened = true }
+    fun close() { opened = false }
     fun clear() = prefs.edit().clear().apply()
     /** A minute away is short enough to pick a file and too short to hand the phone over unlocked. */
     fun left() { leftAt = System.nanoTime() }

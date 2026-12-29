@@ -31,6 +31,16 @@ class WishesTest {
     @Test fun volumeGoesOnIntoTheBoost() {
         assertEquals(1f, GestureRules.level(.9f, -500f, 1000), 0f); assertEquals(1.6f, GestureRules.level(.9f, -490f, 1000, 2f), .01f); assertEquals(2f, GestureRules.level(.9f, -5000f, 1000, 2f), 0f)
     }
+    @Test fun goingLouderTakesASecondSwipe() {
+        assertEquals(1f, GestureRules.loudest(.9f, true), 0f); assertEquals(2f, GestureRules.loudest(1f, true), 0f); assertEquals(2f, GestureRules.loudest(1.4f, true), 0f); assertEquals(1f, GestureRules.loudest(1f, false), 0f)
+    }
+    @Test fun onlyTheOwnerClearsTheMusicBar() {
+        class O : NowPlaying.Owner { override fun toggle() {}; override fun next() {}; override fun end() {}; override fun open() {} }
+        val old = O(); val new = O()
+        NowPlaying.show(old, "a", true); NowPlaying.show(new, "b", false); NowPlaying.hide(old)
+        assertTrue(NowPlaying.owner === new); assertEquals("b", NowPlaying.title); assertFalse(NowPlaying.playing)
+        NowPlaying.hide(new); assertNull(NowPlaying.owner)
+    }
     @Test fun pinIsStoredSafely() {
         for (bad in listOf("", "123", "123456789", "12a4", "١٢٣٤")) assertFalse(bad, PinRules.valid(bad)); assertTrue(PinRules.valid("0420"))
         val a = PinRules.seal("0420")
@@ -101,6 +111,9 @@ class SubtitleLettersTest {
     @Test fun theFileBesideTheVideo() {
         val files = listOf("Film.en.srt", "Film.fr.srt", "Film.srt", "Film 2.srt", "Film.nfo", "Film.xml", "Other.srt")
         assertEquals("Film.fr.srt", SubtitleLetters.match("Film.mkv", files, listOf("fr", "en"))); assertEquals("Film.srt", SubtitleLetters.match("film.MKV", files, listOf("de")))
-        assertEquals("Film.eng.ass", SubtitleLetters.match("Film.mkv", listOf("Film.ger.ass", "Film.eng.ass"), listOf("en"))); assertNull(SubtitleLetters.match("Film 3.mkv", files, listOf("en")))
+        assertEquals("Film.eng.ass", SubtitleLetters.match("Film.mkv", listOf("Film.ger.ass", "Film.eng.ass"), listOf("en")))
+        assertNull("the second film is another film", SubtitleLetters.match("Film.mkv", listOf("Film-2.srt", "Film_S01E02.srt", "Film.Returns.srt"), listOf("en")))
+        for (f in listOf("Film.pt-BR.srt", "Film_sdh.srt", "Film.forced.ass", "Film.ger.srt")) assertEquals(f, SubtitleLetters.match("Film.mkv", listOf(f), listOf("en")))
+        assertNull(SubtitleLetters.match("Film 3.mkv", files, listOf("en")))
     }
 }

@@ -193,4 +193,18 @@ class UiContractTest {
         assertTrue(m.contains("controller.isTrusted") && m.contains("ConnectionResult.reject()"))
         assertTrue(src("app/src/main/AndroidManifest.xml").let { it.contains("com.google.android.gms.car.application") && it.contains("MEDIA_PLAY_FROM_SEARCH") })
     }
+
+    @Test fun thePinOpensOneThingAtATime() {
+        assertTrue("the icon's link entry asks as well", main.contains("page = Screen.HOME; guarded { wantsLink.value = true }"))
+        assertTrue(main.contains("if (page == Screen.HOME) guard.close() }") && main.contains("then(); if (page == Screen.HOME) guard.close()"))
+        assertFalse(main.substringAfter("private fun shortcut(").substringBefore("private fun playSpoken(").contains("wantsLink"))
+    }
+
+    @Test fun musicGoesOnAsItWasMade() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.contains("tuning.room.wanted = settings.immersive && !ui.music") && player.contains("tuning.voices.strength = if (ui.music) 0f"))
+        assertEquals("no small picture window for sound", 2, player.split("PipRules.autoEnter(settings.pip && !heard").size - 1)
+        assertTrue(player.substringAfter("private fun leave()").substringBefore("override fun finish()").contains("if (!heard || hidden ||"))
+        assertTrue("forgotten videos leave the widget too", src("app/src/main/java/com/aidx/app/RecentVideos.kt").split("ContinueWidget.refresh(app)").size == 3)
+    }
 }

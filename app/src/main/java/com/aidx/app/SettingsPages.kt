@@ -85,7 +85,7 @@ internal fun ControlsPage(settings: AppSettings) {
     var skip by remember { mutableFloatStateOf(settings.skipSeconds) }
     var hide by remember { mutableFloatStateOf(settings.hideSeconds) }
     Toggle("Swipe sideways", "Moves through the video", seek) { seek = it; settings.swipeSeek = it }
-    Toggle("Swipe on the right", "Changes the volume, above 100 % as well", volume) { volume = it; settings.swipeVolume = it }
+    Toggle("Swipe on the right", "Changes the volume. A second swipe at full volume makes it louder still", volume) { volume = it; settings.swipeVolume = it }
     Toggle("Swipe on the left", "Changes the brightness", light) { light = it; settings.swipeBrightness = it }
     Toggle("Remember the brightness", "", keep) { keep = it; settings.keepBrightness = it; if (!it) settings.brightness = -1f }
     Toggle("Double-tap the sides", "Skips. Without it, a double tap plays or pauses everywhere", tap) { tap = it; settings.tapSkip = it }
@@ -166,7 +166,7 @@ internal fun LibraryPage(settings: AppSettings, recent: List<RecentVideo>, reloa
     }
     if (clearing) AlertDialog(
         onDismissRequest = { clearing = false }, title = { Text("Clear the history?") }, text = { Text("AIDX forgets which videos were played and where they stopped. The videos stay.") },
-        confirmButton = { TextButton(onClick = { clearing = false; recents.clear(); Marks(context).clearWatched(); ContinueWidget.refresh(context); reload() }) { Text("Clear") } },
+        confirmButton = { TextButton(onClick = { clearing = false; recents.clear(); Marks(context).clearWatched(); reload() }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } },
     )
 }
@@ -177,7 +177,7 @@ internal fun ParentalPage() {
     val guard = remember(context) { Guard(context) }
     var on by remember { mutableStateOf(guard.on) }
     var setting by remember { mutableStateOf(false) }
-    Text("A PIN protects the settings, links and network folders, the private folder, and renaming or deleting videos. AIDX asks once and locks again a minute after you leave it.", Modifier.padding(horizontal = 16.dp))
+    Text("A PIN protects the settings, links and network folders, the private folder, and renaming or deleting videos. AIDX asks once and locks again when you are done.", Modifier.padding(horizontal = 16.dp))
     if (!on) Button(onClick = { setting = true }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Set a PIN") }
     else Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { setting = true }) { Text("Change PIN") }
@@ -242,7 +242,7 @@ internal fun RemotePage(settings: AppSettings) {
     var paired by remember { mutableIntStateOf(0) }
     fun start() { on = true; settings.remote = true; Remote.refresh(context) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) start() }
-    LaunchedEffect(on) { while (on) { code = Remote.code; paired = Remote.paired; delay(1000) } }
+    LaunchedEffect(on) { while (on) { Remote.refresh(context); code = Remote.code; paired = Remote.paired; delay(2000) } }
     Toggle("Remote control", "Choose and control videos from the browser of a computer, tablet or another phone on the same Wi-Fi", on) {
         if (!it) { on = false; Remote.off(context) } else if (LocalNetwork.needed(context)) ask.launch(LocalNetwork.PERMISSION) else start()
     }
@@ -258,7 +258,7 @@ internal fun RemotePage(settings: AppSettings) {
             if (paired > 0) Text(if (paired == 1) "1 browser connected" else "$paired browsers connected")
         }
     }
-    Text("Works while AIDX is open or plays. The connection is not encrypted, so use it only in a Wi-Fi you trust. Switching it off disconnects every browser.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("AIDX has to be on the screen to choose a video; one that plays can be controlled in the background too. The connection is not encrypted, so use it only in a Wi-Fi you trust. Switching it off disconnects every browser.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

@@ -194,7 +194,7 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
+        onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else leave() }
         brain.load(settings.brain)
         tuning.costs.load(settings.costs)
         experience.load(settings.experience)
@@ -229,7 +229,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == ACTION_RETURN && player != null) return
+        if (intent.action == ACTION_RETURN && (player != null || intent.data == null)) return // without a player, onStart makes one
         setIntent(intent)
         endCast()
         stop()
@@ -265,6 +265,30 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
+    // ---- Music goes on behind the lists
+    private val heard: Boolean get() = ui.music || ui.soundOnly
+    /** The lists were brought in front of this screen, so closing it has to lead back to them. */
+    private var listsOpened = false
+    private val owner: NowPlaying.Owner = object : NowPlaying.Owner {
+        override fun toggle() = actions.playPause()
+        override fun next() = actions.next()
+        override fun end() = this@PlayerActivity.finish()
+        override fun open() = startActivity(Intent(this@PlayerActivity, PlayerActivity::class.java).setAction(ACTION_RETURN))
+    }
+
+    private fun leave() {
+        if (!heard || hidden || player?.isPlaying != true || cast?.active == true) { finish(); return }
+        listsOpened = true
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
+    }
+
+    override fun finish() {
+        // Coming back from the lists has closed them; without this the user would land outside AIDX.
+        if (listsOpened && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startActivity(Intent(this, MainActivity::class.java))
+        listsOpened = false
+        super.finish()
+    }
+
     private fun sharedFile(intent: Intent): Uri? = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
 
     private fun adaptive() = queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER }
@@ -298,11 +322,17 @@ class PlayerActivity : ComponentActivity() {
         ui.audioDelay = marks.soundDelay(v.uri); tuning.audioDelayMs = ui.audioDelay
         ui.artwork = null
         ui.music = MusicFiles.isMusic(v.uri)
+        // Music plays as it was made: no room, no voice lift, no speed left over from a film.
+        tuning.room.wanted = settings.immersive && !ui.music
+        if (settings.keepSpeed) { ui.speed = if (ui.music) 1f else settings.speed; player?.setPlaybackSpeed(ui.speed) }
+        stayAwake()
+        if (NowPlaying.owner === owner) NowPlaying.title = v.title
         turnedByHand = false
         findSubtitle(v)
     }
 
     /** A subtitle file with the video's name comes on by itself; subtitles inside the video, and those already added, go first. */
+    private fun stayAwake() { if (heard) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     private fun findSubtitle(v: RecentVideo) {
         if (!settings.findSubtitles || hidden || ui.music || v.uri in subtitles || online.saved(v.uri) != null) return
         lifecycleScope.launch {
@@ -327,6 +357,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        NowPlaying.hide(owner)
         Remote.player = remote
         Remote.hold(this, this)
         val p = player
@@ -337,6 +368,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
+        Remote.hidden(this)
         settings.brain = brain.save()
         settings.costs = tuning.costs.save()
         settings.experience = experience.save()
@@ -345,7 +377,7 @@ class PlayerActivity : ComponentActivity() {
         report()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
-        if (p != null && (settings.background || ui.soundOnly || ui.music) && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
+        if (p != null && (settings.background || ui.soundOnly || ui.music) && p.isPlaying && !isFinishing) { showVideo(p, false); if (heard && !hidden) NowPlaying.show(owner, ui.title, true) } else { stop(); speech?.stop(); speech = null }
         if (player == null) Remote.release(this)
         if (remember) ContinueWidget.refresh(this)
         super.onStop()
@@ -479,7 +511,7 @@ class PlayerActivity : ComponentActivity() {
                 if (queue.getOrNull(index)?.uri == v.uri && picture != null) ui.artwork = picture
             }
         }
-        override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; updatePip() }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; if (NowPlaying.owner === owner) NowPlaying.playing = isPlaying; updatePip() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             ui.buffering = playbackState == Player.STATE_BUFFERING
             val now = SystemClock.elapsedRealtime()
@@ -551,6 +583,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun stop() {
         val p = player ?: return
+        NowPlaying.hide(owner)
         stopTrying()
         positionMs = p.currentPosition
         playWhenReady = p.playWhenReady
@@ -650,7 +683,7 @@ class PlayerActivity : ComponentActivity() {
     // ---- Openings, scenes and what to offer right now
     private fun offer(p: ExoPlayer, at: Long) {
         val skip = IntroBook.skipTo(intro, at)
-        val next = queue.getOrNull(index + 1)
+        val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && it != index }?.let(queue::getOrNull) // shuffled lists have another next one
         ui.offer = when {
             SystemClock.elapsedRealtime() < fromStartUntilMs -> Offer(START_OVER, 0)
             skip != null -> Offer("Skip intro", skip)
@@ -757,7 +790,7 @@ class PlayerActivity : ComponentActivity() {
         seen(at, p.duration)
         explore(p, at)
         tuning.voices.automatic = ui.brainOn && !tuning.saveBattery
-        tuning.voices.strength = if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
+        tuning.voices.strength = if (ui.music) 0f else if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
         steer(p, now, shown.toLong(), dropped.toLong())
         fly(p, now, shown.toLong(), dropped.toLong())
         ambient?.update(ui.brainOn && ui.aspect == Aspect.FIT && p.isPlaying && !ui.pip && battery.step == BatteryPlanner.Step.FULL && tuning.thermal < 3, p.videoSize)
@@ -1007,7 +1040,7 @@ class PlayerActivity : ComponentActivity() {
         val area = Rect()
         if (view.videoSurfaceView?.getGlobalVisibleRect(area) == true) b.setSourceRectHint(area)
         if (Build.VERSION.SDK_INT >= 31) {
-            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip, player?.isPlaying == true, ui.locked) && cast?.active != true)
+            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip && !heard, player?.isPlaying == true, ui.locked) && cast?.active != true)
             b.setSeamlessResizeEnabled(true)
         }
         return b.build()
@@ -1017,7 +1050,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && PipRules.autoEnter(settings.pip, player?.isPlaying == true, ui.locked)) enterPip()
+        if (Build.VERSION.SDK_INT < 31 && PipRules.autoEnter(settings.pip && !heard, player?.isPlaying == true, ui.locked)) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -1050,11 +1083,12 @@ class PlayerActivity : ComponentActivity() {
             player?.setPlaybackSpeed(if (on) settings.holdSpeed else ui.speed)
             if (on) hint("${settings.holdSpeed}× speed".replace(".0", ""), keep = true) else hint("")
         }
+        private var loudest = 1f
         override fun dragStart(kind: DragKind) {
             when (kind) {
                 DragKind.SEEK -> { from = player?.currentPosition ?: 0; target = from }
                 DragKind.BRIGHTNESS -> level = window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
-                DragKind.VOLUME -> level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + ui.boost / 100f
+                DragKind.VOLUME -> { level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + ui.boost / 100f; loudest = GestureRules.loudest(level, ui.canBoost) }
             }
         }
         override fun drag(kind: DragKind, dx: Float, dy: Float) {
@@ -1064,7 +1098,7 @@ class PlayerActivity : ComponentActivity() {
                 actions.scrub(target)
                 return
             }
-            val v = GestureRules.level(level, dy, view.height, if (kind == DragKind.VOLUME && ui.canBoost) 2f else 1f)
+            val v = GestureRules.level(level, dy, view.height, if (kind == DragKind.VOLUME) loudest else 1f)
             ui.level = kind to v
             if (kind == DragKind.BRIGHTNESS) window.attributes = window.attributes.apply { screenBrightness = v.coerceAtLeast(0.01f) }
             else volume(v)
@@ -1092,7 +1126,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val actions = object : PlayerActions {
         private val shown: Player? get() = view.player
-        override fun close() = finish()
+        override fun close() = leave()
         override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_IDLE) { reconnect.worked(); clock.removeCallbacks(retry); it.prepare(); it.play() } else if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
         override fun skip(forward: Boolean) {
             shown?.let { if (forward) it.seekForward() else it.seekBack() }
@@ -1110,6 +1144,7 @@ class PlayerActivity : ComponentActivity() {
         override fun enterPip() = this@PlayerActivity.enterPip()
         override fun soundOnly(on: Boolean) {
             ui.soundOnly = on
+            stayAwake(); updatePip()
             val p = player ?: return
             showVideo(p, !on)
             if (on) { listener.onMediaMetadataChanged(p.mediaMetadata); runCatching { startService(Intent(this@PlayerActivity, PlaybackService::class.java)) } }
@@ -1142,7 +1177,7 @@ class PlayerActivity : ComponentActivity() {
         override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.label == REPAIR) { fadedUntilMs = -1L; look(ui.look.copy(automatic = true)) } else if (o.label == START_OVER) { fromStartUntilMs = 0L; seek(0) } else if (o.seekTo != null) seek(o.seekTo) else next() }
         override fun scenes() { ui.panel = Panel.SCENES; if (ui.scenes.isEmpty()) findScenes() }
         override fun sceneWords(atMs: Long): String = speech?.track?.all().orEmpty().firstOrNull { it.startMs in atMs..atMs + 60_000 }?.text.orEmpty()
-        override fun immersive(on: Boolean) { ui.immersive = on; settings.immersive = on; tuning.room.wanted = on }
+        override fun immersive(on: Boolean) { ui.immersive = on; settings.immersive = on; tuning.room.wanted = on && !ui.music }
         override fun clearVoices(on: Boolean) { ui.clearVoices = on; settings.clearVoices = on; tuning.voices.strength = if (on) 1f else 0f }
         override fun subtitleKey(key: String) { online.key = key; ui.onlineNote = "" }
         override val hasSubtitleKey get() = online.key.isNotEmpty()
@@ -1196,7 +1231,7 @@ class PlayerActivity : ComponentActivity() {
             if (part == Autopilot.Part.SOUND) tuning.leveller.strength = 0f
             ui.decisions = autopilot.notes()
         }
-        override fun speed(value: Float) { cancelFinish(); ui.speed = value; if (settings.keepSpeed) settings.speed = value; player?.setPlaybackSpeed(value) }
+        override fun speed(value: Float) { cancelFinish(); ui.speed = value; if (settings.keepSpeed && !ui.music) settings.speed = value; player?.setPlaybackSpeed(value) }
         override fun repeatOne(on: Boolean) { ui.repeatOne = on; if (on) ui.repeatAll = false; player?.repeatMode = repeats() }
         override fun pressAb() { player?.let { ab.press(it.currentPosition) }; ui.abLabel = ab.label }
         override fun sleep(minutes: Int) {

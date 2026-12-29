@@ -198,7 +198,9 @@ internal object VideoSharing {
     }
     /** Several at once. Addresses at home stay out: they mean nothing to others. */
     fun share(context: Context, list: List<RecentVideo>) {
-        val files = list.filter { it.uri.startsWith("content:") }.map { Uri.parse(it.uri) }
+        val all = list.filter { it.uri.startsWith("content:") }.map { Uri.parse(it.uri) }
+        val files = all.take(MOST)
+        if (all.size > MOST) Toast.makeText(context, "Android passes on $MOST at once. The first $MOST are shared.", Toast.LENGTH_LONG).show()
         val links = list.filter { it.uri.startsWith("http", true) }.joinToString("\n") { it.uri }
         if (files.isEmpty() && links.isEmpty()) return
         val send = if (files.isEmpty()) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, links)
@@ -212,6 +214,7 @@ internal object VideoSharing {
         go(context, Intent.createChooser(view, "Open with").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(context, PlayerActivity::class.java))))
     }
     private fun type(context: Context, v: RecentVideo) = (if (v.uri.startsWith("content:")) runCatching { context.contentResolver.getType(Uri.parse(v.uri)) }.getOrNull() else VideoFiles.mime(StreamLink.title(v.uri))) ?: "video/*"
+    private const val MOST = 200
     private fun go(context: Context, i: Intent) {
         try { context.startActivity(i) }
         catch (e: ActivityNotFoundException) { Toast.makeText(context, "No app for this was found.", Toast.LENGTH_LONG).show() }

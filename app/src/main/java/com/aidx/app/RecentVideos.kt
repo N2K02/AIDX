@@ -31,13 +31,15 @@ internal object RecentCodec {
 }
 
 internal class RecentVideos(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences("aidx_recent", Context.MODE_PRIVATE)
 
     fun load(): List<RecentVideo> = RecentCodec.decode(prefs.getString("list", "").orEmpty())
     fun find(uri: String): RecentVideo? = load().firstOrNull { it.uri == uri }
     fun save(video: RecentVideo) = store(RecentCodec.touch(load(), video))
     fun rename(uri: String, title: String) = store(load().map { if (it.uri == uri) it.copy(title = title) else it })
-    fun clear() = store(emptyList())
-    fun remove(uri: String) = store(load().filter { it.uri != uri })
+    // The widget on the home screen must forget them too.
+    fun clear() { store(emptyList()); ContinueWidget.refresh(app) }
+    fun remove(uri: String) { store(load().filter { it.uri != uri }); ContinueWidget.refresh(app) }
     private fun store(list: List<RecentVideo>) = prefs.edit().putString("list", RecentCodec.encode(list)).apply()
 }

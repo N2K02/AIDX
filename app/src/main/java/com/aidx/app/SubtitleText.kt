@@ -16,6 +16,10 @@ internal object SubtitleLetters {
     val choices = listOf("" to "Automatic", "windows-1252" to "Western", "windows-1250" to "Central European", "windows-1251" to "Cyrillic", "windows-1253" to "Greek", "windows-1254" to "Turkish",
         "windows-1255" to "Hebrew", "windows-1256" to "Arabic", "windows-1257" to "Baltic", "windows-1258" to "Vietnamese", "GB18030" to "Chinese", "Big5" to "Chinese (traditional)", "Shift_JIS" to "Japanese", "EUC-KR" to "Korean", "TIS-620" to "Thai")
 
+    /** What may stand behind the video's name: languages and kinds of subtitles. */
+    private val known: Set<String> by lazy { java.util.Locale.getISOLanguages().flatMap { l -> listOf(l, runCatching { java.util.Locale.forLanguageTag(l).isO3Language }.getOrDefault(l)) }.toSet() +
+        setOf("ger", "fre", "dut", "chi", "cze", "gre", "per", "rum", "slo", "english", "french", "german", "spanish", "italian", "portuguese", "forced", "sdh", "cc", "full", "sub", "subs", "subtitle", "subtitles") }
+
     private fun guess(language: String) = when (language) {
         "ru", "uk", "bg", "sr", "mk", "be" -> "windows-1251"
         "pl", "cs", "sk", "hu", "sl", "hr", "ro", "bs" -> "windows-1250"
@@ -44,6 +48,8 @@ internal object SubtitleLetters {
             val rest = when { name == stem -> ""; name.startsWith("$stem.") || name.startsWith("${stem}_") || name.startsWith("$stem-") -> name.substring(stem.length + 1); else -> return@mapNotNull null }
             val spoken = rest.split('.', '-', '_', ' ').firstOrNull().orEmpty()
             val place = languages.indexOfFirst { it == spoken || (spoken.length == 3 && runCatching { java.util.Locale.forLanguageTag(it).isO3Language }.getOrNull() == spoken) }
+            // "Film-2.srt" belongs to the second film, not to "Film.mkv".
+            if (rest.isNotEmpty() && place < 0 && spoken !in known) return@mapNotNull null
             f to if (rest.isEmpty()) 50 else if (place >= 0) place else 100
         }.minByOrNull { it.second }?.first
     }

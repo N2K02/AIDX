@@ -28,7 +28,7 @@ internal object MusicShelves {
         id == ALBUMS -> songs.map { it.album }.distinct().sortedBy { it.lowercase() }.map { Shelf("album:$it", it) }
         id.startsWith("album:") -> songs.filter { it.album == id.substring(6) }.sortedWith(compareBy({ it.number }, { it.title.lowercase() })).map { Shelf("$id|${it.uri}", it.title, it) }
         id == LISTS -> lists.keys.sorted().map { Shelf("list:$it", it) }
-        id.startsWith("list:") -> lists[id.substring(5)]?.mapNotNull { u -> songs.firstOrNull { it.uri == u } }?.map { Shelf("$id|${it.uri}", it.title, it) }
+        id.startsWith("list:") -> lists[id.substring(5)]?.let { l -> val by = songs.associateBy { it.uri }; l.mapNotNull(by::get) }?.map { Shelf("$id|${it.uri}", it.title, it) }
         else -> null
     }?.take(1000)
 
@@ -51,7 +51,7 @@ class MusicService : MediaLibraryService() {
     /** Music changes rarely; a minute is short enough. */
     private fun songs(): List<Song> {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (loaded.first == 0L || now - loaded.first > 60_000) loaded = now to runCatching { MusicLibrary(this).load() }.getOrDefault(emptyList())
+        if (loaded.second.isEmpty() || now - loaded.first > 60_000) loaded = now to runCatching { MusicLibrary(this).load() }.getOrDefault(emptyList())
         return loaded.second
     }
     private fun lists(): Map<String, List<String>> = Playlists(this).let { p -> p.names().associateWith { n -> p.items(n).map { it.uri } } }.filterValues { l -> l.any { it.startsWith("content://media/external/audio") } }
@@ -94,6 +94,15 @@ class MusicService : MediaLibraryService() {
             val q = MusicShelves.queue(mediaId, songs(), lists())
             if (q == null) LibraryResult.ofError(androidx.media3.session.SessionError.ERROR_BAD_VALUE) else LibraryResult.ofItem(song(q.first[q.second], mediaId), null)
         }
+
+        override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> = work.submit<LibraryResult<Void>> {
+            session.notifySearchResultChanged(browser, query, MusicShelves.search(query, songs()).size.coerceAtMost(200), params)
+            LibraryResult.ofVoid(params)
+        }
+        override fun onGetSearchResult(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+            work.submit<LibraryResult<ImmutableList<MediaItem>>> {
+                LibraryResult.ofItemList(MusicShelves.search(query, songs()).take(200).drop((page.toLong() * pageSize).coerceAtMost(200).toInt()).take(pageSize).map { song(it, "${MusicShelves.SONGS}|${it.uri}") }, params)
+            }
 
         override fun onSetMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
             work.submit<MediaSession.MediaItemsWithStartPosition> {

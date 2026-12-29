@@ -15,7 +15,7 @@ label{display:block;color:var(--dim);margin-top:12px}ul{list-style:none;margin:1
 </style></head><body><main>
 <section class="card" id="pair" hidden><h1>Connect to AIDX</h1><p>Type the code shown on the phone under Settings, Remote control.</p>
 <form id="form"><label for="code">Code</label><input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="6"><p id="wrong" role="alert"></p><button class="main">Connect</button></form></section>
-<section class="card" id="now" hidden><h1 id="title">Nothing is playing</h1><p id="note"></p><div id="player">
+<section class="card" id="now" hidden><h1 id="title">Nothing is playing</h1><p id="note"></p><p id="fail" role="alert"></p><div id="player">
 <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><div class="times"><span id="at"></span><span id="length"></span></div>
 <div class="row"><button data-do="previous" aria-label="Previous video">⏮</button><button data-do="back" aria-label="Back">↺</button><button class="main" data-do="toggle" id="toggle">Play</button><button data-do="forward" aria-label="Forward">↻</button><button data-do="next" aria-label="Next video">⏭</button></div>
 <label for="volume">Volume</label><input type="range" id="volume" min="0" max="100"><label for="audio" id="audioLabel">Sound</label><div class="row" id="audio"></div><label id="textLabel">Subtitles</label><div class="row" id="text"></div>
@@ -26,7 +26,7 @@ const $=id=>document.getElementById(id);let token='',videos=[],dragging=false;tr
 const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,'0');return(s>=3600?Math.floor(s/3600)+':':'')+p(Math.floor(s/60)%60)+':'+p(s%60)};
 const call=(path,body)=>fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-AIDX':token||'none'},body});
 const show=paired=>{$('pair').hidden=paired;$('now').hidden=!paired;$('library').hidden=!paired};
-const act=async(what,value='')=>{await call('/do',new URLSearchParams({what,value}).toString());setTimeout(state,250)};
+const act=async(what,value='')=>{try{const r=await call('/do',new URLSearchParams({what,value}).toString());$('fail').textContent=r.status==409?(what=='open'?'The phone cannot open it now. AIDX has to be on its screen.':'That is not possible right now.'):''}catch(e){}setTimeout(state,250)};
 function chips(box,label,tracks,what){label.hidden=box.hidden=tracks.length<(what=='text'?1:2);const key=JSON.stringify(tracks);if(box.dataset.key==key)return;box.dataset.key=key;box.replaceChildren();
  (what=='text'?[{label:'Off',on:!tracks.some(t=>t.on),i:-1}]:[]).concat(tracks.map((t,i)=>({...t,i}))).forEach(t=>{const b=document.createElement('button');b.textContent=t.label;if(t.on)b.className='main';b.setAttribute('aria-pressed',!!t.on);b.onclick=()=>act(what,t.i);box.append(b)})}
 async function state(){try{const r=await call('/state');if(r.status==401){show(false);return}const s=await r.json();if($('now').hidden){show(true);library()}

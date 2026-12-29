@@ -17,6 +17,9 @@ internal object GestureRules {
         return if (abs(dx) > abs(dy)) DragKind.SEEK else if (startX < width / 2f) DragKind.BRIGHTNESS else DragKind.VOLUME
     }
 
+    /** One swipe ends at the phone's full volume; only the next one goes louder, so nobody is surprised by it. */
+    fun loudest(start: Float, canBoost: Boolean) = if (canBoost && start > 0.99f) 2f else 1f
+
     /** [most] above 1 lets the volume go on into the boost. */
     fun level(start: Float, dy: Float, height: Int, most: Float = 1f): Float = (start - dy / (height * 0.7f)).coerceIn(0f, most)
 

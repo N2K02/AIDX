@@ -29,9 +29,12 @@ internal object Remote {
     val paired: Int get() = desk?.paired ?: 0
 
     private val leave = Runnable { if (users.isEmpty()) stop() }
-    fun hold(context: Context, user: Any) { main.removeCallbacks(leave); users += user; refresh(context) }
+    /** Screens the user can see. Android lets only those open another one. */
+    private val seen = HashSet<Any>()
+    fun hidden(user: Any) { seen -= user }
+    fun hold(context: Context, user: Any) { main.removeCallbacks(leave); users += user; seen += user; refresh(context) }
     /** A moment of patience: moving from the list to the player must not stop it. */
-    fun release(user: Any) { users -= user; if (users.isEmpty()) main.postDelayed(leave, 3_000) }
+    fun release(user: Any) { users -= user; seen -= user; if (users.isEmpty()) main.postDelayed(leave, 3_000) }
 
     fun refresh(context: Context) {
         val app = context.applicationContext
@@ -73,6 +76,7 @@ internal object Remote {
             val all = videos()
             val v = all.firstOrNull { it.uri == value } ?: return false
             return onMain(false) {
+                if (seen.isEmpty()) return@onMain false
                 PlayQueue.set(all.filter { it.folder == v.folder }.map { RecentVideo(it.uri, it.title) })
                 app.startActivity(PlayerActivity.intent(app, Uri.parse(v.uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 true

@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     private val recent = mutableStateOf(emptyList<RecentVideo>())
     private val shade = mutableStateOf(Shade.SYSTEM)
     /** The icon's menu asked for a link. */
-    private val wantsLink = mutableStateOf(false)
+    private val shortcutLink = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = when (shade.value) { Shade.SYSTEM -> isSystemInDarkTheme(); Shade.LIGHT -> false; Shade.DARK -> true }
             SideEffect { WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
-            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, wantsLink) }
+            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, shortcutLink) }
         }
         if (savedInstanceState == null) shortcut(intent)
     }
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
     private fun shortcut(intent: Intent) {
         when (intent.action) {
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playSpoken(intent.getStringExtra(SearchManager.QUERY).orEmpty())
-            "com.aidx.app.LINK" -> wantsLink.value = true
+            "com.aidx.app.LINK" -> shortcutLink.value = true
             "com.aidx.app.CONTINUE" -> RecentVideos(this).load().firstOrNull()?.let { PlayQueue.set(listOf(it)); startActivity(PlayerActivity.intent(this, Uri.parse(it.uri))) }
         }
     }
@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); Guard(this).back(); Remote.hold(this, this) }
-    override fun onStop() { Remote.release(this); if (!isChangingConfigurations) Guard(this).left(); super.onStop() }
+    override fun onStop() { Remote.hidden(this); Remote.release(this); if (!isChangingConfigurations) Guard(this).left(); super.onStop() }
 
     override fun onResume() {
         super.onResume()
@@ -120,7 +120,7 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, wantsLink: MutableState<Boolean>) {
+private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, shortcutLink: MutableState<Boolean>) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val settings = remember(context) { AppSettings(context) }
@@ -135,6 +135,10 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
         if (guard.locked && page != Screen.HOME) page = Screen.HOME
         onPauseOrDispose { }
     }
+    val wantsLink = rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(shortcutLink.value) { if (shortcutLink.value) { shortcutLink.value = false; page = Screen.HOME; guarded { wantsLink.value = true } } }
+    // The PIN opens one page or one action, not AIDX for the rest of the day.
+    LaunchedEffect(page) { if (page == Screen.HOME) guard.close() }
     val updaterState by LiveUpdater.controller.status.collectAsState()
     val quitCoordinator = remember(activity) {
         AppShutdownCoordinator(
@@ -146,6 +150,8 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
         PlayQueue.set(queue)
         context.startActivity(PlayerActivity.intent(context, Uri.parse(uri), soundOnly))
     }
+    // The player waits behind the lists; going back must leave AIDX, not open it again.
+    BackHandler(enabled = page == Screen.HOME && NowPlaying.owner != null) { activity?.moveTaskToBack(true) }
     BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS || page == Screen.NETWORK || page == Screen.PRIVATE) Screen.HOME else Screen.SETTINGS }
 
     Scaffold(
@@ -163,7 +169,8 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                 },
             )
         },
-        bottomBar = {
+        bottomBar = { Column {
+            NowPlayingBar()
             NavigationBar {
                 NavigationBarItem(
                     selected = page == Screen.HOME || page == Screen.NETWORK || page == Screen.PRIVATE,
@@ -184,7 +191,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                     label = { Text("Quit") },
                 )
             }
-        },
+        } },
     ) { padding ->
         AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
         if (screen == Screen.HOME) {
@@ -253,7 +260,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
         }
         } // page transition
     }
-    asked?.let { then -> PinDialog(guard, onDismiss = { asked = null }) { asked = null; then() } }
+    asked?.let { then -> PinDialog(guard, onDismiss = { asked = null }) { asked = null; then(); if (page == Screen.HOME) guard.close() } }
 }
 
 @Composable
