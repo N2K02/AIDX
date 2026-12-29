@@ -169,7 +169,7 @@ class SessionRestoreTest {
     @Test fun thePlayerUsesTheseRules() {
         val code = listOf(File("app/src/main/java/com/aidx/app/PlayerActivity.kt"), File("../app/src/main/java/com/aidx/app/PlayerActivity.kt")).first { it.isFile }.readText()
         val start = code.substringAfter("private fun start()").substringBefore("private fun item(")
-        assertTrue(start.indexOf("memory.prepare(p.trackSelectionParameters, visible)") in 0 until start.indexOf("p.prepare()"))
+        assertTrue(start.indexOf("memory.prepare(p.trackSelectionParameters") in 0 until start.indexOf("p.prepare()") && start.contains(".build(), visible && !ui.soundOnly)"))
         assertTrue(start.contains("memory.newPlayer()"))
         assertTrue(code.substringAfter("override fun onStart()").substringBefore("start()\n    }").contains("visible = true"))
         assertTrue(code.substringAfter("override fun onStop()").substringBefore("super.onStop()").contains("visible = false"))

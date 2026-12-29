@@ -58,7 +58,7 @@ class MusicService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setNotificationId(1002).build().apply { setSmallIcon(R.drawable.ic_stat_app) })
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setNotificationId(1002).build().apply { setSmallIcon(com.aidx.app.R.drawable.ic_stat_app) })
         val player = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
