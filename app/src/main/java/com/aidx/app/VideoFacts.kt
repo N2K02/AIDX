@@ -10,23 +10,27 @@ internal data class VideoFacts(
 }
 
 internal enum class VideoAction(val label: String) {
-    PLAY("Play"), START("Play from the beginning"), FAVOURITE("Add to favourites"), WATCHED("Mark as watched"), DETAILS("Details"), SHARE("Share"),
+    PLAY("Play"), START("Play from the beginning"), LISTEN("Play only the sound"), SELECT("Select several"), PLAYLIST("Add to playlist"), UNLIST("Remove from this playlist"), FAVOURITE("Add to favourites"), WATCHED("Mark as watched"), DETAILS("Details"), SHARE("Share"),
     OTHER_APP("Open with another app"), RENAME("Rename"), PRIVATE("Move to private folder"), FORGET("Remove from recent"), BIN("Move to bin"),
 }
 
 /** Rules for the menu of a video and for its details, free of Android so they can be tested directly. */
 internal object VideoMenuRules {
     /** [stored]: a video in the phone's own library, which Android lets AIDX change after asking the user. */
-    fun actions(uri: String, stored: Boolean, recent: Boolean, started: Boolean, sdk: Int): List<VideoAction> {
+    fun actions(uri: String, stored: Boolean, recent: Boolean, started: Boolean, sdk: Int, music: Boolean = false, listed: Boolean = false, selectable: Boolean = false): List<VideoAction> {
         val phone = uri.startsWith("content:")
         val link = uri.startsWith("http", true) || uri.startsWith("rtsp", true)
         return VideoAction.entries.filter {
             when (it) {
-                VideoAction.PLAY, VideoAction.DETAILS, VideoAction.WATCHED -> true
+                VideoAction.PLAY, VideoAction.DETAILS, VideoAction.PLAYLIST -> true
+                VideoAction.WATCHED, VideoAction.LISTEN -> !music
+                VideoAction.SELECT -> selectable
+                VideoAction.UNLIST -> listed
                 VideoAction.START -> started
                 VideoAction.FAVOURITE -> stored
                 VideoAction.SHARE, VideoAction.OTHER_APP -> phone || link // addresses in the home network mean nothing to others and may hold a password
-                VideoAction.RENAME, VideoAction.PRIVATE, VideoAction.BIN -> stored && sdk >= 30
+                VideoAction.RENAME, VideoAction.PRIVATE -> stored && !music && sdk >= 30
+                VideoAction.BIN -> stored && sdk >= 30
                 VideoAction.FORGET -> recent
             }
         }

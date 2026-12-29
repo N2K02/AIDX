@@ -44,6 +44,9 @@ internal class SmbLink private constructor(private val client: SMBClient, privat
         else SmbEntry(it.fileName, folder, it.endOfFile)
     }.sortedWith(compareByDescending<SmbEntry> { it.folder }.thenBy { it.name.lowercase() })
 
+    /** Names of all files in a folder. */
+    fun names(path: String): List<String> = share.list(path.replace('/', '\\')).filter { it.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value == 0L }.map { it.fileName }
+
     fun open(path: String): File = share.openFile(path, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null)
 
     companion object {

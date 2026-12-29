@@ -33,6 +33,18 @@ internal fun NetworkPage(modifier: Modifier, play: (List<RecentVideo>, String) -
     var attempt by remember { mutableIntStateOf(0) }
     var blocked by remember { mutableStateOf(LocalNetwork.needed(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { blocked = LocalNetwork.needed(context) }
+    var found by remember { mutableStateOf<List<MediaServer>?>(null) }
+    var searching by remember { mutableStateOf(0) }
+    /** The media server that is open, and the way to the folder shown. */
+    var media by remember { mutableStateOf<MediaServer?>(null) }
+    var way by remember { mutableStateOf(listOf("0" to "")) }
+    LaunchedEffect(searching) { if (searching > 0) { found = null; found = withContext(Dispatchers.IO) { runCatching { Dlna.find() }.getOrDefault(emptyList()) } } }
+    fun up() { if (way.size > 1) way = way.dropLast(1) else media = null }
+    BackHandler(enabled = media != null, onBack = ::up)
+    val shelf by produceState<Result<List<ServerEntry>>?>(null, media, way, attempt) {
+        value = null
+        media?.let { m -> value = withContext(Dispatchers.IO) { runCatching { Dlna.list(m, way.last().first) } } }
+    }
     BackHandler(enabled = open != null) { if (path.isEmpty()) open = null else path = SmbPath.parent(path) }
 
     val server = open
@@ -52,6 +64,27 @@ internal fun NetworkPage(modifier: Modifier, play: (List<RecentVideo>, String) -
             }
             return@LazyColumn
         }
+        media?.let { m ->
+            item {
+                ListItem(headlineContent = { Text(way.last().second.ifEmpty { m.name }) }, leadingContent = { Icon(Icons.Rounded.ArrowUpward, "Up") }, modifier = Modifier.clickable(onClick = ::up))
+                HorizontalDivider()
+            }
+            val list = shelf?.getOrNull()
+            if (shelf == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (list == null) item { Text(shelf?.exceptionOrNull()?.message ?: "Could not connect", color = MaterialTheme.colorScheme.error); OutlinedButton(onClick = { attempt++ }) { Text("Try again") } }
+            else {
+                if (list.isEmpty()) item { Text("No folders or videos here.") }
+                items(list) { e ->
+                    ListItem(
+                        headlineContent = { Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (e.durationMs > 0) ({ Text(TimeText.clock(e.durationMs)) }) else null,
+                        leadingContent = { Icon(if (e.folder) Icons.Rounded.Folder else Icons.Rounded.VideoFile, null) },
+                        modifier = Modifier.clickable { if (e.folder) way = way + (e.id to e.title) else play(list.filter { !it.folder }.map { RecentVideo(it.address, it.title) }, e.address) },
+                    )
+                }
+            }
+            return@LazyColumn
+        }
         if (server == null) {
             item { Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add shared folder") } }
             if (servers.isEmpty()) item { Text("Play videos from a computer or NAS that shares folders (SMB 2 or 3).", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -64,6 +97,13 @@ internal fun NetworkPage(modifier: Modifier, play: (List<RecentVideo>, String) -
                     modifier = Modifier.clickable { path = ""; open = s },
                 )
             }
+            item {
+                HorizontalDivider()
+                OutlinedButton(enabled = searching == 0 || found != null, onClick = { searching++ }, modifier = Modifier.fillMaxWidth()) { Text(if (searching > 0 && found == null) "Searching…" else "Find media servers") }
+                if (found?.isEmpty() == true) Text("No media server answered. The phone has to be in the same Wi-Fi.")
+                else if (searching == 0) Text("NAS, routers and programs such as Jellyfin or Plex that share videos with DLNA.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(found.orEmpty(), key = { it.control }) { m -> ListItem(headlineContent = { Text(m.name) }, leadingContent = { Icon(Icons.Rounded.Dns, null) }, modifier = Modifier.clickable { way = listOf("0" to ""); media = m }) }
             return@LazyColumn
         }
         item {

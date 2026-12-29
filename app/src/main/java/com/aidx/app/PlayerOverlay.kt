@@ -92,6 +92,20 @@ internal class PlayerUi {
     var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")
 
+    var shuffle by mutableStateOf(false)
+    var repeatAll by mutableStateOf(false)
+    var skipSeconds by mutableIntStateOf(10)
+    var hideMs by mutableLongStateOf(3500)
+    /** Sound without a picture: music, or a video the user only wants to hear. */
+    var soundOnly by mutableStateOf(false)
+    var music by mutableStateOf(false)
+    var artwork by mutableStateOf<Bitmap?>(null)
+    /** Waits for the answer whether mobile data may be used. */
+    var askMobile by mutableStateOf(false)
+    var bands by mutableStateOf(emptyList<Int>())
+    var bandLevels by mutableStateOf(emptyList<Int>())
+    var subtitleStyle by mutableStateOf(SubtitleStyle())
+
     var aspect by mutableStateOf(Aspect.FIT)
     var speed by mutableFloatStateOf(1f)
     var repeatOne by mutableStateOf(false)
@@ -148,6 +162,13 @@ internal interface PlayerActions {
     fun scrub(ms: Long?)
     fun seek(ms: Long)
     fun enterPip()
+    fun soundOnly(on: Boolean)
+    fun shuffle(on: Boolean)
+    fun repeatAll(on: Boolean)
+    fun keepQueue(name: String)
+    fun mobileData(yes: Boolean)
+    fun band(index: Int, level: Int)
+    fun subtitleStyle(style: SubtitleStyle)
     fun frame(forward: Boolean)
     fun takeOffer()
     fun scenes()
@@ -201,17 +222,18 @@ internal interface PlayerActions {
 internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) {
     if (ui.pip) { Spoken(ui, Modifier, 14f); return }
     LaunchedEffect(ui.controls, ui.touches, ui.playing, ui.scrubMs, ui.panel) {
-        if (ui.controls && ui.playing && ui.scrubMs == null && ui.panel == Panel.NONE) { delay(3500); ui.controls = false }
+        if (ui.controls && ui.playing && ui.scrubMs == null && ui.panel == Panel.NONE) { delay(ui.hideMs); ui.controls = false }
     }
     val visible = ui.controls && !ui.locked
     val shade by animateFloatAsState(if (visible) 1f else 0f, label = "shade")
+    if (ui.music || ui.soundOnly) Cover(ui)
     Box(Modifier.fillMaxSize().drawBehindShade(shade)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Spoken(ui, Modifier.align(Alignment.BottomCenter).padding(bottom = if (visible) 132.dp else 28.dp), 20f)
             SkipFlash(ui.flash)
             ui.offer?.let { o ->
                 AnimatedVisibility(!ui.locked, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = if (visible) 140.dp else 36.dp), enter = fadeIn() + slideInHorizontally { it / 2 }, exit = fadeOut()) {
-                    Button(onClick = actions::takeOffer) { Text(o.label); Spacer(Modifier.width(6.dp)); if (o.label != REPAIR) Icon(Icons.Rounded.SkipNext, null) }
+                    Button(onClick = actions::takeOffer) { Text(o.label); Spacer(Modifier.width(6.dp)); if (o.label != REPAIR && o.seekTo != 0L) Icon(Icons.Rounded.SkipNext, null) }
                 }
             }
             ui.level?.let { (kind, value) -> LevelPill(kind, value, Modifier.align(if (kind == DragKind.VOLUME) Alignment.CenterStart else Alignment.CenterEnd)) }
@@ -237,6 +259,20 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
         Panel.SCENES -> SceneSheet(ui, actions)
         Panel.NONE -> Unit
     }
+    if (ui.askMobile) AlertDialog(
+        onDismissRequest = { actions.mobileData(false) }, title = { Text("Use mobile data?") }, text = { Text("This video comes from the internet, and the phone is on mobile data or a Wi-Fi marked as limited.") },
+        confirmButton = { TextButton(onClick = { actions.mobileData(true) }) { Text("Play") } },
+        dismissButton = { TextButton(onClick = { actions.mobileData(false) }) { Text("Not now") } },
+    )
+}
+
+/** In place of a picture: the cover of the album, or a note. */
+@Composable
+private fun Cover(ui: PlayerUi) = Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize(0.7f).aspectRatio(1f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(28.dp)).background(Color.hsv(AmbientRules.hue(ui.title), 0.5f, 0.35f)), contentAlignment = Alignment.Center) {
+        ui.artwork?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            ?: Icon(if (ui.music) Icons.Rounded.MusicNote else Icons.Rounded.Headphones, null, Modifier.size(96.dp), tint = Color(0x99FFFFFF))
+    }
 }
 
 
@@ -249,9 +285,9 @@ private fun Modifier.drawBehindShade(alpha: Float) = if (alpha == 0f) this else 
 private fun Spoken(ui: PlayerUi, modifier: Modifier, size: Float) {
     if (ui.spoken.isEmpty()) return
     Text(
-        ui.spoken, modifier.padding(horizontal = 24.dp).background(Color(0x88000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
-        color = Color.White, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium,
-        style = TextStyle(fontSize = (size * ui.subtitlePercent / 100).sp, lineHeight = (size * 1.3f * ui.subtitlePercent / 100).sp, shadow = Shadow(Color.Black, Offset(0f, 2f), 6f)),
+        ui.spoken, modifier.padding(horizontal = 24.dp).background(if (ui.subtitleStyle.chosen) Color(SubtitleStyle.backs[ui.subtitleStyle.back].second) else Color(0x88000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+        color = Color(SubtitleStyle.colours[ui.subtitleStyle.colour].second), textAlign = TextAlign.Center, fontWeight = if (ui.subtitleStyle.bold) FontWeight.Bold else FontWeight.Medium,
+        style = TextStyle(fontSize = (size * ui.subtitlePercent / 100).sp, lineHeight = (size * 1.3f * ui.subtitlePercent / 100).sp, shadow = if (ui.subtitleStyle.edge == 2) null else Shadow(Color.Black, Offset(0f, 2f), 6f)),
     )
 }
 
@@ -295,7 +331,7 @@ private fun Transport(ui: PlayerUi, actions: PlayerActions) {
     val haptics = LocalHapticFeedback.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         if (ui.queue.size > 1) Tool(Icons.Rounded.SkipPrevious, "Previous video") { ui.touch(); actions.previous() }
-        Tool(Icons.Rounded.Replay10, "Back 10 seconds") { ui.touch(); actions.skip(false) }
+        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Replay5; 10 -> Icons.Rounded.Replay10; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.FastRewind }, "Back ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(false) }
         // Round while paused, squarer while playing.
         val corner by animateIntAsState(if (ui.playing) 30 else 50, spring(Spring.DampingRatioMediumBouncy), label = "corner")
         val width by animateDpAsState(if (ui.playing) 92.dp else 80.dp, spring(Spring.DampingRatioMediumBouncy), label = "width")
@@ -309,7 +345,7 @@ private fun Transport(ui: PlayerUi, actions: PlayerActions) {
                 else Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", Modifier.size(44.dp))
             }
         }
-        Tool(Icons.Rounded.Forward10, "Forward 10 seconds") { ui.touch(); actions.skip(true) }
+        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Forward5; 10 -> Icons.Rounded.Forward10; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.FastForward }, "Forward ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(true) }
         if (ui.queue.size > 1) Tool(Icons.Rounded.SkipNext, "Next video") { ui.touch(); actions.next() }
     }
 }

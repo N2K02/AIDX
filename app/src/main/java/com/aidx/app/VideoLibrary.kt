@@ -16,6 +16,9 @@ internal enum class LibrarySort(val label: String) { NEWEST("Newest"), NAME("Nam
 internal object LibraryRules {
     fun folders(all: List<LibraryVideo>): List<String> = all.map { it.folder }.distinct().sortedBy { it.lowercase() }
 
+    /** Without the folders the user does not want to see. */
+    fun visible(all: List<LibraryVideo>, hidden: Set<String>) = if (hidden.isEmpty()) all else all.filter { it.folder !in hidden }
+
     fun view(all: List<LibraryVideo>, folder: String?, query: String, sort: LibrarySort): List<LibraryVideo> {
         val words = query.lowercase().split(' ').filter { it.isNotBlank() }
         val shown = all.filter { v -> (folder == null || v.folder == folder) && words.all { it in v.title.lowercase() } }

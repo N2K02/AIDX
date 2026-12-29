@@ -11,12 +11,17 @@ internal class AudioEffects(session: Int) {
     val presets: List<String> = runCatching { equalizer?.let { e -> (0 until e.numberOfPresets).map { e.getPresetName(it.toShort()) } } }.getOrNull().orEmpty()
     val canBoost: Boolean get() = loudness != null
 
-    /** -1 turns the equalizer off. */
-    fun preset(index: Int) {
+    /** Middle of each band in hertz. */
+    val bands: List<Int> = runCatching { equalizer?.let { e -> (0 until e.numberOfBands).map { e.getCenterFreq(it.toShort()) / 1000 } } }.getOrNull().orEmpty()
+
+    /** -1 turns the equalizer off, [OWN] uses [levels] in tenths of a decibel. */
+    fun preset(index: Int, levels: List<Int> = emptyList()) {
         runCatching {
             val e = equalizer ?: return
             if (index in presets.indices) e.usePreset(index.toShort())
-            e.enabled = index in presets.indices
+            val own = index == OWN && levels.size == bands.size
+            if (own) { val (low, high) = e.bandLevelRange; levels.forEachIndexed { i, l -> e.setBandLevel(i.toShort(), (l * 10).coerceIn(low.toInt(), high.toInt()).toShort()) } }
+            e.enabled = own || index in presets.indices
         }
     }
 
@@ -31,6 +36,7 @@ internal class AudioEffects(session: Int) {
 
     companion object {
         const val MAX_BOOST = 100
+        const val OWN = -2
         /** 100% extra means twice the amplitude, about 6 dB. */
         fun boostMillibels(percent: Int): Int = (2000 * kotlin.math.log10(1 + percent.coerceIn(0, MAX_BOOST) / 100.0)).toInt()
     }

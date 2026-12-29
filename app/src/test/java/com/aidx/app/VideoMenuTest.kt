@@ -10,7 +10,7 @@ class VideoMenuTest {
     private val phone = "content://media/external/video/media/7"
 
     @Test fun onlyWhatWorksIsOffered() {
-        val all = VideoMenuRules.actions(phone, stored = true, recent = true, started = true, sdk = 37)
+        val all = VideoMenuRules.actions(phone, stored = true, recent = true, started = true, sdk = 37, listed = true, selectable = true)
         assertEquals(VideoAction.entries.toList(), all)
         val old = VideoMenuRules.actions(phone, stored = true, recent = false, started = false, sdk = 28)
         assertTrue(VideoAction.SHARE in old && VideoAction.DETAILS in old)

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +44,10 @@ import kotlinx.coroutines.withContext
 private val VideoAction.icon: ImageVector get() = when (this) {
     VideoAction.PLAY -> Icons.Rounded.PlayArrow
     VideoAction.START -> Icons.Rounded.Replay
+    VideoAction.LISTEN -> Icons.Rounded.Headphones
+    VideoAction.SELECT -> Icons.Rounded.Checklist
+    VideoAction.PLAYLIST -> Icons.AutoMirrored.Rounded.PlaylistAdd
+    VideoAction.UNLIST -> Icons.Rounded.PlaylistRemove
     VideoAction.FAVOURITE -> Icons.Rounded.Star
     VideoAction.WATCHED -> Icons.Rounded.CheckCircle
     VideoAction.DETAILS -> Icons.Rounded.Info
@@ -59,7 +64,8 @@ private val VideoAction.icon: ImageVector get() = when (this) {
  * [onChange] is called when the file or its marks are different now.
  */
 @Composable
-internal fun VideoMenu(v: RecentVideo, info: LibraryVideo?, recent: Boolean, marks: Marks, onDismiss: () -> Unit, onChange: () -> Unit, play: () -> Unit) {
+internal fun VideoMenu(v: RecentVideo, info: LibraryVideo?, recent: Boolean, marks: Marks, onDismiss: () -> Unit, onChange: () -> Unit, playlist: String? = null, onSelect: (() -> Unit)? = null, guarded: (() -> Unit) -> Unit = { it() }, play: (Boolean) -> Unit) {
+    val music = MusicFiles.isMusic(v.uri)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val recents = remember(context) { RecentVideos(context) }
@@ -79,15 +85,19 @@ internal fun VideoMenu(v: RecentVideo, info: LibraryVideo?, recent: Boolean, mar
 
     fun act(a: VideoAction) {
         when (a) {
-            VideoAction.PLAY -> { onDismiss(); play() }
-            VideoAction.START -> { recents.find(v.uri)?.let { recents.save(it.copy(positionMs = 0)) }; onDismiss(); play() }
+            VideoAction.PLAY -> { onDismiss(); play(false) }
+            VideoAction.LISTEN -> { onDismiss(); play(true) }
+            VideoAction.SELECT -> { onDismiss(); onSelect?.invoke() }
+            VideoAction.UNLIST -> { playlist?.let { Playlists(context).remove(it, v.uri) }; done() }
+            VideoAction.START -> { recents.find(v.uri)?.let { recents.save(it.copy(positionMs = 0)) }; onDismiss(); play(false) }
             VideoAction.FAVOURITE -> { marks.setFavourites(MarkRules.toggle(marks.favourites(), v.uri)); done() }
             VideoAction.WATCHED -> { marks.setWatched(v.uri, v.uri !in marks.watched()); done() }
             VideoAction.SHARE -> { VideoSharing.share(context, v); onDismiss() }
             VideoAction.OTHER_APP -> { VideoSharing.open(context, v); onDismiss() }
             VideoAction.FORGET -> { recents.remove(v.uri); done() }
-            VideoAction.BIN -> if (Build.VERSION.SDK_INT >= 30) allowed(MediaStore.createTrashRequest(context.contentResolver, listOf(Uri.parse(v.uri)), true)) { gone(); done("Moved to the bin. Android deletes it after 30 days.") }
-            VideoAction.DETAILS, VideoAction.RENAME, VideoAction.PRIVATE -> step = a
+            VideoAction.BIN -> guarded { if (Build.VERSION.SDK_INT >= 30) allowed(MediaStore.createTrashRequest(context.contentResolver, listOf(Uri.parse(v.uri)), true)) { gone(); done("Moved to the bin. Android deletes it after 30 days.") } }
+            VideoAction.DETAILS, VideoAction.PLAYLIST -> step = a
+            VideoAction.RENAME, VideoAction.PRIVATE -> guarded { step = a }
         }
     }
 
@@ -97,6 +107,7 @@ internal fun VideoMenu(v: RecentVideo, info: LibraryVideo?, recent: Boolean, mar
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(moving); LinearProgressIndicator(Modifier.fillMaxWidth()) } },
         )
         step == VideoAction.DETAILS -> DetailsDialog(v, info, onDismiss)
+        step == VideoAction.PLAYLIST -> PlaylistDialog(listOf(v), onDismiss) { done(it) }
         step == VideoAction.RENAME -> {
             var text by rememberSaveable { mutableStateOf(VideoMenuRules.stem(v.title)) }
             val name = VideoMenuRules.rename(v.title, text)
@@ -141,7 +152,7 @@ internal fun VideoMenu(v: RecentVideo, info: LibraryVideo?, recent: Boolean, mar
                 Text(v.title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val favourite = v.uri in marks.favourites()
                 val watched = v.uri in marks.watched()
-                VideoMenuRules.actions(v.uri, info != null, recent, v.progress > 0, Build.VERSION.SDK_INT).forEach { a ->
+                VideoMenuRules.actions(v.uri, info != null, recent, v.progress > 0, Build.VERSION.SDK_INT, music, playlist != null, onSelect != null).forEach { a ->
                     ListItem(
                         headlineContent = { Text(VideoMenuRules.label(a, favourite, watched)) },
                         leadingContent = { Icon(a.icon, null, tint = if (a == VideoAction.BIN) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) },
@@ -183,6 +194,17 @@ internal object VideoSharing {
             send.setType(type(context, v)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             send.clipData = ClipData.newUri(context.contentResolver, v.title, uri) // carries the permission to the chosen app
         } else send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.uri)
+        go(context, Intent.createChooser(send, "Share"))
+    }
+    /** Several at once. Addresses at home stay out: they mean nothing to others. */
+    fun share(context: Context, list: List<RecentVideo>) {
+        val files = list.filter { it.uri.startsWith("content:") }.map { Uri.parse(it.uri) }
+        val links = list.filter { it.uri.startsWith("http", true) }.joinToString("\n") { it.uri }
+        if (files.isEmpty() && links.isEmpty()) return
+        val send = if (files.isEmpty()) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, links)
+            else Intent(Intent.ACTION_SEND_MULTIPLE).setType(if (list.all { MusicFiles.isMusic(it.uri) }) "audio/*" else "video/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).also { s ->
+                s.clipData = ClipData.newUri(context.contentResolver, "AIDX", files[0]).apply { files.drop(1).forEach { addItem(ClipData.Item(it)) } }
+            }
         go(context, Intent.createChooser(send, "Share"))
     }
     fun open(context: Context, v: RecentVideo) {

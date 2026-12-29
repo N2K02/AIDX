@@ -1,19 +1,18 @@
 package com.aidx.app
 
-import android.Manifest
+import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -36,6 +35,7 @@ import com.aidx.engine.Experience
 import com.aidx.engine.Processors
 import com.aidx.engine.SpeedClips
 import com.aidx.engine.SpeedTest
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.n2k02.updater.N2K02UpdateScreen
 import dev.n2k02.updater.hasPendingUpdate
 import kotlinx.coroutines.Dispatchers
@@ -44,13 +44,34 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val recent = mutableStateOf(emptyList<RecentVideo>())
+    private val shade = mutableStateOf(Shade.SYSTEM)
+    /** The icon's menu asked for a link. */
+    private val wantsLink = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LiveUpdater.init(this)
+        shade.value = AppSettings(this).shade
         enableEdgeToEdge()
-        setContent { AidxTheme { AidxApp(recent.value) { recent.value = RecentVideos(this).load() } } }
+        setContent {
+            val dark = when (shade.value) { Shade.SYSTEM -> isSystemInDarkTheme(); Shade.LIGHT -> false; Shade.DARK -> true }
+            SideEffect { WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
+            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, wantsLink) }
+        }
+        if (savedInstanceState == null) shortcut(intent)
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); shortcut(intent) }
+
+    private fun shortcut(intent: Intent) {
+        when (intent.action) {
+            "com.aidx.app.LINK" -> wantsLink.value = true
+            "com.aidx.app.CONTINUE" -> RecentVideos(this).load().firstOrNull()?.let { PlayQueue.set(listOf(it)); startActivity(PlayerActivity.intent(this, Uri.parse(it.uri))) }
+        }
+    }
+
+    override fun onStart() { super.onStart(); Guard(this).back(); Remote.hold(this, this) }
+    override fun onStop() { Remote.release(this); if (!isChangingConfigurations) Guard(this).left(); super.onStop() }
 
     override fun onResume() {
         super.onResume()
@@ -67,28 +88,43 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Rounded.Settings),
     BRAIN("Brain", Icons.Rounded.AutoAwesome),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
+    CONTROLS("Player controls", Icons.Rounded.TouchApp),
+    LANGUAGE("Languages & subtitles", Icons.Rounded.Subtitles),
+    LIBRARY("Library & history", Icons.Rounded.VideoLibrary),
+    PARENTAL("Parental control", Icons.Rounded.ChildCare),
+    REMOTE("Remote control", Icons.Rounded.SettingsRemote),
+    APP("Look, backup & permissions", Icons.Rounded.Palette),
     FORMATS("Formats", Icons.Rounded.VideoFile),
     UPDATES("About & updates", Icons.Rounded.Info),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
+private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, wantsLink: MutableState<Boolean>) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val settings = remember(context) { AppSettings(context) }
     val store = remember(context) { RecentVideos(context) }
     var page by rememberSaveable { mutableStateOf(Screen.HOME) }
+    val guard = remember(context) { Guard(context) }
+    /** What waits for the parental PIN. */
+    var asked by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun guarded(then: () -> Unit) { if (guard.locked) asked = then else then() }
+    // Coming back after a while, or with the page restored by Android: the PIN counts again.
+    LifecycleResumeEffect(page) {
+        if (guard.locked && page != Screen.HOME) page = Screen.HOME
+        onPauseOrDispose { }
+    }
     val updaterState by LiveUpdater.controller.status.collectAsState()
     val quitCoordinator = remember(activity) {
         AppShutdownCoordinator(
             cleanupActions = listOf({ LiveUpdater.controller.cancel() }),
-            finishActivity = { activity?.finishAndRemoveTask() },
+            finishActivity = { Incognito.on = false; activity?.finishAndRemoveTask() },
         )
     }
-    fun play(queue: List<RecentVideo>, uri: String) {
+    fun play(queue: List<RecentVideo>, uri: String, soundOnly: Boolean = false) {
         PlayQueue.set(queue)
-        context.startActivity(PlayerActivity.intent(context, Uri.parse(uri)))
+        context.startActivity(PlayerActivity.intent(context, Uri.parse(uri), soundOnly))
     }
     BackHandler(enabled = page != Screen.HOME) { page = if (page == Screen.SETTINGS || page == Screen.NETWORK || page == Screen.PRIVATE) Screen.HOME else Screen.SETTINGS }
 
@@ -117,7 +153,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                 )
                 NavigationBarItem(
                     selected = page != Screen.HOME && page != Screen.NETWORK && page != Screen.PRIVATE,
-                    onClick = { page = Screen.SETTINGS },
+                    onClick = { guarded { page = Screen.SETTINGS } },
                     icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updaterState) { Icon(Icons.Rounded.Settings, null) } },
                     label = { Text("Settings") },
                 )
@@ -132,15 +168,15 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
     ) { padding ->
         AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
         if (screen == Screen.HOME) {
-            HomePage(recent, Modifier.padding(padding), play = ::play, onNetwork = { page = Screen.NETWORK }, onPrivate = { page = Screen.PRIVATE }, onRemove = { store.remove(it.uri); reload() }, onChange = reload)
+            HomePage(recent, Modifier.padding(padding), wantsLink, ::guarded, play = ::play, onNetwork = { guarded { page = Screen.NETWORK } }, onPrivate = { guarded { page = Screen.PRIVATE } }, onRemove = { store.remove(it.uri); reload() }, onChange = reload)
             return@AnimatedContent
         }
         if (screen == Screen.PRIVATE) {
-            PrivatePage(Modifier.padding(padding), play = ::play)
+            PrivatePage(Modifier.padding(padding), play = { q, u -> play(q, u) })
             return@AnimatedContent
         }
         if (screen == Screen.NETWORK) {
-            NetworkPage(Modifier.padding(padding), play = ::play)
+            NetworkPage(Modifier.padding(padding), play = { q, u -> play(q, u) })
             return@AnimatedContent
         }
         Column(
@@ -151,7 +187,13 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                 Screen.HOME, Screen.NETWORK, Screen.PRIVATE -> Unit
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
-                    SettingsLink(Screen.PLAYBACK, "Picture in picture, background sound, next video") { page = it }
+                    SettingsLink(Screen.PLAYBACK, "Leaving the app, next video, screen, mobile data") { page = it }
+                    SettingsLink(Screen.CONTROLS, "Swipes, taps, how far to skip") { page = it }
+                    SettingsLink(Screen.LANGUAGE, "Preferred languages, subtitle files") { page = it }
+                    SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
+                    SettingsLink(Screen.PARENTAL, "A PIN for settings, links and deleting") { page = it }
+                    SettingsLink(Screen.REMOTE, "Control AIDX from a browser on your Wi-Fi") { page = it }
+                    SettingsLink(Screen.APP, "Light or dark, save and restore everything") { page = it }
                     SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
                     HorizontalDivider(Modifier.padding(top = 8.dp))
                     ListItem(
@@ -163,6 +205,12 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
                     )
                 }
                 Screen.PLAYBACK -> PlaybackPage(settings)
+                Screen.CONTROLS -> ControlsPage(settings)
+                Screen.LANGUAGE -> LanguagePage(settings)
+                Screen.LIBRARY -> LibraryPage(settings, recent, reload)
+                Screen.PARENTAL -> ParentalPage()
+                Screen.REMOTE -> RemotePage(settings)
+                Screen.APP -> AppPage(settings, onShade, reload)
                 Screen.BRAIN -> BrainPage(settings)
                 Screen.FORMATS -> Coverage.entries.forEach {
                     ListItem(
@@ -185,6 +233,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit) {
         }
         } // page transition
     }
+    asked?.let { then -> PinDialog(guard, onDismiss = { asked = null }) { asked = null; then() } }
 }
 
 @Composable
@@ -221,20 +270,6 @@ private fun BrainPage(settings: AppSettings) {
     SpeedTestCard()
 }
 
-@Composable
-private fun PlaybackPage(settings: AppSettings) {
-    var pip by remember { mutableStateOf(settings.pip) }
-    var background by remember { mutableStateOf(settings.background) }
-    var next by remember { mutableStateOf(settings.autoNext) }
-    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { /* sound continues either way */ }
-    Toggle("Picture in picture", "Keep the video in a small window when you leave the app", pip) { pip = it; settings.pip = it }
-    Toggle("Background sound", "Keep playing sound when the video is not visible", background) {
-        background = it; settings.background = it
-        if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-    Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
-}
-
 /** Decodes public clips in every format and shows whether this phone is fast enough for them. */
 @Composable
 private fun SpeedTestCard() {
@@ -269,10 +304,3 @@ private fun Node(name: String, work: String, colour: Color) = Card(shape = Round
         Text(work, style = MaterialTheme.typography.bodyMedium)
     }
 }
-
-@Composable
-private fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = { Text(detail) },
-    trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-)

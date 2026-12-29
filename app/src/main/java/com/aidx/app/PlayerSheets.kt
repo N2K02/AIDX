@@ -33,7 +33,22 @@ import com.aidx.engine.PicturePreset
 
 @Composable
 internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
+    var naming by remember { mutableStateOf(false) }
     Text("Up next", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = ui.shuffle, onClick = { actions.shuffle(!ui.shuffle) }, label = { Text("Shuffle") }, leadingIcon = { Icon(Icons.Rounded.Shuffle, null) })
+        FilterChip(selected = ui.repeatAll, onClick = { actions.repeatAll(!ui.repeatAll) }, label = { Text("Repeat all") }, leadingIcon = { Icon(Icons.Rounded.Repeat, null) })
+        FilterChip(selected = ui.repeatOne, onClick = { actions.repeatOne(!ui.repeatOne) }, label = { Text("Repeat one") }, leadingIcon = { Icon(Icons.Rounded.RepeatOne, null) })
+        AssistChip(onClick = { naming = true }, label = { Text("Save as playlist") }, leadingIcon = { Icon(Icons.Rounded.Save, null) })
+    }
+    if (naming) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { naming = false }, title = { Text("Save as playlist") }, text = { OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") }) },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { naming = false; actions.keepQueue(name.trim()) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
+        )
+    }
     LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
         itemsIndexed(ui.queue) { i, v ->
             ListItem(
@@ -146,8 +161,19 @@ private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
     if (ui.audioTracks.size > 1) Chips("Audio track", ui.audioTracks.map { it.label }, ui.audioTracks.indexOfFirst { it.selected }) { actions.audioTrack(ui.audioTracks[it]) }
     Switcher("Immersive sound", "Places the film around you on headphones, wider on the phone's speakers", ui.immersive, actions::immersive)
     Switcher("Clearer voices", "A voice AI lifts talk out of music and noise. It already helps a little by itself where talk is hard to hear", ui.clearVoices, actions::clearVoices)
+    if (!ui.music) Switcher("Only the sound", "Rests the picture and goes on when you leave the app", ui.soundOnly, actions::soundOnly)
     Folded("More") {
-        if (ui.presets.isNotEmpty()) Chips("Equalizer", listOf("Off") + ui.presets, ui.preset + 1) { actions.preset(it - 1) }
+        if (ui.presets.isNotEmpty()) {
+            Chips("Equalizer", listOf("Off", "Own") + ui.presets, when (ui.preset) { -1 -> 0; AudioEffects.OWN -> 1; else -> ui.preset + 2 }) { actions.preset(when (it) { 0 -> -1; 1 -> AudioEffects.OWN; else -> it - 2 }) }
+            if (ui.preset == AudioEffects.OWN) ui.bands.forEachIndexed { i, hz ->
+                val level = ui.bandLevels.getOrElse(i) { 0 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(Bands.name(hz), Modifier.width(72.dp), style = MaterialTheme.typography.bodyMedium)
+                    Slider(level / 10f, { actions.band(i, Math.round(it * 10)) }, Modifier.weight(1f), valueRange = -15f..15f)
+                    Text("%+.0f dB".format(level / 10f), Modifier.width(56.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         if (ui.canBoost) {
             Text("Volume boost +${ui.boost}%", style = MaterialTheme.typography.titleMedium)
             Slider(ui.boost.toFloat(), { actions.boost(it.toInt()) }, valueRange = 0f..AudioEffects.MAX_BOOST.toFloat())
@@ -187,6 +213,13 @@ private fun SubtitleTab(ui: PlayerUi, actions: PlayerActions) {
     val sizes = listOf(75, 100, 130, 170)
     Chips("Size", listOf("Small", "Normal", "Large", "Largest"), sizes.indexOf(ui.subtitlePercent)) { actions.subtitlePercent(sizes[it]) }
     Stepper("Delay", ui.subtitleDelay, actions::subtitleDelay)
+    Folded("Look") {
+        val s = ui.subtitleStyle
+        Chips("Colour", SubtitleStyle.colours.map { it.first }, s.colour) { actions.subtitleStyle(s.copy(colour = it)) }
+        Chips("Background", SubtitleStyle.backs.map { it.first }, s.back) { actions.subtitleStyle(s.copy(back = it)) }
+        Chips("Edge", SubtitleStyle.edges, s.edge) { actions.subtitleStyle(s.copy(edge = it)) }
+        Switcher("Bold", "", s.bold) { actions.subtitleStyle(s.copy(bold = it)) }
+    }
 }
 
 @Composable

@@ -29,9 +29,9 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **Original colours**: every video plays in exactly the colours it was made with. Clean-up, sharpening and upscaling work on brightness detail only. For old, foggy or washed-out videos there is a switch, "Repair faded colours"; it belongs to one video and is off by default, because no rule can tell a pale scene from a faded one for certain
-- **Area by area**: a faded background is cleared more than the people in front of it
-- **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
+- **Original colours**: every video plays in exactly the colours it was made with. Clean-up, sharpening and upscaling work on brightness detail only
+- **Repair faded colours**: a switch for old, foggy or washed-out videos. It belongs to one video and is off by default. AIDX offers it once, with a button, when at least three scenes of a film look faded. Black and white are put back first, with soft ends, then dull colours gain life in the Oklab colour space. No colour changes its hue, strong colours and skin gain least, greys stay grey
+- **Sharpening only for soft videos**: AIDX measures how steep the edges of a video are. A video that is sharp already is left alone; a soft one is sharpened as far as its edges allow, without bright lines beside them
 - **Clean-up before sharpening**: a small network trained on pictures damaged by five real encoders says how strongly to clean, so sharpening brings out the picture and not the compression
 - **Colour steps** in skies and shadows are smoothed and finely dithered, up to Full HD
 - HDR and protected videos go from the chip straight to the screen, as Android shows them best
@@ -93,7 +93,16 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - Files, and HTTP, HLS, DASH and RTSP links
 - Swipes for seek, brightness and volume; double-tap to skip; hold for 2x
 - Speed 0.25x to 4x, audio and subtitle tracks, added subtitle files (SRT, VTT, ASS, TTML), subtitle size
-- Shared folders (SMB 2 and 3) and casting to Chromecast devices, with Android 17's local network permission
+- Shared folders (SMB 2 and 3), media servers (DLNA) and casting to Chromecast devices, with Android 17's local network permission
+- Music on the phone with covers, and in the car with Android Auto
+- Playlists: make them, open and save M3U files, station lists from the web; several videos at once with "Select several"
+- Remote control from any browser on the same Wi-Fi: choose, play, seek, volume, tracks. Off by default, opened with a code that works once, plain HTTP
+- Parental PIN for settings, links, network, the private folder and deleting
+- History that can be cleared or switched off, incognito, hidden folders
+- Subtitle files with the video's name open by themselves, beside videos on shares and in folders you choose; old files in Cyrillic, Greek, Chinese and other letters are read right; colour, background, edge and bold
+- Preferred languages, own equalizer, shuffle and repeat, sound only, headphones back in, a question before mobile data is used, fixed picture shapes
+- Swipes, taps, skip length, holding speed and the time until the buttons hide can be changed
+- Widget and icon menu to continue watching; light or dark; backup without passwords
 - Audio and subtitle delay, jump to time, bookmarks, favourites
 - Brightness, contrast, saturation and gamma on the GPU
 - Equalizer presets, volume boost, sleep timer, A-B repeat, crop and stretch, saved pictures

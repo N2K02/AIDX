@@ -8,10 +8,15 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.util.Size
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,10 +50,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List<RecentVideo>, String) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit, onChange: () -> Unit) {
+internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: MutableState<Boolean>, guarded: (() -> Unit) -> Unit, play: (List<RecentVideo>, String, Boolean) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit, onChange: () -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
     val marks = remember(context) { Marks(context) }
@@ -55,32 +62,78 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { allowed = library.allowed(); refresh++; onPauseOrDispose { } }
     val all by produceState<List<LibraryVideo>?>(null, allowed, refresh) {
-        value = if (allowed) withContext(Dispatchers.IO) { runCatching { library.load() }.getOrDefault(emptyList()) } else emptyList()
+        value = if (allowed) withContext(Dispatchers.IO) { LibraryRules.visible(runCatching { library.load() }.getOrDefault(emptyList()), AppSettings(context).hiddenFolders) } else emptyList()
     }
-    val videos = all.orEmpty()
+    val musicLibrary = remember(context) { MusicLibrary(context) }
+    /** Music in place of videos. */
+    var music by rememberSaveable { mutableStateOf(false) }
+    val songs by produceState<List<LibraryVideo>?>(null, music, refresh) { if (music) value = withContext(Dispatchers.IO) { runCatching { musicLibrary.load().map { it.card } }.getOrDefault(emptyList()) } }
+    val videos = if (music) songs.orEmpty() else all.orEmpty()
+    val lists = remember(context) { Playlists(context) }
+    var listNames by remember(refresh) { mutableStateOf(lists.names()) }
+    var playlist by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Videos ticked for one common action. */
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var adding by remember { mutableStateOf<List<RecentVideo>?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = picked.isNotEmpty() || playlist != null) { if (picked.isNotEmpty()) picked = emptyList() else playlist = null }
+    val scope = rememberCoroutineScope()
+    fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var wide by rememberSaveable { mutableStateOf(false) }
-    var link by rememberSaveable { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
     var watched by remember(refresh) { mutableStateOf(marks.watched()) }
     /** The video whose menu is open. */
     var held by remember { mutableStateOf<RecentVideo?>(null) }
-    val series = remember(videos) { SeriesRules.group(videos) }
+    val series = remember(videos) { if (music) emptyList() else SeriesRules.group(videos) }
     var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
     /** An episode plays with its series behind it, everything else with the list it was chosen from. */
-    fun playVideo(uri: String, list: List<LibraryVideo>) = play((SeriesRules.of(series, uri)?.episodes?.map { it.second } ?: list).map { RecentVideo(it.uri, it.title) }, uri)
-    val shown = remember(videos, folder, query, sort, onlyFavourites, favourites) {
-        LibraryRules.view(if (onlyFavourites) videos.filter { it.uri in favourites } else videos, folder?.takeIf { f -> videos.any { it.folder == f } }, query, sort)
+    fun playVideo(uri: String, list: List<LibraryVideo>, soundOnly: Boolean = false) = play((SeriesRules.of(series, uri)?.episodes?.map { it.second }?.takeIf { playlist == null } ?: list).map { RecentVideo(it.uri, it.title) }, uri, soundOnly)
+    val shown = remember(videos, folder, query, sort, onlyFavourites, favourites, playlist, listNames, refresh) {
+        val list = playlist
+        if (list != null) { val known = (all.orEmpty() + songs.orEmpty()).associateBy { it.uri }; lists.items(list).map { known[it.uri] ?: LibraryVideo(it.uri, it.title, "", it.durationMs, 0, 0, 0) }.filter { v -> query.lowercase().split(' ').all { it in v.title.lowercase() } } }
+        else LibraryRules.view(if (onlyFavourites) videos.filter { it.uri in favourites } else videos, folder?.takeIf { f -> videos.any { it.folder == f } }, query, sort)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
+    val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { music = it; folder = null; if (!it) say("Android needs your permission to list music") }
+    /** Keeps the entries of a playlist file under its name and shows them. */
+    fun keep(name: String, found: List<RecentVideo>) {
+        if (found.isEmpty()) { say("This playlist has no addresses AIDX can open"); return }
+        val n = lists.free(name); lists.set(n, found); listNames = lists.names(); query = ""; playlist = n
+        say(if (found.size == 1) "1 entry in $n" else "${found.size} entries in $n")
+    }
+    fun openLink(url: String) {
+        if (!M3u.isList(url)) { play(listOf(RecentVideo(url, StreamLink.title(url))), url, false); return }
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { WebText.read(url, 8_000_000) }.getOrNull() }
+            if (text == null || M3u.isStream(text)) play(listOf(RecentVideo(url, StreamLink.title(url))), url, false) else keep(M3u.name(url), M3u.read(text, url))
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            play(listOf(RecentVideo(uri.toString(), PlayerActivity.displayName(context, uri))), uri.toString())
+            val name = PlayerActivity.displayName(context, uri)
+            if (M3u.isList(name)) scope.launch {
+                val text = withContext(Dispatchers.IO) { runCatching { Reading.text(context, uri, 8_000_000) }.getOrDefault("") }
+                keep(M3u.name(name), M3u.read(text))
+            } else {
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                play(listOf(RecentVideo(uri.toString(), name)), uri.toString(), false)
+            }
         }
+    }
+    var exporting by remember { mutableStateOf("") }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        val text = M3u.write(lists.items(exporting))
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray()) } }.isSuccess }
+            say(if (ok) "Playlist saved" else "The playlist could not be saved")
+        }
+    }
+    val bin = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) { val recents = RecentVideos(context); picked.forEach(recents::remove); picked = emptyList(); refresh++; onChange(); say("Moved to the bin. Android deletes them after 30 days.") }
     }
     val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
@@ -105,8 +158,8 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
         }
         item(key = "sources", span = full) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*")) }
-                Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { link = true }
+                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream")) }
+                Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { guarded { wantsLink.value = true } }
                 Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
                 Source(Icons.Rounded.Lock, "Private", Modifier.weight(1f), onPrivate)
             }
@@ -133,43 +186,81 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, play: (List
         }
         item(key = "search", span = full) {
             TextField(
-                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("Search ${videos.size} videos") },
+                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}") },
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
             )
         }
+        if (picked.isNotEmpty()) item(key = "picked", span = full) {
+            val chosen = shown.filter { it.uri in picked }.map { RecentVideo(it.uri, it.title) }
+            Card(shape = RoundedCornerShape(22.dp)) {
+                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { picked = emptyList() }) { Icon(Icons.Rounded.Close, "Stop selecting") }
+                    Text("${chosen.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { picked = shown.map { it.uri } }) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                    IconButton(enabled = chosen.isNotEmpty(), onClick = { picked = emptyList(); play(chosen, chosen[0].uri, false) }) { Icon(Icons.Rounded.PlayArrow, "Play selected") }
+                    IconButton(enabled = chosen.isNotEmpty(), onClick = { adding = chosen }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add selected to playlist") }
+                    IconButton(enabled = chosen.isNotEmpty(), onClick = { VideoSharing.share(context, chosen) }) { Icon(Icons.Rounded.Share, "Share selected") }
+                    if (Build.VERSION.SDK_INT >= 30 && playlist == null) IconButton(enabled = chosen.isNotEmpty(), onClick = { guarded {
+                        bin.launch(IntentSenderRequest.Builder(MediaStore.createTrashRequest(context.contentResolver, chosen.map { Uri.parse(it.uri) }, true).intentSender).build())
+                    } }) { Icon(Icons.Rounded.Delete, "Move selected to bin", tint = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
         item(key = "filters", span = full) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = { wide = !wide }) { Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show large") }
+                FilterChip(selected = music, onClick = { playlist = null; folder = null; picked = emptyList(); if (music) music = false else if (musicLibrary.allowed()) music = true else askMusic.launch(MusicLibrary.permission) }, label = { Text("Music") }, leadingIcon = { Icon(Icons.Rounded.MusicNote, null) })
+                listNames.forEach { n -> FilterChip(selected = playlist == n, onClick = { picked = emptyList(); playlist = if (playlist == n) null else n }, label = { Text(n) }, leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, null) }) }
+                playlist?.let { n ->
+                    AssistChip(onClick = { editing = n }, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
+                    AssistChip(onClick = { exporting = n; exporter.launch("$n.m3u") }, label = { Text("Save as file") }, leadingIcon = { Icon(Icons.Rounded.Save, null) })
+                    return@Row
+                }
                 AssistChip(onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] }, label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.SwapVert, "Sort by") })
                 FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") }, leadingIcon = { Icon(Icons.Rounded.Star, null) })
                 FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All") })
                 LibraryRules.folders(videos).forEach { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
             }
         }
-        if (all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (if (music) songs == null else all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (shown.isEmpty()) item(key = "empty", span = full) {
-            Text(if (query.isEmpty() && !onlyFavourites) "No videos found." else "No videos match.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(shown, key = { it.uri }) { v ->
             VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
-                modifier = Modifier.animateItem(), onHold = { held = recent.firstOrNull { it.uri == v.uri }?.copy(title = v.title) ?: RecentVideo(v.uri, v.title) },
-            ) { playVideo(v.uri, shown) }
+                modifier = Modifier.animateItem().then(if (v.uri in picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier),
+                onHold = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else held = recent.firstOrNull { it.uri == v.uri }?.copy(title = v.title) ?: RecentVideo(v.uri, v.title) },
+            ) { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else playVideo(v.uri, shown) }
         }
     }
     openSeries?.let { first -> SeriesRules.of(series, first) }?.let { s ->
         SeriesSheet(s, watched, recent, onDismiss = { openSeries = null }, onMark = { uri, on -> marks.setWatched(uri, on); watched = marks.watched() }) { uri -> openSeries = null; playVideo(uri, emptyList()) }
     }
     held?.let { v ->
-        VideoMenu(v, videos.firstOrNull { it.uri == v.uri }, recent.any { it.uri == v.uri }, marks, onDismiss = { held = null }, onChange = { favourites = marks.favourites(); refresh++; onChange() }) {
-            playVideo(v.uri, shown.takeIf { list -> list.any { it.uri == v.uri } } ?: listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)))
+        VideoMenu(v, videos.firstOrNull { it.uri == v.uri }, recent.any { it.uri == v.uri }, marks, onDismiss = { held = null }, onChange = { favourites = marks.favourites(); refresh++; onChange() },
+            playlist = playlist?.takeIf { shown.any { it.uri == v.uri } }, onSelect = if (shown.any { it.uri == v.uri }) ({ picked = listOf(v.uri) }) else null, guarded = guarded) { soundOnly ->
+            playVideo(v.uri, shown.takeIf { list -> list.any { it.uri == v.uri } } ?: listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)), soundOnly)
         }
     }
-    if (link) LinkDialog(onDismiss = { link = false }) { url -> link = false; play(listOf(RecentVideo(url, StreamLink.title(url))), url) }
+    if (wantsLink.value) LinkDialog(onDismiss = { wantsLink.value = false }) { url -> wantsLink.value = false; openLink(url) }
+    adding?.let { list -> PlaylistDialog(list, onDismiss = { adding = null }) { adding = null; picked = emptyList(); listNames = lists.names(); say(it) } }
+    editing?.let { n ->
+        var name by remember(n) { mutableStateOf(n) }
+        val taken = name.trim() != n && name.trim() in listNames
+        AlertDialog(
+            onDismissRequest = { editing = null }, title = { Text("Playlist") },
+            text = { OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") }, isError = taken, supportingText = if (taken) ({ Text("This name exists already") }) else null) },
+            confirmButton = { TextButton(enabled = name.isNotBlank() && !taken, onClick = { lists.rename(n, name.trim()); listNames = lists.names(); playlist = name.trim(); editing = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { lists.delete(n); listNames = lists.names(); playlist = null; editing = null }) { Text("Delete playlist", color = MaterialTheme.colorScheme.error) } },
+        )
+    }
 }
+
+private fun List<String>.toggled(uri: String) = if (uri in this) this - uri else this + uri
 
 /** All episodes in order. The tick says that one was watched and can be set by hand. */
 @Composable
@@ -250,7 +341,7 @@ private fun Picture(context: Context, uri: String, title: String, width: Int) {
     }
     val hue = AmbientRules.hue(title)
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.55f), Color.hsv((hue + 50) % 360, 0.6f, 0.3f)))), contentAlignment = Alignment.Center) {
-        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = Color(0x88FFFFFF))
+        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(if (MusicFiles.isMusic(uri)) Icons.Rounded.MusicNote else Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = Color(0x88FFFFFF))
     }
 }
 
@@ -261,7 +352,7 @@ private fun LinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Open link") },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") }, supportingText = { Text("Direct video files, HLS, DASH and RTSP") }) },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") }, supportingText = { Text("Video files, HLS, DASH, RTSP and M3U playlists") }) },
         confirmButton = { TextButton(enabled = url != null, onClick = { url?.let(onOpen) }) { Text("Play") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -17,7 +17,8 @@ internal object GestureRules {
         return if (abs(dx) > abs(dy)) DragKind.SEEK else if (startX < width / 2f) DragKind.BRIGHTNESS else DragKind.VOLUME
     }
 
-    fun level(start: Float, dy: Float, height: Int): Float = (start - dy / (height * 0.7f)).coerceIn(0f, 1f)
+    /** [most] above 1 lets the volume go on into the boost. */
+    fun level(start: Float, dy: Float, height: Int, most: Float = 1f): Float = (start - dy / (height * 0.7f)).coerceIn(0f, most)
 
     fun seekTarget(startMs: Long, dx: Float, width: Int, durationMs: Long): Long {
         val target = startMs + (dx / width * FULL_WIDTH_SEEK_MS).toLong()
@@ -28,7 +29,8 @@ internal object GestureRules {
     fun doubleTap(x: Float, width: Int): Int = if (x < width / 3f) -1 else if (x > width * 2 / 3f) 1 else 0
 }
 
-internal enum class Aspect(val label: String) { FIT("Fit"), CROP("Crop"), STRETCH("Stretch");
+/** [ratio]: a fixed shape, for videos that state a wrong one. */
+internal enum class Aspect(val label: String, val ratio: Float? = null) { FIT("Fit"), CROP("Crop"), STRETCH("Stretch"), TV("4:3", 4 / 3f), WIDE("16:9", 16 / 9f), DOUBLE("2:1", 2f), CINEMA("2.39:1", 2.39f);
     fun next(): Aspect = entries[(ordinal + 1) % entries.size]
 }
 

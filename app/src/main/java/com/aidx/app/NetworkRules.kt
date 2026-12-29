@@ -71,9 +71,12 @@ internal object HttpRules {
         return if (p.size == 3 && (p[0] == "GET" || p[0] == "HEAD") && p[1] == path && p[2].startsWith("HTTP/1.")) p[0] else null
     }
 
+    /** A numeric address inside a home network. Names never count, whatever they look like. */
+    fun atHome(ip: String) = Regex("\\d{1,3}(\\.\\d{1,3}){3}").matches(ip) && (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("169.254.") || Regex("172\\.(1[6-9]|2\\d|3[01])\\..*").matches(ip))
+
     /** The phone's own address other devices at home can reach. Wi-Fi first. */
     fun pickAddress(candidates: List<Pair<String, String>>): String? = candidates
-        .filter { (_, ip) -> ip.startsWith("192.168.") || ip.startsWith("10.") || Regex("172\\.(1[6-9]|2\\d|3[01])\\..*").matches(ip) }
+        .filter { (_, ip) -> atHome(ip) }
         .sortedBy { (name, _) -> if (name.startsWith("wlan")) 0 else if (name.startsWith("eth")) 1 else 2 }.firstOrNull()?.second
 }
 

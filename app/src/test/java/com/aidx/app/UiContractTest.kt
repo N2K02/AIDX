@@ -141,8 +141,8 @@ class UiContractTest {
     }
 
     @Test fun fewSwitchesAndRareThingsFolded() {
-        val playback = main.substringAfter("private fun PlaybackPage(").substringBefore("private fun SpeedTestCard(")
-        assertEquals(3, playback.split("Toggle(").size - 1)
+        val pages = src("app/src/main/java/com/aidx/app/SettingsPages.kt")
+        for (page in pages.split("internal fun ").drop(1).filter { "Page(" in it.substringBefore('{') }) assertTrue("no page is a wall of switches", page.split(" Toggle(").size - 1 <= 7)
         val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
         assertTrue("the row under the video stays short", overlay.substringAfter("private fun BottomArea(").substringBefore("private fun Pill(").split("Pill(").size - 1 <= 9)
         val picture = src("app/src/main/java/com/aidx/app/PlayerSheets.kt").substringAfter("private fun PictureTab(").substringBefore("private fun CastTab(")
@@ -165,6 +165,32 @@ class UiContractTest {
     @Test fun everyVideoStartsInItsOwnColours() {
         val p = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         assertTrue(p.substringAfter("private fun freshColours()").substringBefore("private fun setLook").contains("setLook(PictureLook(help = ui.look.help))"))
-        assertFalse("nothing but the user turns the repair on", p.contains("automatic = true") || p.contains("automatic = settings"))
+        assertEquals("nothing but the user's tap on the offer turns the repair on", 1, p.split("automatic = true").size - 1)
+        assertTrue(p.substringAfter("override fun takeOffer()").substringBefore("override fun scenes()").contains("automatic = true")); assertFalse(p.contains("automatic = settings"))
+    }
+
+    @Test fun theParentalPinCoversWhatItPromises() {
+        val home = src("app/src/main/java/com/aidx/app/HomePage.kt"); val menu = src("app/src/main/java/com/aidx/app/VideoMenu.kt")
+        assertTrue(main.contains("guarded { page = Screen.SETTINGS }") && main.contains("guarded { page = Screen.NETWORK }") && main.contains("guarded { page = Screen.PRIVATE }"))
+        assertTrue(main.contains("guard.locked && page != Screen.HOME") && home.contains("guarded { wantsLink.value = true }"))
+        assertTrue(menu.contains("VideoAction.BIN -> guarded {") && menu.contains("VideoAction.RENAME, VideoAction.PRIVATE -> guarded {"))
+        assertTrue(Regex("guarded \\{\\s+bin\\.launch\\(").containsMatchIn(home) && home.split("createTrashRequest(").size == 2)
+    }
+
+    @Test fun incognitoAndHistoryOffLeaveNoTrace() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.contains("remember = !hidden && settings.history && !Incognito.on &&"))
+    }
+
+    @Test fun theRemoteControlNeverNamesPrivateVideos() {
+        val remote = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private val remote =").substringBefore("// ---- Cast")
+        assertTrue(remote.contains("if (hidden) getString(R.string.private_video)") && remote.contains("if (player == null || hidden) return false"))
+        assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("var remote by flag(\"remote\", false)"))
+    }
+
+    @Test fun musicIsOnlyForTheCarAndAndroid() {
+        val m = src("app/src/main/java/com/aidx/app/MusicService.kt")
+        assertTrue(m.contains("controller.isTrusted") && m.contains("ConnectionResult.reject()"))
+        assertTrue(src("app/src/main/AndroidManifest.xml").contains("com.google.android.gms.car.application"))
     }
 }

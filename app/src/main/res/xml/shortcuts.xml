@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:enabled="true" android:icon="@drawable/ic_play" android:shortcutId="continue" android:shortcutShortLabel="@string/widget_continue">
+        <intent android:action="com.aidx.app.CONTINUE" android:targetClass="com.aidx.app.MainActivity" android:targetPackage="com.aidx.app" />
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/ic_link" android:shortcutId="link" android:shortcutShortLabel="@string/open_link">
+        <intent android:action="com.aidx.app.LINK" android:targetClass="com.aidx.app.MainActivity" android:targetPackage="com.aidx.app" />
+    </shortcut>
+</shortcuts>

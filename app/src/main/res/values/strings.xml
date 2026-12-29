@@ -20,4 +20,9 @@
     <string name="nothing_heard">No speech found yet</string>
     <string name="subtitles_saved">Subtitles saved</string>
     <string name="subtitles_failed">The subtitles could not be saved</string>
+    <string name="widget_continue">Continue watching</string>
+    <string name="widget_nothing">No video watched yet</string>
+    <string name="open_link">Open link</string>
+    <string name="subtitles_found">Subtitles found next to the video</string>
+    <string name="subtitle_unreadable">This subtitle file cannot be read</string>
 </resources>

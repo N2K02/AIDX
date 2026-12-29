@@ -21,9 +21,15 @@ internal class Marks(context: Context) {
     fun bookmarks(uri: String): List<Long> = MarkRules.decode(bookmarks.getString(uri, "").orEmpty())
     fun setBookmarks(uri: String, list: List<Long>) =
         bookmarks.edit().apply { if (list.isEmpty()) remove(uri) else putString(uri, MarkRules.encode(list)) }.apply()
+    private val delays = context.applicationContext.getSharedPreferences(DELAYS, Context.MODE_PRIVATE)
+    /** How much later the sound of this video has to come, in milliseconds. */
+    fun soundDelay(uri: String): Int = delays.getInt(uri, 0)
+    fun setSoundDelay(uri: String, ms: Int) = delays.edit().apply { if (ms == 0) remove(uri) else putInt(uri, ms) }.apply()
     private val watched = context.applicationContext.getSharedPreferences("aidx_watched", Context.MODE_PRIVATE)
     fun watched(): Set<String> = watched.all.keys.toSet()
     fun setWatched(uri: String, on: Boolean) = watched.edit().apply { if (on) putBoolean(uri, true) else remove(uri) }.apply()
+    fun clearWatched() = watched.edit().clear().apply()
     fun favourites(): Set<String> = favourites.getStringSet("uris", emptySet()).orEmpty().toSet()
     fun setFavourites(set: Set<String>) = favourites.edit().putStringSet("uris", set).apply()
+    companion object { const val DELAYS = "aidx_sound_delays" }
 }

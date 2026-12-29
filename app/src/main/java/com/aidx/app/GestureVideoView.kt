@@ -13,6 +13,8 @@ import androidx.media3.ui.PlayerView
 internal interface VideoGestures {
     val enabled: Boolean
     fun tap()
+    /** The user left this swipe switched on. */
+    fun wants(kind: DragKind): Boolean
     fun doubleTap(side: Int)
     fun hold(on: Boolean)
     fun dragStart(kind: DragKind)
@@ -78,7 +80,7 @@ internal class GestureVideoView(context: Context, private val gestures: VideoGes
             } else if (gestures.enabled && !holding) {
                 val dx = event.x - startX
                 val dy = event.y - startY
-                if (kind == null) kind = GestureRules.classify(startX, startY, dx, dy, width, height, slop)?.also(gestures::dragStart)
+                if (kind == null) kind = GestureRules.classify(startX, startY, dx, dy, width, height, slop)?.takeIf(gestures::wants)?.also(gestures::dragStart)
                 kind?.let { gestures.drag(it, dx, dy) }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

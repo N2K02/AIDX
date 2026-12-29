@@ -104,5 +104,5 @@ class PlayerRulesTest {
         assertEquals(602, AudioEffects.boostMillibels(900))
     }
 
-    @Test fun aspectCycles() { assertEquals(Aspect.FIT, Aspect.STRETCH.next()) }
+    @Test fun aspectCycles() { var a = Aspect.FIT; repeat(Aspect.entries.size) { a = a.next() }; assertEquals(Aspect.FIT, a); assertEquals(16 / 9f, Aspect.WIDE.ratio!!, 0f) }
 }

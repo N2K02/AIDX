@@ -46,6 +46,43 @@ internal class AppSettings(context: Context) {
     var intros: String
         get() = prefs.getString("intros", null).orEmpty()
         set(v) = prefs.edit().putString("intros", v).apply()
+    // ---- What the user prefers
+    /** Videos continue where they stopped. */
+    var resume by flag("resume", true)
+    var turn: Turn
+        get() = parseEnum(prefs.getString("turn", null), Turn.PHONE)
+        set(v) = prefs.edit().putString("turn", v.name).apply()
+    var shade: Shade
+        get() = parseEnum(prefs.getString("shade", null), Shade.SYSTEM)
+        set(v) = prefs.edit().putString("shade", v.name).apply()
+    var askMobile by flag("askMobile", false)
+    var keepSpeed by flag("keepSpeed", false)
+    var speed by number("speed", 1f, 0.25f..4f)
+    var swipeSeek by flag("swipeSeek", true)
+    var swipeVolume by flag("swipeVolume", true)
+    var swipeBrightness by flag("swipeBrightness", true)
+    var tapSkip by flag("tapSkip", true)
+    var pinch by flag("pinch", true)
+    var holdSpeed by number("holdSpeed", 2f, 1.25f..4f)
+    var skipSeconds by number("skipSeconds", 10f, 5f..60f)
+    var hideSeconds by number("hideSeconds", 3.5f, 2f..15f)
+    var keepBrightness by flag("keepBrightness", false)
+    /** Brightness of the player, below zero for the phone's own. */
+    var brightness by number("brightness", -1f, -1f..1f)
+    var headsetResume by flag("headsetResume", false)
+    var bands by text("bands")
+    var audioLanguage by text("audioLanguage")
+    var textLanguage by text("textLanguage")
+    var textLetters by text("textLetters")
+    var findSubtitles by flag("findSubtitles", true)
+    var subtitleFolders by set("subtitleFolders")
+    var subtitleStyle: SubtitleStyle
+        get() = SubtitleStyle.load(prefs.getString("subtitleStyle", null).orEmpty())
+        set(v) = prefs.edit().putString("subtitleStyle", v.save()).apply()
+    var hiddenFolders by set("hiddenFolders")
+    var history by flag("history", true)
+    var remote by flag("remote", false)
+
     var clearVoices by flag("clearVoices", false)
     var immersive by flag("immersive", true)
     var speech by flag("speech", false)
@@ -65,6 +102,23 @@ internal class AppSettings(context: Context) {
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) = prefs.edit().putBoolean(name, value).apply()
     }
 
+    private fun text(name: String) = object : ReadWriteProperty<Any?, String> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>) = prefs.getString(name, null).orEmpty()
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) = prefs.edit().putString(name, value).apply()
+    }
+    /** Values from a backup may be anything, so they are kept inside [range]. */
+    private fun number(name: String, default: Float, range: ClosedFloatingPointRange<Float>) = object : ReadWriteProperty<Any?, Float> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>) = prefs.getFloat(name, default).coerceIn(range)
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Float) = prefs.edit().putFloat(name, value).apply()
+    }
+    private fun set(name: String) = object : ReadWriteProperty<Any?, Set<String>> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>) = prefs.getStringSet(name, null).orEmpty().toSet()
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Set<String>) = prefs.edit().putStringSet(name, value).apply()
+    }
+
     /** Everything learned about this phone. */
     fun forgetLessons() { brain = ""; experience = ""; costs = ""; mix = ""; chip = "" }
 }
+
+/** Watching without a trace, until AIDX is closed. */
+internal object Incognito { @Volatile var on = false }
