@@ -305,7 +305,6 @@ class PlayerActivity : ComponentActivity() {
         settings.mix = mix.save()
         settings.chip = tuning.chip.save()
         report()
-        learnTaste()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && settings.background && p.isPlaying && !isFinishing) showVideo(p, false) else { stop(); speech?.stop(); speech = null }
