@@ -46,8 +46,9 @@ import kotlin.math.sin
 
 internal data class TrackChoice(val label: String, val group: Int, val track: Int, val selected: Boolean)
 internal enum class Panel { NONE, MORE, QUEUE, SCENES }
-/** A button that appears by itself at the right moment. Without [seekTo] it starts the next video. */
+/** A button that appears by itself at the right moment. Without [seekTo] it starts the next video, or repairs faded colours for [REPAIR]. */
 internal data class Offer(val label: String, val seekTo: Long?)
+internal const val REPAIR = "Repair faded colours"
 
 /** Everything the player screen shows. The activity writes it, Compose reads it. */
 internal class PlayerUi {
@@ -210,7 +211,7 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
             SkipFlash(ui.flash)
             ui.offer?.let { o ->
                 AnimatedVisibility(!ui.locked, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = if (visible) 140.dp else 36.dp), enter = fadeIn() + slideInHorizontally { it / 2 }, exit = fadeOut()) {
-                    Button(onClick = actions::takeOffer) { Text(o.label); Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.SkipNext, null) }
+                    Button(onClick = actions::takeOffer) { Text(o.label); Spacer(Modifier.width(6.dp)); if (o.label != REPAIR) Icon(Icons.Rounded.SkipNext, null) }
                 }
             }
             ui.level?.let { (kind, value) -> LevelPill(kind, value, Modifier.align(if (kind == DragKind.VOLUME) Alignment.CenterStart else Alignment.CenterEnd)) }

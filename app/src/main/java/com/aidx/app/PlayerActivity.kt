@@ -568,6 +568,7 @@ class PlayerActivity : ComponentActivity() {
         val next = queue.getOrNull(index + 1)
         ui.offer = when {
             skip != null -> Offer("Skip intro", skip)
+            SystemClock.elapsedRealtime() < fadedUntilMs && !ui.look.automatic -> Offer(REPAIR, null)
             next != null && p.duration > 300_000 && SeriesRules.seen(at, p.duration) -> Offer(SeriesRules.parse(next.title)?.let { "Next: ${it.label}" } ?: "Next video", null)
             else -> null
         }
@@ -644,6 +645,7 @@ class PlayerActivity : ComponentActivity() {
         ui.aidx = decoder == "AIDX"
         ui.stage = EngineStats.stage
         if (ticks % 4 == 0) hearing()
+        if (ticks % 4 == 2 && p.isPlaying) lookForFading(now)
         ui.chip = if (ui.aidx) null else EngineStats.chip
         ui.judging = EngineStats.upscaleMs > 0f || EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
         speech?.busy = ui.aidx && EngineStats.threads >= 5
@@ -652,7 +654,7 @@ class PlayerActivity : ComponentActivity() {
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
         ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
-        if (ticks % 40 == 0 && p.isPlaying && ui.look.automatic) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
+        if (ticks % 40 == 0 && p.isPlaying) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
         if (ticks % 40 == 0 && p.isPlaying) threads.update(now, threadStats()).takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", "threads $it") }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
@@ -743,9 +745,17 @@ class PlayerActivity : ComponentActivity() {
     }.getOrDefault(emptyList())
 
     // ---- Colours
+    private val fadedFilm = FadedFilm()
+    /** Until when the repair is offered; -1 once it was, so it is offered once per video. */
+    private var fadedUntilMs = 0L
+    private fun lookForFading(now: Long) {
+        if (fadedUntilMs != 0L || !ui.brainOn || ui.look.changed) return
+        if (EngineStats.scene?.let(fadedFilm::faded) == true) fadedUntilMs = now + 12_000
+    }
     /** Every video starts with its own colours, exactly as they were made. Changes belong to one video; only colour vision help stays. */
     private fun freshColours() {
         colourAsked = false
+        fadedFilm.forget(); fadedUntilMs = 0L
         EngineStats.scene = null
         ui.compare = false; tuning.compare = false
         setLook(PictureLook(help = ui.look.help))
@@ -1005,7 +1015,7 @@ class PlayerActivity : ComponentActivity() {
             if (p.playbackState == Player.STATE_BUFFERING) return // the last step is still on its way
             seek(FrameStep.target(if (shownUs >= 0) shownUs else p.currentPosition * 1000, realFps(p.videoFormat?.frameRate ?: 0f), forward))
         }
-        override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.seekTo != null) seek(o.seekTo) else next() }
+        override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.label == REPAIR) { fadedUntilMs = -1L; look(ui.look.copy(automatic = true)) } else if (o.seekTo != null) seek(o.seekTo) else next() }
         override fun scenes() { ui.panel = Panel.SCENES; if (ui.scenes.isEmpty()) findScenes() }
         override fun sceneWords(atMs: Long): String = speech?.track?.all().orEmpty().firstOrNull { it.startMs in atMs..atMs + 60_000 }?.text.orEmpty()
         override fun immersive(on: Boolean) { ui.immersive = on; settings.immersive = on; tuning.room.wanted = on }

@@ -53,10 +53,10 @@ internal object AidxNative {
     /** Fills [out] with the strength of the clean-up (-1: not judged yet), the milliseconds judging took, and 1 when the NPU did it. */
     external fun screenJudge(screen: Long, out: FloatArray)
 
-    /** Fills [out] with the ten corrections of the colour repair. */
+    /** Fills [out] with the four numbers of the colour repair and how soft the video is. */
     external fun screenColour(screen: Long, out: FloatArray)
 
-    /** The picture's size on the screen, what AI colour measured in the scene (false: nothing yet), and the black [bars] inside the video. */
+    /** The picture's size on the screen, what was measured in the scene (false: nothing yet), and the black [bars] inside the video. */
     external fun screenSeen(screen: Long, size: IntArray, scene: FloatArray, bars: FloatArray): Boolean
 
     external fun npuName(): String

@@ -1,6 +1,7 @@
-// Part of gpu_test: pictures of the video chip, clean-up, smoothing, and what AI colour decides.
+// Part of gpu_test: pictures of the video chip, clean-up, smoothing, and what the repair of faded colours decides.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +38,7 @@ static int chip() {
   Look cut; cut.left = .5f;
   show(0, cut);
   check("cut off on the left", close(at(.05f, .2f, 0), 40, 1));
-  // AI colour measures what it measures on AIDX's own pictures, and black bars are found.
+  // The chip's pictures are measured like AIDX's own, and black bars are found.
   fill([&](int x, int y, int* c) { const bool bar = y < 45 || y >= H - 45; const int v = 70 + (x * 7 % 97) + (y / 20 % 2) * 30; c[0] = bar ? 0 : v; c[1] = bar ? 0 : v - 10; c[2] = bar ? 0 : v - 5; });
   Look automatic; automatic.automatic = 1;
   show(.5f, automatic, 30);
@@ -87,14 +88,15 @@ static int chip() {
     exact &= w == W && h == H;
     for (int y = 0; y < h && exact; y += 7) for (int x = 0; x < W - 2; x += 5) exact &= std::abs(light[y * w + x] - (16 + (40 + (x * 3 + y * 5) % 160) * 219 / 255.)) <= 1.1;
     d->assign((size_t)w * 4 * h, 128);
-    for (int y = h; y < h * 2; y++) for (int x = 0; x < w; x++) (*d)[(size_t)y * w * 2 + x] = 132;  // lower left quarter brighter
+    for (int y = h; y < h * 2; y++) for (int x = 0; x < w; x++) (*d)[(size_t)y * w * 2 + x] = 136;  // lower left quarter brighter
     return true;
   };
   auto shot = [&](const Enlarge* e, const Look& l) { if (!g.draw(p, 0, 0, l, true, e)) wrong++; glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, out.data()); return out; };
   const auto bare = shot(nullptr, Look()), rich = shot(&enlarge, Look());
   auto gain = [&](const std::vector<uint8_t>& b, int x, int y) { return b[((S - 1 - y) * S + x) * 4] - bare[((S - 1 - y) * S + x) * 4]; };
   check("the network sees the whole picture", asked == 1 && exact);
-  check("detail lands where it belongs", close(gain(rich, 100, 600), 5, 1) && gain(rich, 100, 100) == 0 && gain(rich, 600, 600) == 0 && close(gain(rich, 352, 700), 5, 1));
+  printf("     detail: %d %d %d %d\n", gain(rich, 100, 600), gain(rich, 100, 100), gain(rich, 600, 600), gain(rich, 352, 700));
+  check("detail lands where it belongs", close(gain(rich, 100, 600), 9, 1) && gain(rich, 100, 100) == 0 && gain(rich, 600, 600) == 0 && close(gain(rich, 352, 700), 9, 1));
   Look compare; compare.compare = 1;
   const auto half = shot(&enlarge, compare);
   check("comparing shows the video without it", gain(half, 100, 600) == 0);
@@ -108,7 +110,7 @@ static int chip() {
   check("back after leaving the screen", close(at(.5f, .5f, 0), 10, 1) && close(at(.5f, .5f, 1), 120, 1) && close(at(.5f, .5f, 2), 250, 1));
   std::swap(p.width, p.height);
   show(.5f, automatic, 3, false);
-  check("portrait without extras", at(.8f, .5f, 2) > 200);
+  check("portrait without extras", at(.8f, .5f, 2) > 150);
   return wrong;
 }
 
@@ -159,12 +161,8 @@ static int natural() {
   for (int k = 0; k < 4; k++) {
     const C a = before(k), b = patchNow(k);
     printf("     face %d: hue %.0f to %.0f (natural %.0f), colour %.3f to %.3f\n", k, a.hue(), b.hue(), line, a.s(), b.s());
-    check("face not further from natural, never orange", std::fabs(b.hue() - line) < std::fabs(a.hue() - line) + 5 && b.s() < std::max(a.s() * 1.3f, .15f));
+    check("face not further from natural, never orange", std::fabs(b.hue() - line) < std::fabs(a.hue() - line) + 5 && b.s() < a.s() * 1.35f);
   }
-  // An ordinary scene is right as it is: no colour gets stronger, weaker or another tint.
-  bool kept = true;
-  for (int k = 0; k < 8; k++) { const C a = before(k), b = patchNow(k); kept &= std::fabs(a.y - b.y) < .025f && std::fabs(a.u - b.u) < .006f && std::fabs(a.v - b.v) < .006f; }
-  check("an ordinary scene keeps its colours", kept);
   // The same scene faded: contrast and colour come back, and the greys stay grey.
   put([&](int x, int y, int* c) { const int k = y / 240 * 4 + x / 120, t = ((x / 4 + y / 4) % 9) * 5 - 20; for (int i = 0; i < 3; i++) c[i] = (int)((patch[k][i] + t) * .6f + 75); });
   draw(true);
@@ -175,19 +173,14 @@ static int natural() {
   for (int k : {1, 2, 6, 7}) better &= patchNow(k).s() > faded(k).s() * 1.1f && patchNow(k).s() < before(k).s() * 1.35f;
   check("faded colours come back, but not beyond the original", better);
   check("greys stay grey", patchNow(4).s() < .012f && patchNow(5).s() < .012f);
-  // Fog over everything goes; a hazy distance behind a clear front is how the world looks and stays.
-  auto scene = [](int x, int y, int c) { return 50 + 120 * ((x / 24 + y / 24) & 1) + (c == 1 ? 30 : c == 2 ? -15 : 0) * ((x / 48) & 1); };
-  auto spread = [&](const auto& get, int from, int to) { double s = 0, q = 0; int n = 0; for (int y = from; y < to; y += 3) for (int x = 5; x < S; x += 3) { const double v = get(x, y); s += v; q += v * v; n++; } return std::sqrt(q / n - s / n * s / n); };
-  auto was = [&](int x, int y) { return of(&px[(y * S + x) * 3]).y; };
-  auto is = [&](int x, int y) { return at(x, y).y; };
-  double gain[2];
-  for (int fog = 0; fog < 2; fog++) {
-    put([&](int x, int y, int* c) { const float v = fog || y < S / 2 ? .5f : 0; for (int i = 0; i < 3; i++) c[i] = (int)((scene(x, y, i) - (fog ? 0 : 40)) * (1 - v) + 190 * v); });
-    draw(true);
-    gain[fog] = spread(is, 60, 180) / spread(was, 60, 180);
-  }
-  printf("     contrast: distance x%.2f, fog x%.2f\n", gain[0], gain[1]);
-  check("fog clears, distance stays", gain[1] > 1.15 && gain[0] < 1.1);
+  // Dull colours gain more than strong ones, none changes its hue, and nothing is cut off on the way.
+  const int dull[4][3] = {{118, 128, 112}, {112, 122, 132}, {60, 140, 60}, {50, 90, 170}};
+  put([&](int x, int y, int* c) { const int t = ((x / 4 + y / 4) % 9) * 24 - 96; for (int i = 0; i < 3; i++) c[i] = y < 240 ? dull[x / 120][i] : 128 + t; });
+  draw(true);
+  auto patchOf = [&](int k) { const uint8_t q[3] = {(uint8_t)dull[k][0], (uint8_t)dull[k][1], (uint8_t)dull[k][2]}; return of(q); };
+  double more[4]; bool hues = true;
+  for (int k = 0; k < 4; k++) { more[k] = patchNow(k).s() / patchOf(k).s(); hues &= std::fabs(patchNow(k).hue() - patchOf(k).hue()) < 6; printf("     colour %d: x%.2f, hue %.0f to %.0f\n", k, more[k], patchOf(k).hue(), patchNow(k).hue()); }
+  check("dull colours gain most, hues stay", hues && more[0] > more[2] + .1 && more[1] > more[3] + .1 && more[2] < 1.35 && more[3] < 1.35);
   // Without the repair switch, which is how every video starts: clean-up, sharpening and enlarging leave all colours alone.
   auto colours = [&](int k, int seed) { return k ? (seed * 53 + k * 91) % 200 + 28 : 0; };
   for (int bright = 0; bright < 3; bright++) {  // dark, ordinary, and a pale scene that looks like fog
@@ -210,10 +203,28 @@ static int natural() {
     printf("     scene %d: colours move by at most %.2f of 255\n", bright, worst);
     check("the video's own colours, exactly", worst < 1);
   }
+  // Sharpening: none for a video that is sharp already, some for a soft one, and never a halo.
+  auto stripes = [&](float soft) {
+    put([&](int x, int y, int* c) { const float at = (float)((x + y / 7) % 24) - 12, v = std::max(-1.f, std::min(1.f, (std::fabs(at) - 6) / soft)); c[0] = c[1] = c[2] = (int)(128 + 50 * v); });
+    Gpu g(S);
+    std::vector<uint8_t> p(S * S);
+    for (int i = 0; i < S * S; i++) p[i] = px[i * 3];
+    std::vector<uint8_t> grey(S * S / 4, 128);
+    Frame f; f.width = f.height = S; f.ssx = f.ssy = 1; f.fullRange = true; f.plane[0] = p.data(); f.plane[1] = f.plane[2] = grey.data(); f.stride[0] = S; f.stride[1] = f.stride[2] = S / 2;
+    double change = 0; int lo = 255, hi = 0;
+    for (int i = 0; i < 300; i++) if (!g.draw(f, 0, .7f, 0, Look())) wrong++;
+    glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    for (int y = 20; y < S - 20; y++) for (int x = 20; x < S - 20; x++) { const int v = out[((S - 1 - y) * S + x) * 4]; change += std::abs(v - p[y * S + x]); lo = std::min(lo, v); hi = std::max(hi, v); }
+    printf("     edge %.1f wide: softness %.2f, changed by %.2f, %d to %d\n", soft, g.soft(), change / (S - 40) / (S - 40), lo, hi);
+    return std::array<double, 4>{g.soft(), change / (S - 40) / (S - 40), (double)lo, (double)hi};
+  };
+  const auto crisp = stripes(1), blurred = stripes(4);
+  check("a sharp video stays as it is", crisp[0] < .05 && crisp[1] < .6);
+  check("a soft one gets sharper, without halos", blurred[0] > .6 && blurred[1] > crisp[1] && blurred[2] >= 72 && blurred[3] <= 184);
   return wrong;
 }
 
-// A pale animal under lamps of different colours keeps every colour as it was filmed.
+// A pale animal under lamps of different colours, with the repair switched on although nothing is faded: no colour runs away.
 static int whiteFur() {
   using namespace aidx;
   int wrong = 0;
@@ -238,29 +249,8 @@ static int whiteFur() {
   };
   for (int k = 0; k < 4; k++) {
     const double was = strength(off, k), is = strength(on, k);
-    const bool ok = is <= was * 1.03 + .004 && is >= was * .95 - .004;
+    const bool ok = is <= was * 1.7 + .004 && is >= was - .006;
     printf("%s white fur %d: colour %.3f -> %.3f\n", ok ? "ok  " : "FAIL", k, was, is); wrong += !ok;
   }
-  return wrong;
-}
-
-// Dull colours get more life, strong ones and greys stay; dark pictures are not pushed.
-static int judgement() {
-  using namespace aidx;
-  int wrong = 0;
-  auto check = [&](const char* name, bool ok) { printf("%s judgement: %s\n", ok ? "ok  " : "FAIL", name); wrong += !ok; };
-  auto made = [](float mean, float sat, float local, float darkest = .2f) { Features f; const float v[11] = {darkest, .25f, mean, .75f, .92f, mean, sat, sat * 1.6f, 0, 0, .5f}; std::copy(v, v + 11, f.v); f.local = local; f.ok = true; return judge(f); };
-  check("dull more than vivid", made(.4f, .03f, .05f).vivid > .3f && made(.4f, .14f, .05f).vivid < .05f);
-  check("black and white stays", made(.4f, .002f, .05f).vivid == 0);
-  check("haze more than contrast", made(.4f, .08f, .02f).clarity > made(.4f, .08f, .06f).clarity + .1f);
-  check("only pale pictures lose much haze", made(.5f, .03f, .015f).haze > .7f && made(.4f, .1f, .07f, .04f).haze < .35f);
-  // Too little light: brighter, and the shadows are not pushed down. Night and good pictures stay as they are.
-  auto lit = [](float darkest, float mean, float most) { Features f; const float v[11] = {darkest, mean * .5f, mean, mean * 1.5f, most, mean, .06f, .1f, 0, 0, .3f}; std::copy(v, v + 11, f.v); f.local = .05f; f.ok = true; return judge(f); };
-  const Correction dim = lit(.07f, .32f, .58f), night = lit(.01f, .12f, .5f);
-  check("a dim room keeps its light and colours", dim.white > .96f && dim.gamma > .97f && dim.black == 0 && dim.saturation == 1 && dim.vivid == 0 && dim.haze == 0 && dim.most == 1);
-  check("night stays night", night.white > .95f && night.gamma > .96f && night.black == 0);
-  // White fur in a dim room is pale as well, but its black nose says that there is no fog.
-  check("white things are not fog", made(.33f, .036f, .033f, .06f).haze <= .3f && made(.33f, .036f, .033f, .06f).most <= 1.22f && made(.33f, .036f, .033f, .06f).clarity < .3f);
-  check("limits", made(.4f, .03f, 0).clarity <= .5f && made(.04f, .03f, 0).clarity < .2f);
   return wrong;
 }

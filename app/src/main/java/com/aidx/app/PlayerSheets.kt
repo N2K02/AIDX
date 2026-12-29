@@ -228,7 +228,7 @@ private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
     if (!ui.picture) Text("Android shows this video directly, for example because it is HDR or protected. Colours cannot be changed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
     Text("Every video plays in its own colours. AI makes it cleaner and sharper without touching them.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Switcher("Repair faded colours", "Only for old, foggy or washed-out videos. Belongs to this video", look.automatic) { actions.look(look.copy(automatic = it)) }
+    Switcher(REPAIR, "Only for old, foggy or washed-out videos. Belongs to this video", look.automatic) { actions.look(look.copy(automatic = it)) }
     Switcher("Compare", "Left half original, right half improved", ui.compare, actions::compare)
     if (ui.cropped) OutlinedButton(onClick = actions::showBars) { Text("Show the black bars again") }
     Chips("Shape", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }

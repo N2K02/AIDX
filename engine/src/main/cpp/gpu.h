@@ -49,18 +49,22 @@ class Gpu {
   float packMs() const { return packMs_; }  // to hand one picture of the chip to the network
   // Tests feed the chip's path from an ordinary texture.
   bool plainTexture = false;
+  float soft() const { return soft_; }  // 0 sharp already, 1 soft
   const Correction& correction() const { return auto_.now(); }
 
  private:
   struct Program { GLuint id = 0; std::map<std::string, GLint> at; };
-  enum Pass { kScreen, kSmall, kBlur, kPiece, kPack };
+  enum Pass { kScreen, kSmall, kPiece, kPack };
   bool fail(const char* w) { err_ = w; release(); return false; }
   bool setup();
   bool attach(EGLNativeWindowType window);
   const Program* use(Pass pass, bool chip);
   GLint at(const Program* p, const char* name);
   void target(int index, int w, int h);
-  void surroundings(bool chip, const ChipPicture* p, int w, int h);
+  void survey(const ChipPicture& p);
+  void examine();
+  // Less detail from the network where the video is damaged, or it would draw the damage finer, and where it is sharp already.
+  float adding() const { return (1 - .6f * faded_) * (.5f + .5f * soft_); }
   void source(const Program* p, bool chip, const ChipPicture* c);
   void read(int kind, int w, int h);
   void collect();
@@ -85,7 +89,8 @@ class Gpu {
   AutoGrade auto_;
   Borders borders_;
   long drawn_ = 0;
-  float faded_ = 0;
+  float faded_ = 0, soft_ = 0, softGoal_ = 0;
+  bool known_ = false;
   Range planeRange_{0, 1, 1};
   float pick_[2] = {1, 0};
   float matrix_[4] = {};

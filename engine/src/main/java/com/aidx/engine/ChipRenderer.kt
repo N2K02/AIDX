@@ -284,7 +284,7 @@ internal fun lookAtScreen(screen: Long, size: IntArray) {
     AidxNative.screenJudge(screen, judge)
     EngineStats.bars = bars
     EngineStats.judge = judge
-    EngineStats.colour = FloatArray(10).also { AidxNative.screenColour(screen, it) }
+    EngineStats.colour = FloatArray(5).also { AidxNative.screenColour(screen, it) }
     EngineStats.screenWidth = size[0]; EngineStats.screenHeight = size[1]
     if (seen) EngineStats.scene = scene
 }

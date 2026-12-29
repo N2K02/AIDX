@@ -47,7 +47,7 @@ float light(float y) { return (y - range.x) * range.y; }
 #endif
 )";
 
-// Small helpers: a small copy of the picture, its blur, and a piece in the video's own pixels.
+// Small helpers: a small copy of the picture, and a piece in the video's own pixels.
 const char* kSmallPass = R"(
 uniform vec2 step1;   // distance between the 4 x 4 samples
 #if PASS == 1
@@ -66,20 +66,7 @@ void main() {
   color = vec4(clamp(vec3(s + matrix.x * c.y, s - matrix.y * c.x - matrix.z * c.y, s + matrix.w * c.x), 0.0, 1.0), 1.0);
 #endif
 }
-#elif PASS == 2
-uniform sampler2D ts;
-uniform bool first;
-void main() {   // brightness, the weakest of the three colours (high where a veil lies over everything), colourfulness
-  vec3 s = vec3(0.0); float n = 0.0;
-  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
-    float w = exp(-float(x * x + y * y) / 4.0);
-    vec3 a = texture(ts, uv + vec2(x, y) * step1).rgb;
-    if (first) { float d = min(a.r, min(a.g, a.b)); a = vec3(dot(a, vec3(0.2126, 0.7152, 0.0722)), d, max(a.r, max(a.g, a.b)) - d); }
-    s += w * a; n += w;
-  }
-  color = vec4(s / n, 1.0);
-}
-#elif PASS == 4
+#elif PASS == 3
 void main() {   // four neighbours in one pixel, so reading them back is quick
   vec4 v; vec2 at = vec2(floor(gl_FragCoord.x) * 4.0 + 0.5, gl_FragCoord.y);
   for (int i = 0; i < 4; i++) v[i] = Y(vec2(min(at.x + float(i), size.x - 0.5), at.y) / size);
@@ -98,13 +85,10 @@ uniform float cover;  // share of its width that the picture fills
 uniform float clean;  // differences between neighbours up to this size count as damage
 uniform float smooth1; // colour steps in soft areas up to this size are smoothed out
 uniform vec4 look;    // brightness, contrast, saturation, gamma
-uniform vec4 fix;     // AI colour: black, white, colour cast u, v
-uniform vec4 fix2;    // AI colour: gamma, saturation, clarity, life for dull colours
-uniform vec3 fix3;    // AI colour: haze per area, care for skin, the most that any colour may gain
+uniform vec4 fix;     // repair of faded colours: black, white, life for dull colours, on
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
 uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
-uniform sampler2D ta; // the surroundings: brightness, veil, colourfulness
 #ifndef CHIP
 uniform bool weave;   // two moments in alternating lines (interlaced video)
 // Bright HDR pictures on an ordinary screen: decode to light, compress what is brighter than paper white, encode.
@@ -147,6 +131,26 @@ vec2 unweave() {
 }
 #endif
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// Into what the screen can show, along the line to grey: the hue stays.
+vec3 fit(vec3 c) {
+  float y = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+  vec3 d = c - y, room = mix(vec3(y), vec3(1.0 - y), step(0.0, d)) / max(abs(d), 1e-4);
+  return clamp(y + d * min(1.0, min(room.r, min(room.g, room.b))), 0.0, 1.0);
+}
+// Dull colours gain, strong ones and faces hardly, greys not at all. In Oklab, where equal steps look equal and a colour
+// can get stronger without turning into another one.
+vec3 enliven(vec3 c, float life) {
+  vec3 l = pow(c, vec3(2.2));
+  l = pow(mat3(0.4122214708, 0.2119034982, 0.0883024619, 0.5363325363, 0.6806995451, 0.2817188376, 0.0514459929, 0.1073969566, 0.6299787005) * l, vec3(1.0 / 3.0));
+  vec3 k = mat3(0.2104542553, 1.9779984951, 0.0259040371, 0.7936177850, -2.4285922050, 0.7827717662, -0.0040720468, 0.4505937099, -0.8086757660) * l;
+  float s = length(k.yz);
+  float face = smoothstep(0.9, 0.98, dot(k.yz / max(s, 1e-4), vec2(0.64, 0.77)));
+  k.yz *= 1.0 + life * smoothstep(0.008, 0.035, s) * (1.0 - smoothstep(0.05, 0.2, s)) * (1.0 - 0.7 * face);
+  l = mat3(1.0, 1.0, 1.0, 0.3963377774, -0.1055613458, -0.0894841775, 0.2158037573, -0.0638541728, -1.2914855480) * k;
+  l = mat3(4.0767416621, -1.2684380046, -0.0041960863, -3.3077115913, 2.6097574011, -0.7034186147, 0.2309699292, -0.3413193965, 1.7076147010) * (l * l * l);
+  return fit(sign(l) * pow(abs(l), vec3(1.0 / 2.2)));
+}
+
 void main() {
   float still = 1.0;
   bool plain = gl_FragCoord.x < split;
@@ -178,7 +182,8 @@ void main() {
     float high = -0.25 * dot(d, vec4(1.0));
     // Sharper, but hardly darker or brighter than what is around: more than that looks painted and closes dark eyes.
     float a = y + min(0.0, min(min(d.x, d.y), min(d.z, d.w))), b = y + max(0.0, max(max(d.x, d.y), max(d.z, d.w)));
-    lowest = a - 0.15 * (b - a) - 0.02; highest = b + 0.15 * (b - a) + 0.02;
+    lowest = a - 0.06 * (b - a) - 0.016; highest = b + 0.06 * (b - a) + 0.016;
+    high *= 1.0 - smoothstep(0.12, 0.4, b - a);  // what has contrast needs none
     if (clean > 0.0 && !plain) {
       // Each neighbour pulls by how close it already is, so edges stay; then only what is stronger is sharpened.
       vec4 w = max(vec4(0.0), 1.0 - abs(d) / clean);
@@ -202,51 +207,13 @@ void main() {
     c = (c - y) / vec2(1.8556, 1.5748);
   } else c = (c - 128.0 / 255.0) * range.z;
 #endif
-  vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look, a = plain ? vec4(0.0, 1.0, 0.0, 0.0) : fix;
-  vec4 b = plain ? vec4(1.0, 1.0, 0.0, 0.0) : fix2;
-  vec3 e = plain ? vec3(0.0, 0.0, 1.0) : fix3;
-  vec2 own = c - a.zw; float light0 = y;
-  vec3 area = b.z > 0.0 ? texture(ta, uv).rgb : vec3(0.0);
-  if (e.x > 0.0 && b.z > 0.0) {
-    // A veil adds the same light everywhere in an area. Taking it away brings back contrast and colour there. Around
-    // the brightness of the area itself, so it does not simply become dark; white stays white.
-    float veil = 0.55 * e.x * smoothstep(0.08, 0.5, area.g - a.x) * (1.0 - 0.6 * smoothstep(0.75, 0.95, area.r));
-    float pivot = mix(area.r, 0.92, 0.35), part = veil * smoothstep(0.04, 0.24, y);  // what is dark has no veil to lose
-    y = (y - pivot * part) / (1.0 - part);
-    c /= 1.0 - veil;
-  }
-  float before = y;
-  if (b.z > 0.0) {  // soft limit: strong edges get no halo, black and white stay
-    float d = y - area.r;
-    y += b.z * d * exp(-d * d * 24.0) * (d < 0.0 ? 0.6 * smoothstep(0.03, 0.3, y) : smoothstep(0.0, 0.12, y)) * smoothstep(1.0, 0.85, y);
-  }
-  y = (y - a.x) / (a.y - a.x);
-  if (b.x != 1.0) y = pow(max(y, 0.0), b.x);
-  c -= a.zw;
-  if (b.z > 0.0) c *= clamp((y + 0.05) / (before + 0.05), 0.8, 1.35);  // colour follows brightness, as it does in real light
-  c *= b.y;
-  float s1 = length(c);
-  if (s1 > 0.004 && (b.w > 0.0 || e.y > 0.0)) {
-    vec2 way = c / s1;
-    const vec2 SKIN = vec2(-0.53, 0.848);  // where faces of every tone lie, from very light to very dark
-    float near = smoothstep(0.86, 0.97, dot(way, SKIN));
-    // Dull colours gain most, the greens and blues of nature a little more, faces less so they never turn orange.
-    float nature = smoothstep(0.1, 0.8, -way.y);
-    c *= 1.0 + b.w * max(0.0, 1.0 - s1 / 0.3) * (1.0 - 0.65 * near) * (1.0 + 0.35 * nature) * smoothstep(0.02, 0.09, s1);
-    float face = e.y * near * smoothstep(0.025, 0.05, s1) * (1.0 - smoothstep(0.2, 0.3, s1)) * smoothstep(0.12, 0.28, y) * (1.0 - smoothstep(0.88, 0.98, y));
-    if (face > 0.0) {
-      vec2 off = c - SKIN * dot(c, SKIN);   // greenish or purple towards the natural line
-      c -= off * 0.45 * face;
-      c *= 1.0 + 0.4 * face * max(0.0, 1.0 - length(c) / 0.12);  // pale faces get some blood
-    }
-  }
-  if (b.z > 0.0) {
-    // All of the above together. What is nearly grey is white, grey or black in life, with a hint of the light around
-    // it; making that hint stronger paints white fur green and purple. Colour may follow brightness, but not run ahead.
-    float have = length(own), now = length(c);
-    float skin = smoothstep(0.8, 0.95, dot(own / max(have, 1e-4), vec2(-0.53, 0.848))) * smoothstep(0.05, 0.09, have);  // a face that has its colour already
-    float most = mix(mix(1.0 + 0.4 * (e.z - 1.0), e.z, smoothstep(0.02, 0.09, have)), 1.0 + 0.3 * (e.z - 1.0), skin) * clamp((y + 0.02) / (light0 + 0.02), 0.8, 1.35);
-    if (now > have * most) c *= have * most / now;
+  vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look;
+  bool repair = fix.w > 0.0 && !plain;
+  if (repair) {
+    float gain = 1.0 / (fix.y - fix.x), t = (y - fix.x) * gain;
+    // Soft ends: nothing is cut off, neither in the shadows nor in the clouds.
+    y = t < 0.08 ? 0.08 * exp(t / 0.08 - 1.0) : t > 0.92 ? 1.0 - 0.08 * exp((0.92 - t) / 0.08) : t;
+    c *= gain;
   }
   c *= k.z;
   y = (y - 0.5) * k.y + 0.5 + k.x;
@@ -255,7 +222,8 @@ void main() {
 #else
   vec4 m = matrix;
 #endif
-  vec3 rgb = clamp(vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x), 0.0, 1.0);
+  vec3 rgb = vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x);
+  rgb = repair ? enliven(fit(rgb), fix.z) : clamp(rgb, 0.0, 1.0);
 #ifndef CHIP
   if (curve > 0) rgb = toScreen(rgb);
 #endif
@@ -361,9 +329,9 @@ const Gpu::Program* Gpu::use(Pass pass, bool chip) {
     glGetProgramiv(p.id, GL_LINK_STATUS, &ok);
     if (!ok) { fail("shader link failed"); return nullptr; }
     glUseProgram(p.id);
-    const char* names[] = {"ty", "tu", "tv", "td", "ta", "tc", "ts"};
-    const int units[] = {0, 1, 2, 3, 4, 5, 4};
-    for (int i = 0; i < 7; i++) glUniform1i(at(&p, names[i]), units[i]);
+    const char* names[] = {"ty", "tu", "tv", "td", "tc"};
+    const int units[] = {0, 1, 2, 3, 5};
+    for (int i = 0; i < 5; i++) glUniform1i(at(&p, names[i]), units[i]);
   }
   glUseProgram(p.id);
   return &p;
@@ -399,38 +367,25 @@ void Gpu::source(const Program* p, bool chip, const ChipPicture* c) {
   glUniformMatrix4fv(at(p, "place"), 1, GL_FALSE, c->matrix);
 }
 
-// Brightness of the surroundings of every point: the picture made small, then blurred.
-void Gpu::surroundings(bool chip, const ChipPicture* c, int w, int h) {
-  const bool tall = h > w;
-  int a = chip ? 480 : 240, b = chip ? 272 : 136;
-  if (tall) std::swap(a, b);
+// A small copy of the chip's picture, to measure it.
+void Gpu::survey(const ChipPicture& c) {
+  int a = 480, b = 272;
+  if (c.height > c.width) std::swap(a, b);
   target(0, a, b);
-  const Program* p = use(kSmall, chip);
+  const Program* p = use(kSmall, true);
   if (!p) return;
-  source(p, chip, c);
+  source(p, true, &c);
   glUniform2f(at(p, "step1"), .25f / a, .25f / b);
-  if (!chip) {
-    glUniform4fv(at(p, "matrix"), 1, matrix_);
-    glUniform1i(at(p, "direct"), direct_);
-    glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
-    glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
-  }
   glDrawArrays(GL_TRIANGLES, 0, 3);
-  if (chip && drawn_ % 12 == 0) read(1, a, b);
-  for (int i = 1; i < 3; i++) {
-    const int m = tall ? 36 : 64, n = tall ? 64 : 36;
-    target(i, m, n);
-    if (!(p = use(kBlur, false))) return;
-    source(p, false, nullptr);
-    glActiveTexture(GL_TEXTURE4);
-    glBindTexture(GL_TEXTURE_2D, small_[i - 1]);
-    glUniform1i(at(p, "first"), i == 1);
-    // The first round gathers whole areas, the second smooths what is left.
-    glUniform2f(at(p, "step1"), (i == 1 ? .4f : 1.6f) / m, (i == 1 ? .4f : 1.6f) / n);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-  }
-  glActiveTexture(GL_TEXTURE4);
-  glBindTexture(GL_TEXTURE_2D, small_[2]);
+  read(1, a, b);
+}
+
+// A new piece in the video's own pixels: for the judge, and to see how sharp the video is.
+void Gpu::examine() {
+  pieceNew_ = true;
+  const float e = edges(piece_.data(), kTile);
+  if (e > 0) softGoal_ = known_ ? softGoal_ * .7f + softness(e) * .3f : softness(e);
+  known_ |= e > 0;
 }
 
 // Asks for the pixels of the current small picture without waiting for them.
@@ -458,7 +413,7 @@ void Gpu::collect() {
     if (reading_ == 2) {
       piece_.resize(n);
       for (int i = 0; i < n; i++) piece_[i] = p[i * 4];
-      pieceNew_ = true;
+      examine();
     } else {
       planes_.resize(n * 3);
       for (int i = 0; i < n; i++) { planes_[i] = p[i * 4 + 1]; planes_[n + i] = p[i * 4 + 2]; planes_[2 * n + i] = p[i * 4]; }
@@ -513,14 +468,13 @@ bool Gpu::tile(std::vector<uint8_t>* out) {
 // Everything that does not depend on where the picture came from.
 bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correction& x, int64_t showAt) {
   faded_ += (clean - faded_) * .05f;  // never a visible jump
-  glUniform1f(at(p, "sharpen"), sharpen);
-  glUniform1f(at(p, "clean"), sharpen > 0 && faded_ > .03f ? faded_ * kReach * .6f : 0);
+  soft_ += (softGoal_ - soft_) * .03f;
+  glUniform1f(at(p, "sharpen"), sharpen * soft_ * .7f);
+  glUniform1f(at(p, "clean"), sharpen > 0 && faded_ > .08f ? faded_ * kReach * .6f : 0);
   // Four more samples per point are only spent where the video is not larger than Full HD.
   glUniform1f(at(p, "smooth1"), sharpen > 0 && (int64_t)w_ * h_ <= 2200000 ? (1.2f + 2 * faded_) / 255 : 0);
   glUniform4f(at(p, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
-  glUniform4f(at(p, "fix"), x.black, x.white, x.u, x.v);
-  glUniform4f(at(p, "fix2"), x.gamma, x.saturation, x.clarity, x.vivid);
-  glUniform3f(at(p, "fix3"), x.haze, x.care, x.most);
+  glUniform4f(at(p, "fix"), x.black, x.white, x.life, x.on);
   glUniform1f(at(p, "split"), look.compare > 0 ? (float)(sw_ / 2) : 0.f);
   glUniformMatrix3fv(at(p, "grade"), 1, GL_TRUE, look.grade);
   glUniform4f(at(p, "crop"), look.left, look.top, 1 - look.left - look.right, 1 - look.top - look.bottom);
@@ -547,8 +501,7 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(kind, k, GL_LINEAR);
   for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(kind, k, GL_CLAMP_TO_EDGE);
   Correction x = look.automatic > 0 ? auto_.step() : Correction();
-  if (!extras) x.clarity = x.haze = 0;
-  if (x.clarity > 0 || drawn_ % 12 == 0) surroundings(true, &c, c.width, c.height);
+  if (drawn_ % 12 == 0) survey(c);
   if (extras && drawn_ % 24 == 6 && std::min(c.width, c.height) >= kTile) {
     target(3, kTile, kTile);
     if (const Program* p = use(kPiece, true)) {
@@ -567,7 +520,7 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   }
   const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, true);
   if (!p) return false;
-  glUniform1f(at(p, "detail"), larger ? 1 - .6f * faded_ : 0.f);
+  glUniform1f(at(p, "detail"), larger ? adding() : 0.f);
   glUniform1f(at(p, "cover"), (float)c.width / ((c.width + 3) / 4 * 4));
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, sw_, sh_);
@@ -606,7 +559,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   const Matrix c = matrix(f.colorspace == 4 ? 2 : f.colorspace, f.width, f.height);
   matrix_[0] = c.rv; matrix_[1] = c.gu; matrix_[2] = c.gv; matrix_[3] = c.bu;
   direct_ = f.colorspace == 4;
-  if (x.clarity > 0) surroundings(false, nullptr, f.width, f.height);
+  if (look.automatic <= 0 && drawn_ % 48 == 0 && f.transfer != 16 && f.transfer != 18) auto_.look(f);  // to know a faded film
   if (drawn_ % 24 == 6 && std::min(f.width, f.height) >= kTile) {
     piece_.resize(kTile * kTile);
     const int left = (f.width - kTile) / 2, top = (f.height - kTile) / 2;
@@ -614,7 +567,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
       const uint8_t* s = f.plane[0] + (size_t)(top + y) * f.stride[0] * (deep ? 2 : 1);
       for (int i = 0; i < kTile; i++) piece_[(size_t)y * kTile + i] = deep ? std::min(255, reinterpret_cast<const uint16_t*>(s)[left + i] >> (f.depth - 8)) : s[left + i];
     }
-    pieceNew_ = true;
+    examine();
   }
   if (drawn_ % 12 == 0) borders_ = borders(f);
   const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, false);
@@ -626,7 +579,7 @@ bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int de
   glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
   glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
   glUniform1i(at(p, "curve"), f.transfer == 16 ? 1 : f.transfer == 18 ? 2 : 0);
-  glUniform1f(at(p, "detail"), f.detail ? 1 - .6f * faded_ : 0.f);
+  glUniform1f(at(p, "detail"), f.detail ? adding() : 0.f);
   glUniform1i(at(p, "weave"), f.interlaced);
   glUniform1i(at(p, "direct"), f.colorspace == 4);
   glUniformMatrix2fv(at(p, "turn"), 1, GL_FALSE, t.m);
@@ -650,7 +603,7 @@ void Gpu::release() {
   }
   dpy_ = EGL_NO_DISPLAY; ctx_ = EGL_NO_CONTEXT; surf_ = EGL_NO_SURFACE; win_ = 0;
   for (auto& p : prog_) p = Program();
-  fence_ = nullptr; pieceNew_ = false; drawn_ = 0;
+  fence_ = nullptr; pieceNew_ = false; drawn_ = 0; known_ = false; softGoal_ = soft_ = 0;
   for (auto& s : sizes_) s[0] = s[1] = 0;
   vao_ = 0; w_ = h_ = depth_ = dw_ = dh_ = sw_ = sh_ = 0;
 }

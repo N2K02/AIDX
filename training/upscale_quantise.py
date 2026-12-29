@@ -32,7 +32,3 @@ o.append('static const Layer kUpscale[4] = {'+', '.join(f'{{{w.shape[2]}, {w.sha
 rng=np.random.default_rng(3); t=np.clip(np.add.outer(np.arange(24)*6,np.arange(32)*4)+rng.integers(0,40,(24,32)),0,255); d=np.round(run(Q,t/255.)*255).astype(int)
 o.append('}  // namespace aidx'); open('upscale_model.h','w').write('\n'.join(o)+'\n')
 open('upscale_check.h','w').write('// Input and expected output of the upscaling network, from the training script.\n#pragma once\n#include <cstdint>\nstatic const uint8_t kCheckIn[24 * 32] = {'+','.join(map(str,t.ravel()))+'};\nstatic const uint8_t kCheckOut[48 * 64] = {'+','.join(map(str,(d+128).ravel()))+'};\n')
-z=np.load('/tmp/colour.npz'); n=int(z['n']); a=lambda v:'{'+','.join(f'{x:.6g}f' for x in np.asarray(v).ravel())+'}'
-c=['// Weights of the colour correction model, trained on the same photos with known faults added.','// kTrust: how far each output may act, measured on photos left out of the training.','#pragma once','namespace aidx {',f'static const float kColourMean[11] = {a(z["mu"])}, kColourSpread[11] = {a(z["sd"])}, kColourTrust[6] = {a(z["alpha"])};']
-for k in range(n): w,b=z[f'w{k}'],z[f'b{k}']; c.append(f'static const float kColourW{k}[{w.shape[0]}][{w.shape[1]}] = '+'{'+',\n'.join(a(r) for r in w)+'};'); c.append(f'static const float kColourB{k}[{len(b)}] = {a(b)};')
-c.append('}  // namespace aidx'); open('colour_model.h','w').write('\n'.join(c)+'\n')

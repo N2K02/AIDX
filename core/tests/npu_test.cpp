@@ -89,7 +89,7 @@ int main() {
   CHECK(range(true).luma == 1 && std::fabs((235 / 255.f - range(false).offset) * range(false).luma - 1) < 1e-5);
   CHECK(matrix(0, 1920, 1080).rv == matrix(2, 0, 0).rv && matrix(0, 640, 480).rv == matrix(1, 0, 0).rv);
   CHECK(matrix(0, 1080, 1920).rv == matrix(2, 0, 0).rv);
-  // AI colour: a washed-out bluish picture is corrected, a good one is left nearly alone, limits hold.
+  // Repair of faded colours: a washed-out picture gets its range back, a good one keeps it, night stays night.
   std::vector<uint8_t> y1, u1, v1;
   auto picture = [&](double lo, double hi, double power, double colour, int cast, int bars = 0) {
     y1.assign(640 * 480, 16); u1.assign(320 * 240, 128); v1.assign(320 * 240, 128);
@@ -104,11 +104,14 @@ int main() {
   };
   const Correction g = judge(features(picture(0, 1, 1, 1, 0)));
   const Correction wash = judge(features(picture(.12, .8, 1, .7, 9)));
-  printf("good: %.3f %.3f %.3f %.3f %.3f %.3f\nwashed out: %.3f %.3f %.3f %.3f %.3f %.3f\n", g.black, g.white, g.u, g.v, g.gamma, g.saturation, wash.black, wash.white, wash.u, wash.v, wash.gamma, wash.saturation);
-  CHECK(g.black < .03f && g.white > .95f && std::fabs(g.u) < .01f && std::fabs(g.v) < .01f && std::fabs(g.gamma - 1) < .15f && std::fabs(g.saturation - 1) < .15f);
-  CHECK(wash.black > .03f && wash.white < .97f && wash.u > .002f && wash.saturation > g.saturation);
+  printf("good: %.3f %.3f %.3f\nwashed out: %.3f %.3f %.3f\n", g.black, g.white, g.life, wash.black, wash.white, wash.life);
+  CHECK(g.black < .01f && g.white > .98f);
+  CHECK(wash.black > .08f && wash.black < .13f && wash.white < .93f && wash.white > .82f);
   const Correction dark = judge(features(picture(0, .11, 1, 1, 0)));
-  CHECK(dark.white >= .78f && dark.gamma >= .75f);
+  CHECK(dark.white > .98f && dark.black < .01f);
+  const Correction flat = judge(features(picture(.4, .55, 1, 1, 0)));
+  CHECK(flat.white - flat.black > .55f);  // never blown up beyond what the video can bear
+  CHECK(judge(features(picture(.12, .8, 1, 0, 0))).life == 0);  // black-and-white films stay that way
   // Black bars do not make a washed-out picture look right.
   const Correction barred = judge(features(picture(.12, .8, 1, .7, 9, 64)));
   CHECK(std::fabs(barred.black - wash.black) < .01f && std::fabs(barred.white - wash.white) < .02f);

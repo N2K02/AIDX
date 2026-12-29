@@ -169,13 +169,15 @@ static void report(JNIEnv* e, const Upscaler& u, float extra, jfloatArray out) {
 }
 FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<Screen>(h)->upscaler, as<Screen>(h)->handing, out); }
 
-// What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care.
+// What the repair of faded colours does right now (black, white, life, on), and how soft the video is.
 FN(void, screenColour)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
   const auto& g = as<Screen>(h)->gpu;
-  e->SetFloatArrayRegion(out, 0, 10, &g.correction().black);
+  e->SetFloatArrayRegion(out, 0, 4, &g.correction().black);
+  const jfloat soft = g.soft();
+  e->SetFloatArrayRegion(out, 4, 1, &soft);
 }
 
-// Fills size with the screen's pixels, scene with what AI colour measured and bars with the black borders inside the
+// Fills size with the screen's pixels, scene with what the picture measured and bars with the black borders inside the
 // video (left, top, right, bottom, and 1 when known). False before the first picture.
 FN(jboolean, screenSeen)(JNIEnv* e, jobject, jlong h, jintArray size, jfloatArray scene, jfloatArray bars) {
   const Gpu& g = as<Screen>(h)->gpu;

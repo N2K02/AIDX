@@ -37,7 +37,7 @@ object EngineStats {
     @Volatile var screenHeight = 0
     /** Black borders inside the video: left, top, right, bottom, and 1 when known. */
     @Volatile var bars: FloatArray? = null
-    /** What AI colour measured in the current scene. */
+    /** What was measured in the current scene. */
     @Volatile var scene: FloatArray? = null
     /** What AIDX adds to the video chip's pictures; null while the chip draws by itself or does not play. */
     @Volatile var chip: ChipWork? = null
@@ -45,13 +45,13 @@ object EngineStats {
     @Volatile var judge = floatArrayOf(-1f, 0f, 0f)
     /** Milliseconds the NPU needs to enlarge one picture of the video chip; 0 while it does not. */
     @Volatile var upscaleMs = 0f
-    /** What AI colour measures and corrects right now, for finding problems. */
+    /** The repair of faded colours and how soft the video is, for finding problems. */
     @Volatile var colour: FloatArray? = null
     fun colours(): String {
         val s = scene; val c = colour
-        if (s == null || c == null || s.size < 11 || c.size < 10) return ""
-        return "colours: light %.2f %.2f %.2f %.2f %.2f, mean %.2f, colourful %.3f, greys %.2f | black %.3f white %.3f cast %.3f %.3f gamma %.2f saturation %.2f clarity %.2f vivid %.2f haze %.2f".format(
-            java.util.Locale.ROOT, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[10], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8])
+        if (s == null || c == null || s.size < 11 || c.size < 5) return ""
+        return "colours: light %.2f %.2f %.2f %.2f %.2f, mean %.2f, colourful %.3f, greys %.2f | repair %.0f: black %.3f white %.3f life %.2f | soft %.2f".format(
+            java.util.Locale.ROOT, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[10], c[3], c[0], c[1], c[2], c[4])
     }
     /** False once the NPU refused or failed in this video. */
     @Volatile var npuUsable = true
