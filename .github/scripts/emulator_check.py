@@ -59,7 +59,7 @@ class Internet(http.server.BaseHTTPRequestHandler):
         if path in ("/tv.m3u8", "/shared.m3u8", "/viewed.m3u8"):
             status, kind, body = 200, "text/plain; charset=utf-8", LIST.encode()
         elif path == "/slow.m3u8":
-            time.sleep(6)
+            time.sleep(12)  # a busy emulator takes long to show anything
             status, body = 200, LIST.encode()
         elif path == "/a.png":
             status, kind = 200, "image/png"
@@ -296,7 +296,7 @@ def same_link_again():
 def loading_and_errors():
     """A slow list shows that it loads, a missing one says why"""
     open_link(f"{AT}/slow.m3u8")
-    see("Opening the list", 6)
+    see("Opening the list", 11)
     see("Live One", 20)
     open_link(f"{AT}/tv.m3u8")
     see("tv")
@@ -402,7 +402,7 @@ def from_a_file():
 
 PARTS = {
     "player": [start, loading_and_errors, channels, pause_for_long],
-    "choices": [start, loading_and_errors, rotation_lock, choices_stay, leave_while_it_loads, from_other_apps, from_a_file],
+    "choices": [start, loading_and_errors, rotation_lock, choices_stay, from_other_apps, from_a_file, leave_while_it_loads],
     "public": [start, public_list, search_and_groups, same_link_again, big_list],
 }
 

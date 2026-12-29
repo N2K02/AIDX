@@ -488,6 +488,7 @@ class PlayerActivity : ComponentActivity() {
         p.playWhenReady = playWhenReady
         p.prepare()
         player = p
+        updatePip() // it told that it loads before it was known here
         val open = PendingIntent.getActivity(this, 0, Intent(this, PlayerActivity::class.java).setData(Uri.parse(queue[index].uri))
             .setAction(ACTION_RETURN), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, p).setSessionActivity(open).build().also { SessionHolder.session = it }
