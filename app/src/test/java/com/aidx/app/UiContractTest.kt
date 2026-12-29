@@ -75,7 +75,7 @@ class UiContractTest {
         val brain = main.substringAfter("private fun BrainPage(").substringBefore("private fun PlaybackPage(")
         assertTrue("one page shows every processor", listOf("CPU", "Chip", "GPU", "NPU").all { brain.contains("Node(\"$it\"") })
         assertFalse("no switches on it", brain.contains("Toggle("))
-        assertTrue(s.substringAfter("fun forgetLessons()").let { f -> listOf("brain", "experience", "costs", "mix", "chip").all { f.contains("$it = \"\"") } && !f.contains("taste =") })
+        assertTrue(s.substringAfter("fun forgetLessons()").let { f -> listOf("brain", "experience", "costs", "mix", "chip").all { f.contains("$it = \"\"") } })
     }
 
     @Test fun aPhoneOnTheChargerNeverSavesBattery() {
@@ -160,5 +160,11 @@ class UiContractTest {
         val names = folder.listFiles()!!.filter { "external fun" in it.readText() }.map { Regex("object (\\w+)").find(it.readText())!!.groupValues[1] }
         assertTrue(names.size >= 4)
         for (n in names) assertTrue("$n would be renamed and could not be called", "com.aidx.engine.$n " in rules)
+    }
+
+    @Test fun everyVideoStartsInItsOwnColours() {
+        val p = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(p.substringAfter("private fun freshColours()").substringBefore("private fun setLook").contains("setLook(PictureLook(help = ui.look.help))"))
+        assertFalse("nothing but the user turns the repair on", p.contains("automatic = true") || p.contains("automatic = settings"))
     }
 }

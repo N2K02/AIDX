@@ -128,16 +128,15 @@ static int realTexture() {
   return !ok;
 }
 
-// Colours as the eye judges them: skin, greys, faded backgrounds, and the numbers of a P3 screen.
+// Colours as the eye judges them: skin, greys, faded pictures.
 static int natural() {
   using namespace aidx;
   int wrong = 0;
   auto check = [&](const char* name, bool ok) { printf("%s natural: %s\n", ok ? "ok  " : "FAIL", name); wrong += !ok; };
   const int S = 480;
   std::vector<uint8_t> px(S * S * 3), out(S * S * 4);
-  auto draw = [&](bool wide, bool automatic) {
+  auto draw = [&](bool automatic) {
     Gpu g(S);
-    g.wideTest = wide;
     std::vector<uint8_t> p(S * S * 3);
     for (int i = 0; i < S * S; i++) { p[i] = px[i * 3 + 1]; p[S * S + i] = px[i * 3 + 2]; p[2 * S * S + i] = px[i * 3]; }
     Frame f; f.width = f.height = S; f.ssx = f.ssy = 0; f.colorspace = 4; f.fullRange = true;
@@ -153,7 +152,7 @@ static int natural() {
   // Eight patches in an ordinary scene: four faces, two of them pale or greenish, two greys, a leaf, a sky.
   const int patch[8][3] = {{241, 194, 173}, {110, 70, 50}, {200, 178, 168}, {176, 150, 112}, {128, 128, 128}, {40, 40, 40}, {98, 122, 84}, {120, 150, 178}};
   put([&](int x, int y, int* c) { const int k = y / 240 * 4 + x / 120, t = ((x / 4 + y / 4) % 9) * 5 - 20; for (int i = 0; i < 3; i++) c[i] = patch[k][i] + t; });
-  draw(false, true);
+  draw(true);
   auto patchNow = [&](int k) { C m{0, 0, 0}; int n = 0; for (int y = 30; y < 210; y += 6) for (int x = 15; x < 105; x += 5) { const C c = at(k % 4 * 120 + x, k / 4 * 240 + y); m.y += c.y; m.u += c.u; m.v += c.v; n++; } return C{m.y / n, m.u / n, m.v / n}; };
   auto before = [&](int k) { const uint8_t q[3] = {(uint8_t)patch[k][0], (uint8_t)patch[k][1], (uint8_t)patch[k][2]}; return of(q); };
   const float line = std::atan2(.848f, -.53f) * 57.2958f;
@@ -168,7 +167,7 @@ static int natural() {
   check("an ordinary scene keeps its colours", kept);
   // The same scene faded: contrast and colour come back, and the greys stay grey.
   put([&](int x, int y, int* c) { const int k = y / 240 * 4 + x / 120, t = ((x / 4 + y / 4) % 9) * 5 - 20; for (int i = 0; i < 3; i++) c[i] = (int)((patch[k][i] + t) * .6f + 75); });
-  draw(false, true);
+  draw(true);
   auto faded = [&](int k) { const uint8_t q[3] = {(uint8_t)(patch[k][0] * .6f + 75), (uint8_t)(patch[k][1] * .6f + 75), (uint8_t)(patch[k][2] * .6f + 75)}; return of(q); };
   printf("     faded: leaf x%.2f, sky x%.2f, pale face x%.2f\n", patchNow(6).s() / faded(6).s(), patchNow(7).s() / faded(7).s(), patchNow(2).s() / faded(2).s());
   bool better = true;
@@ -184,21 +183,33 @@ static int natural() {
   double gain[2];
   for (int fog = 0; fog < 2; fog++) {
     put([&](int x, int y, int* c) { const float v = fog || y < S / 2 ? .5f : 0; for (int i = 0; i < 3; i++) c[i] = (int)((scene(x, y, i) - (fog ? 0 : 40)) * (1 - v) + 190 * v); });
-    draw(false, true);
+    draw(true);
     gain[fog] = spread(is, 60, 180) / spread(was, 60, 180);
   }
   printf("     contrast: distance x%.2f, fog x%.2f\n", gain[0], gain[1]);
   check("fog clears, distance stays", gain[1] > 1.15 && gain[0] < 1.1);
-  // P3: the same grey, the same colours in other numbers, and strong colours reach further than before.
-  put([&](int x, int, int* c) { const int k = x / 160; c[0] = k == 0 ? 120 : k == 1 ? 255 : 30; c[1] = k == 0 ? 120 : k == 1 ? 0 : 200; c[2] = k == 0 ? 120 : k == 1 ? 0 : 60; });
-  draw(true, false);
-  auto raw = [&](int x, int c) { return (int)out[(240 * S + x) * 4 + c]; };
-  printf("     red in P3: %d %d %d\n", raw(240, 0), raw(240, 1), raw(240, 2));
-  check("grey is the same grey", std::abs(raw(80, 0) - 120) <= 1 && std::abs(raw(80, 2) - 120) <= 1);
-  check("red keeps its colour", std::abs(raw(240, 0) - 233) <= 3 && std::abs(raw(240, 1) - 54) <= 4 && std::abs(raw(240, 2) - 40) <= 4);
-  const int plain = raw(400, 1) - raw(400, 0);
-  draw(true, true);
-  check("a wider screen shows the same colours, not stronger ones", std::abs(raw(400, 1) - raw(400, 0) - plain) <= 3);
+  // Without the repair switch, which is how every video starts: clean-up, sharpening and enlarging leave all colours alone.
+  auto colours = [&](int k, int seed) { return k ? (seed * 53 + k * 91) % 200 + 28 : 0; };
+  for (int bright = 0; bright < 3; bright++) {  // dark, ordinary, and a pale scene that looks like fog
+    put([&](int x, int y, int* c) { const int k = y / 80 * 6 + x / 80, t = ((x / 3 + y / 3) % 5) * 3 - 6; for (int i = 0; i < 3; i++) { const int v = colours(i + 1, k); c[i] = (bright == 0 ? v / 3 : bright == 1 ? v : 150 + v / 3) + t; } });
+    Gpu g(S);
+    std::vector<uint8_t> p(S * S * 3), d(S * S * 4);
+    for (int i = 0; i < S * S; i++) { p[i] = px[i * 3 + 1]; p[S * S + i] = px[i * 3 + 2]; p[2 * S * S + i] = px[i * 3]; }
+    for (size_t i = 0; i < d.size(); i++) d[i] = 128 + (int)(i * 7 % 13) - 6;
+    Frame f; f.width = f.height = S; f.ssx = f.ssy = 0; f.colorspace = 4; f.fullRange = true; f.detail = d.data();
+    for (int i = 0; i < 3; i++) { f.plane[i] = p.data() + i * S * S; f.stride[i] = S; }
+    g.clean = .5f;
+    for (int i = 0; i < 40; i++) if (!g.draw(f, 0, .7f, 0, Look())) wrong++;
+    glReadPixels(0, 0, S, S, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    double worst = 0;
+    for (int k = 0; k < 36; k++) for (int i = 0; i < 3; i++) {
+      double was = 0, is = 0; int n = 0;
+      for (int y = k / 6 * 80 + 10; y < k / 6 * 80 + 70; y++) for (int x = k % 6 * 80 + 10; x < k % 6 * 80 + 70; x++) { was += px[(y * S + x) * 3 + i]; is += out[((S - 1 - y) * S + x) * 4 + i]; n++; }
+      worst = std::max(worst, std::fabs(was - is) / n);
+    }
+    printf("     scene %d: colours move by at most %.2f of 255\n", bright, worst);
+    check("the video's own colours, exactly", worst < 1);
+  }
   return wrong;
 }
 

@@ -169,13 +169,10 @@ static void report(JNIEnv* e, const Upscaler& u, float extra, jfloatArray out) {
 }
 FN(void, screenUpscaler)(JNIEnv* e, jobject, jlong h, jfloatArray out) { report(e, as<Screen>(h)->upscaler, as<Screen>(h)->handing, out); }
 
-// What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care; then 1 for a P3 screen.
+// What AI colour does right now: black, white, cast (2), gamma, saturation, clarity, vivid, haze, care.
 FN(void, screenColour)(JNIEnv* e, jobject, jlong h, jfloatArray out) {
   const auto& g = as<Screen>(h)->gpu;
-  jfloat v[11];
-  std::copy_n(&g.correction().black, 10, v);
-  v[10] = g.wide() ? 1.f : 0.f;
-  e->SetFloatArrayRegion(out, 0, 11, v);
+  e->SetFloatArrayRegion(out, 0, 10, &g.correction().black);
 }
 
 // Fills size with the screen's pixels, scene with what AI colour measured and bars with the black borders inside the

@@ -6,7 +6,7 @@ An Android video player with its **own video decoders**, written from scratch in
 | --- | --- |
 | CPU | Reads up to four pictures of compressed data at the same time and rebuilds finished ones, with their rows spread over several cores |
 | Video chip | Decodes what is too heavy for the processor. AIDX still draws its pictures |
-| GPU | AI colour, haze removal, clean-up of compression damage, sharpening, high-quality scaling, deinterlacing (OpenGL ES 3), whoever decoded the picture |
+| GPU | Clean-up of compression damage, sharpening, high-quality scaling, deinterlacing (OpenGL ES 3), whoever decoded the picture |
 | NPU | Judges about twice a second how damaged the video is, beside the playback, and upscales videos to twice their size, by predicting the fine detail that enlarging loses, when the screen is sharper than the video and it is fast enough. It is timed beside the playback before it is used; when it gets too slow it pauses and comes back once it is fast enough again. This works for pictures of the processor and of the video chip, up to 1920x1088. AIDX's own small NNAPI runtime |
 
 A scheduler decides again at every frame. The NPU hands over to the GPU when it falls behind, when the phone is hot or when pictures arrive late, and is tried again after a pause.
@@ -29,10 +29,9 @@ What the user changes by hand stays that way for the rest of the video.
 
 ## A better picture
 
-- **AI colour** keeps the colours and the light the film was made with. It steps in only where something is clearly wrong: a faded or foggy picture gets its contrast and colour back. Pale things, coloured lamps, dim rooms and hazy distances are no faults. Nine good photos come out within 53 dB of themselves; with haze and faded colour added they come about 5 dB closer to the original
+- **Original colours**: every video plays in exactly the colours it was made with. Clean-up, sharpening and upscaling work on brightness detail only. For old, foggy or washed-out videos there is a switch, "Repair faded colours"; it belongs to one video and is off by default, because no rule can tell a pale scene from a faded one for certain
 - **Area by area**: a faded background is cleared more than the people in front of it
 - **Natural colours**: pale skin gets colour and is moved from greenish or purple towards the line on which skin of every tone lies; leaves and skies gain more than the rest
-- **Display P3** where the phone offers it: ordinary colours keep their exact look, strong ones reach a little further
 - **Clean-up before sharpening**: a small network trained on pictures damaged by five real encoders says how strongly to clean, so sharpening brings out the picture and not the compression
 - **Colour steps** in skies and shadows are smoothed and finely dithered, up to Full HD
 - HDR and protected videos go from the chip straight to the screen, as Android shows them best
@@ -73,7 +72,6 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
-- **AI colour** keeps natural colours natural and repairs faded, foggy or tinted pictures. It learns from your own slider changes; **Compare** shows the original on the left half. Not used on HDR
 - Colour presets and help for colour-weak eyes
 - **Press and hold a video**: details of the file, share, open with another app, rename, favourite, watched, play from the beginning, move to the private folder, move to the bin
 - **Skip intro**: compares the sound of an episode with its neighbours, finds the opening they share and offers to skip it. Nothing is uploaded and no list is needed

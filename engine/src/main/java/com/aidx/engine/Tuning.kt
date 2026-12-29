@@ -16,7 +16,7 @@ data class PictureLook(
 
 enum class PicturePreset(val label: String, val look: PictureLook) {
     ORIGINAL("Original", PictureLook()),
-    AUTO("AI colour", PictureLook(automatic = true)),
+    AUTO("Repair", PictureLook(automatic = true)),
     VIVID("Vivid", PictureLook(contrast = 1.08f, saturation = 1.3f)),
     CINEMA("Cinema", PictureLook(contrast = 1.05f, saturation = 0.95f, gamma = 0.95f, temperature = 0.25f)),
     NIGHT("Night", PictureLook(brightness = -0.04f, contrast = 0.92f, gamma = 1.1f, temperature = 0.7f)),

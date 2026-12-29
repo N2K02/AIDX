@@ -49,9 +49,9 @@ object EngineStats {
     @Volatile var colour: FloatArray? = null
     fun colours(): String {
         val s = scene; val c = colour
-        if (s == null || c == null || s.size < 11 || c.size < 11) return ""
-        return "colours: light %.2f %.2f %.2f %.2f %.2f, mean %.2f, colourful %.3f, greys %.2f | black %.3f white %.3f cast %.3f %.3f gamma %.2f saturation %.2f clarity %.2f vivid %.2f haze %.2f%s".format(
-            java.util.Locale.ROOT, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[10], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], if (c[10] > 0f) ", P3" else "")
+        if (s == null || c == null || s.size < 11 || c.size < 10) return ""
+        return "colours: light %.2f %.2f %.2f %.2f %.2f, mean %.2f, colourful %.3f, greys %.2f | black %.3f white %.3f cast %.3f %.3f gamma %.2f saturation %.2f clarity %.2f vivid %.2f haze %.2f".format(
+            java.util.Locale.ROOT, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[10], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8])
     }
     /** False once the NPU refused or failed in this video. */
     @Volatile var npuUsable = true

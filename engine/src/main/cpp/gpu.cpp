@@ -101,7 +101,6 @@ uniform vec4 look;    // brightness, contrast, saturation, gamma
 uniform vec4 fix;     // AI colour: black, white, colour cast u, v
 uniform vec4 fix2;    // AI colour: gamma, saturation, clarity, life for dull colours
 uniform vec3 fix3;    // AI colour: haze per area, care for skin, the most that any colour may gain
-uniform bool wide;    // the screen takes Display P3
 uniform float split;  // pixels from the left that stay untouched, for comparing
 uniform mat3 grade;
 uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
@@ -250,30 +249,19 @@ void main() {
     if (now > have * most) c *= have * most / now;
   }
   c *= k.z;
-  if (s1 > 0.004 && e.y > 0.0) {
-    float near = smoothstep(0.86, 0.97, dot(c / max(length(c), 1e-4), vec2(-0.53, 0.848)));
-    if (wide && !plain) c *= 1.0 + 0.1 * (e.z - 1.0) * smoothstep(0.12, 0.32, length(c)) * (1.0 - near);  // strong colours use what P3 has beyond
-  }
   y = (y - 0.5) * k.y + 0.5 + k.x;
 #ifdef CHIP
   vec4 m = vec4(1.5748, 0.1873, 0.4681, 1.8556);
 #else
   vec4 m = matrix;
 #endif
-  // P3 can show a little more than ordinary video, so what lies just outside is kept until the end.
-  float beyond = wide ? 0.2 : 0.0;
-  vec3 rgb = clamp(vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x), -beyond, 1.0 + beyond);
+  vec3 rgb = clamp(vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x), 0.0, 1.0);
 #ifndef CHIP
-  if (curve > 0) rgb = toScreen(clamp(rgb, 0.0, 1.0));
+  if (curve > 0) rgb = toScreen(rgb);
 #endif
-  if (!plain) rgb = clamp(grade * rgb, -beyond, 1.0 + beyond);
+  if (!plain) rgb = clamp(grade * rgb, 0.0, 1.0);
   if (split > 0.0 && abs(gl_FragCoord.x - split) < 1.5) { color = vec4(1.0); return; }
-  if (k.w != 1.0) rgb = sign(rgb) * pow(abs(rgb), vec3(1.0 / k.w));
-  if (wide) {  // the same colours, written in the numbers of the P3 screen
-    vec3 l = sign(rgb) * pow(abs(rgb), vec3(2.2));
-    l = vec3(dot(l, vec3(0.8225, 0.1774, 0.0)), dot(l, vec3(0.0332, 0.9669, 0.0)), dot(l, vec3(0.0171, 0.0724, 0.9108)));
-    rgb = pow(clamp(l, 0.0, 1.0), vec3(1.0 / 2.2));
-  }
+  if (k.w != 1.0) rgb = pow(rgb, vec3(1.0 / k.w));
   if (smooth1 > 0.0 && !plain) rgb += (noise(gl_FragCoord.xy + 5.0) - 0.5) / 255.0;  // hides the last steps
   color = vec4(rgb, 1.0);
 })";
@@ -334,17 +322,8 @@ bool Gpu::attach(EGLNativeWindowType window) {
     eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
     const EGLint size[] = {EGL_WIDTH, offscreen_, EGL_HEIGHT, offscreen_, EGL_NONE};
-    wide_ = false;
-    if (offscreen_) { surf_ = eglCreatePbufferSurface(dpy_, cfg_, size); wide_ = wideTest; }
-    else {
-      // Display P3 where the phone offers it; Android then maps it to whatever the screen can do.
-      const char* can = eglQueryString(dpy_, EGL_EXTENSIONS);
-      const EGLint p3[] = {0x309D /* EGL_GL_COLORSPACE_KHR */, 0x3490 /* DISPLAY_P3_PASSTHROUGH_EXT */, EGL_NONE};
-      surf_ = EGL_NO_SURFACE;
-      if (can && std::strstr(can, "EGL_EXT_gl_colorspace_display_p3_passthrough")) surf_ = eglCreateWindowSurface(dpy_, cfg_, window, p3);
-      wide_ = surf_ != EGL_NO_SURFACE;
-      if (!wide_) surf_ = eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
-    }
+    // No colour space of its own: Android shows the picture like that of any other player.
+    surf_ = offscreen_ ? eglCreatePbufferSurface(dpy_, cfg_, size) : eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
     if (surf_ == EGL_NO_SURFACE) return fail("could not attach to the screen surface");
     win_ = window; parked_ = false;
   }
@@ -542,7 +521,6 @@ bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correc
   glUniform4f(at(p, "fix"), x.black, x.white, x.u, x.v);
   glUniform4f(at(p, "fix2"), x.gamma, x.saturation, x.clarity, x.vivid);
   glUniform3f(at(p, "fix3"), x.haze, x.care, x.most);
-  glUniform1i(at(p, "wide"), wide_);
   glUniform1f(at(p, "split"), look.compare > 0 ? (float)(sw_ / 2) : 0.f);
   glUniformMatrix3fv(at(p, "grade"), 1, GL_TRUE, look.grade);
   glUniform4f(at(p, "crop"), look.left, look.top, 1 - look.left - look.right, 1 - look.top - look.bottom);
@@ -570,7 +548,7 @@ bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, 
   for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(kind, k, GL_CLAMP_TO_EDGE);
   Correction x = look.automatic > 0 ? auto_.step() : Correction();
   if (!extras) x.clarity = x.haze = 0;
-  if (extras || drawn_ % 12 == 0) surroundings(true, &c, c.width, c.height);
+  if (x.clarity > 0 || drawn_ % 12 == 0) surroundings(true, &c, c.width, c.height);
   if (extras && drawn_ % 24 == 6 && std::min(c.width, c.height) >= kTile) {
     target(3, kTile, kTile);
     if (const Program* p = use(kPiece, true)) {

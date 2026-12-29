@@ -49,9 +49,6 @@ class Gpu {
   float packMs() const { return packMs_; }  // to hand one picture of the chip to the network
   // Tests feed the chip's path from an ordinary texture.
   bool plainTexture = false;
-  bool wideTest = false;
-  // The screen surface takes Display P3.
-  bool wide() const { return wide_; }
   const Correction& correction() const { return auto_.now(); }
 
  private:
@@ -92,7 +89,7 @@ class Gpu {
   Range planeRange_{0, 1, 1};
   float pick_[2] = {1, 0};
   float matrix_[4] = {};
-  bool direct_ = false, wide_ = false;
+  bool direct_ = false;
   float packMs_ = 0;
   std::string err_;
 };

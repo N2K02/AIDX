@@ -30,17 +30,12 @@ internal class AppSettings(context: Context) {
     var brain: String
         get() = prefs.getString("brain", null).orEmpty()
         set(v) = prefs.edit().putString("brain", v).apply()
-    /** How the user likes colours, learned from corrections made on top of AI colour. */
-    var taste: String
-        get() = prefs.getString("taste", null).orEmpty()
-        set(v) = prefs.edit().putString("taste", v).apply()
     /** The brain improves and corrects while a video plays. */
     var autopilot by flag("autopilot", true)
     /** Which of its decisions helped on this phone. */
     var experience: String
         get() = prefs.getString("experience", null).orEmpty()
         set(v) = prefs.edit().putString("experience", v).apply()
-    var aiColour by flag("aiColour", true)
     var showStats: Boolean
         get() = prefs.getBoolean("showFigures", false)
         set(v) = prefs.edit().putBoolean("showFigures", v).apply()
@@ -70,6 +65,6 @@ internal class AppSettings(context: Context) {
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) = prefs.edit().putBoolean(name, value).apply()
     }
 
-    /** Everything learned about this phone. The taste in colours stays, it is about the user. */
+    /** Everything learned about this phone. */
     fun forgetLessons() { brain = ""; experience = ""; costs = ""; mix = ""; chip = "" }
 }

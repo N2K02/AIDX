@@ -227,8 +227,9 @@ private fun OnlineSearch(ui: PlayerUi, actions: PlayerActions) {
 private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
     if (!ui.picture) Text("Android shows this video directly, for example because it is HDR or protected. Colours cannot be changed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     val look = ui.look
-    Switcher("AI colour", "Lifts haze, brings dull and washed-out colours back to life and removes colour casts, scene by scene. Learns from your own changes below", look.automatic) { actions.look(look.copy(automatic = it)) }
-    Switcher("Compare", "Left half original, right half corrected", ui.compare, actions::compare)
+    Text("Every video plays in its own colours. AI makes it cleaner and sharper without touching them.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Switcher("Repair faded colours", "Only for old, foggy or washed-out videos. Belongs to this video", look.automatic) { actions.look(look.copy(automatic = it)) }
+    Switcher("Compare", "Left half original, right half improved", ui.compare, actions::compare)
     if (ui.cropped) OutlinedButton(onClick = actions::showBars) { Text("Show the black bars again") }
     Chips("Shape", Aspect.entries.map { it.label }, ui.aspect.ordinal) { actions.aspect(Aspect.entries[it]) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -243,7 +244,7 @@ private fun PictureTab(ui: PlayerUi, actions: PlayerActions) {
         LookSlider("Saturation", look.saturation, 0f..3f) { actions.look(look.copy(saturation = it)) }
         LookSlider("Gamma", look.gamma, 0.3f..3f) { actions.look(look.copy(gamma = it)) }
         Chips("Colour vision help", ColourHelp.entries.map { it.label }, look.help.ordinal) { actions.look(look.copy(help = ColourHelp.entries[it])) }
-        TextButton(enabled = look.changed, onClick = { actions.look(PictureLook(automatic = true)) }) { Text("Reset colours") }
+        TextButton(enabled = look.changed, onClick = { actions.look(PictureLook()) }) { Text("Reset colours") }
     }
 }
 

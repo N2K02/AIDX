@@ -67,7 +67,6 @@ import androidx.media3.ui.SubtitleView
 import com.aidx.engine.AidxRenderersFactory
 import com.aidx.engine.Autopilot
 import com.aidx.engine.Experience
-import com.aidx.engine.Taste
 import com.aidx.engine.NpuTask
 import com.aidx.engine.ChipWork
 import com.aidx.engine.Goal
@@ -149,15 +148,11 @@ class PlayerActivity : ComponentActivity() {
     private val brain = Brain()
     private val mix = Mix()
     private val pilot = Pilot(brain, mix = mix, costs = tuning.costs, threads = Processors.maxThreads(Runtime.getRuntime().availableProcessors()))
-    private val taste = Taste()
     private val experience = Experience()
     private val autopilot = Autopilot(experience)
     /** Track number of subtitles the autopilot switched on, until the user chooses. */
     private var ownSubtitles = false
-    /** The user chose colours in this video, so the learned preference stays out of the way. */
-    private var ownLook = false
-    private var toLearn: FloatArray? = null
-    /** AI colour was switched on by hand just now, not merely remembered. */
+    /** The user changed the colours of this video. */
     private var colourAsked = false
     private val threads = ThreadLoad()
     private var charging = false
@@ -201,7 +196,6 @@ class PlayerActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) { if (ui.locked) ui.touch() else finish() }
         brain.load(settings.brain)
         tuning.costs.load(settings.costs)
-        taste.load(settings.taste)
         experience.load(settings.experience)
         ui.brainOn = settings.autopilot; tuning.brainOn = ui.brainOn
         tuning.chip.load(settings.chip)
@@ -662,8 +656,6 @@ class PlayerActivity : ComponentActivity() {
         if (ticks % 40 == 0 && p.isPlaying && ui.look.automatic) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
         if (ticks % 40 == 0 && p.isPlaying) threads.update(now, threadStats()).takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", "threads $it") }
-        if (ui.panel == Panel.NONE) learnTaste()
-        if (ui.look.automatic && !ownLook) EngineStats.scene?.let { ownLook = true; setLook(taste.suggest(it).copy(help = ui.look.help)) }
         if (ticks % 20 == 0) { readPhone(); planBattery(p, now) }
         if (ticks % 40 == 12 && p.isPlaying) report(p, shown, dropped)
         if (ui.buffering && !toldNet && WaitPlan.bufferMs(meter.speed(), if (p.duration > 0) meter.fileBytes * 8 / p.duration else 0, p.duration - at, true) > 4_000) {
@@ -752,21 +744,14 @@ class PlayerActivity : ComponentActivity() {
     }.getOrDefault(emptyList())
 
     // ---- Colours
-    /** Every video starts with AI colour (unless switched off) and what was learned; other changes belong to one video. */
+    /** Every video starts with its own colours, exactly as they were made. Changes belong to one video; only colour vision help stays. */
     private fun freshColours() {
-        learnTaste()
-        ownLook = false; colourAsked = false
+        colourAsked = false
         EngineStats.scene = null
         ui.compare = false; tuning.compare = false
-        setLook(PictureLook(automatic = settings.aiColour && ui.brainOn, help = ui.look.help))
+        setLook(PictureLook(help = ui.look.help))
     }
     private fun setLook(value: PictureLook) { ui.look = value; tuning.look = value }
-    private fun learnTaste() {
-        val scene = toLearn ?: return
-        toLearn = null
-        taste.learn(scene, ui.look)
-        settings.taste = taste.save()
-    }
 
     // ---- The brain: which processor does what
     private fun readPhone() {
@@ -1066,7 +1051,6 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun brain(on: Boolean) {
             ui.brainOn = on; settings.autopilot = on; tuning.brainOn = on
-            setLook(ui.look.copy(automatic = on && settings.aiColour))
             if (!on) obey(Autopilot.Orders())
         }
         override fun showBars() = hands(Autopilot.Part.BARS, undoes = true)
@@ -1176,12 +1160,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun look(value: PictureLook) {
-            val old = ui.look
-            ownLook = true
             setLook(value)
-            if (value.automatic != old.automatic) settings.aiColour = value.automatic
-            // Only a change on top of AI colour is a lesson.
-            toLearn = if (value.automatic && old.automatic) EngineStats.scene else null
             val first = value.changed && !colourAsked
             colourAsked = value.changed
             if (first) { readPhone(); pilot.hurry() } // colour needs AIDX, so bring it back now

@@ -29,7 +29,7 @@ class PlaybackTextTest {
         assertEquals("Sound: voice AI hears talk", PlaybackText.sound(false, false, com.aidx.engine.Listening.OTHER, 0.9f))
         assertEquals("Sound: immersive on phone speakers, voice AI listens", PlaybackText.sound(true, false, com.aidx.engine.Listening.SPEAKER, 0.1f))
         assertEquals("", PlaybackText.sound(false, false, com.aidx.engine.Listening.OTHER))
-        assertTrue(both.contains("GPU: AI colour, clean-up, sharpening") && both.contains("NPU: judging the picture 2.0 ms · clean-up 30 %"))
+        assertTrue(both.contains("GPU: clean-up, sharpening, original colours") && both.contains("NPU: judging the picture 2.0 ms · clean-up 30 %"))
     }
 
     @Test fun unknownSettingsFallBackToDefaults() {

@@ -35,7 +35,7 @@ internal object PlaybackText {
             add("Processor switches $switches · pictures ready $ready")
         } else {
             add("AIDX engine · video chip" + if (decoder.isEmpty()) "" else " · $decoder")
-            add(when (chip) { ChipWork.FULL -> "GPU: AI colour, clean-up, sharpening"; ChipWork.LIGHT -> "GPU: AI colour"; else -> "GPU: resting, the chip draws directly" } + if (gpuNote.isEmpty()) "" else " ($gpuNote)")
+            add(when (chip) { ChipWork.FULL -> "GPU: clean-up, sharpening, original colours"; ChipWork.LIGHT -> "GPU: original colours"; else -> "GPU: resting, the chip draws directly" } + if (gpuNote.isEmpty()) "" else " ($gpuNote)")
             if (upscaleMs > 0f) add("NPU: upscaling to twice the size %.1f ms".format(java.util.Locale.ROOT, upscaleMs))
             if (chip != null && judged(judge).isNotEmpty()) add(judged(judge))
         }
