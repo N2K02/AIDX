@@ -1,0 +1,69 @@
+name: Emulator check
+# Installs the shrunk release build on an emulator and uses it. No signing secrets, nothing published.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the release APK and sign it with a throwaway key
+        env:
+          N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+        run: bash .github/scripts/build_for_check.sh "$RUNNER_TEMP/app.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-for-emulator
+          path: ${{ runner.temp }}/app.apk
+          retention-days: 1
+  emulator:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [player, choices, public]
+    name: emulator (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: app-for-emulator
+          path: ${{ runner.temp }}
+      - name: Start the emulator, and get ffmpeg meanwhile
+        run: |
+          bash .github/scripts/get_ffmpeg.sh & ffmpeg=$!
+          bash .github/scripts/start_emulator.sh
+          wait $ffmpeg
+      - name: Use the app
+        env:
+          CHECK_OUT: ${{ runner.temp }}/emulator-out
+        run: |
+          python3 .github/scripts/emulator_check.py "$RUNNER_TEMP/app.apk" ${{ matrix.part }}
+      - name: Keep screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-check-${{ matrix.part }}
+          path: ${{ runner.temp }}/emulator-out
+          retention-days: 7
+          if-no-files-found: ignore
