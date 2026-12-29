@@ -25,4 +25,5 @@
     <string name="open_link">Open link</string>
     <string name="subtitles_found">Subtitles found next to the video</string>
     <string name="subtitle_unreadable">This subtitle file cannot be read</string>
+    <string name="nothing_matches">Nothing on this phone matches</string>
 </resources>

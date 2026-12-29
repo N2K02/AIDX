@@ -191,6 +191,6 @@ class UiContractTest {
     @Test fun musicIsOnlyForTheCarAndAndroid() {
         val m = src("app/src/main/java/com/aidx/app/MusicService.kt")
         assertTrue(m.contains("controller.isTrusted") && m.contains("ConnectionResult.reject()"))
-        assertTrue(src("app/src/main/AndroidManifest.xml").contains("com.google.android.gms.car.application"))
+        assertTrue(src("app/src/main/AndroidManifest.xml").let { it.contains("com.google.android.gms.car.application") && it.contains("MEDIA_PLAY_FROM_SEARCH") })
     }
 }

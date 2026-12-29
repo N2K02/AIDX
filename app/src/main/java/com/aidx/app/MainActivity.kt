@@ -1,8 +1,11 @@
 package com.aidx.app
 
+import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -35,6 +38,7 @@ import com.aidx.engine.Experience
 import com.aidx.engine.Processors
 import com.aidx.engine.SpeedClips
 import com.aidx.engine.SpeedTest
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.n2k02.updater.N2K02UpdateScreen
 import dev.n2k02.updater.hasPendingUpdate
@@ -65,8 +69,24 @@ class MainActivity : ComponentActivity() {
 
     private fun shortcut(intent: Intent) {
         when (intent.action) {
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playSpoken(intent.getStringExtra(SearchManager.QUERY).orEmpty())
             "com.aidx.app.LINK" -> wantsLink.value = true
             "com.aidx.app.CONTINUE" -> RecentVideos(this).load().firstOrNull()?.let { PlayQueue.set(listOf(it)); startActivity(PlayerActivity.intent(this, Uri.parse(it.uri))) }
+        }
+    }
+
+    /** Music or videos somebody asked for by voice. Without words, any music will do. */
+    private fun playSpoken(words: String) {
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                val songs = runCatching { MusicLibrary(this@MainActivity).load() }.getOrDefault(emptyList())
+                val library = VideoLibrary(this@MainActivity)
+                val videos = if (words.isBlank() || !library.allowed()) emptyList() else LibraryRules.visible(runCatching { library.load() }.getOrDefault(emptyList()), AppSettings(this@MainActivity).hiddenFolders)
+                MusicShelves.search(words, songs).map { it.card }.ifEmpty { LibraryRules.view(videos, null, words, LibrarySort.NAME) }
+            }.map { RecentVideo(it.uri, it.title) }
+            if (found.isEmpty()) { Toast.makeText(this@MainActivity, R.string.nothing_matches, Toast.LENGTH_LONG).show(); return@launch }
+            PlayQueue.set(found)
+            startActivity(PlayerActivity.intent(this@MainActivity, Uri.parse(found[0].uri)))
         }
     }
 
