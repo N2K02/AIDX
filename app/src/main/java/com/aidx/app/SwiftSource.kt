@@ -2,8 +2,10 @@
 
 package com.aidx.app
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.datasource.BaseDataSource
@@ -13,8 +15,31 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+
+internal object WebSource {
+    /** Servers often send a player from http to https or back; Java follows such a hint only when told to. */
+    fun factory(wishes: Map<String, String> = emptyMap()) = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(wishes)
+}
+
+/** Every channel gets the requests its server asks for, also for the pieces of its stream. */
+internal class ChannelSources(private val context: Context, private val meter: NetMeter?) : MediaSource.Factory {
+    private val made = HashMap<Map<String, String>, DefaultMediaSourceFactory>()
+    private var drm: DrmSessionManagerProvider? = null
+    private var errors: LoadErrorHandlingPolicy? = null
+    private fun factory(wishes: Map<String, String>) = made.getOrPut(wishes) {
+        DefaultMediaSourceFactory(RoutingDataSource.Factory(context, meter, wishes)).apply { drm?.let(::setDrmSessionManagerProvider); errors?.let(::setLoadErrorHandlingPolicy) }
+    }
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource = factory(WebAddress.wishes(mediaItem.mediaId)).createMediaSource(mediaItem)
+    override fun getSupportedTypes(): IntArray = factory(emptyMap()).supportedTypes
+    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory { drm = provider; made.values.forEach { it.setDrmSessionManagerProvider(provider) }; return this }
+    override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory { errors = policy; made.values.forEach { it.setLoadErrorHandlingPolicy(policy) }; return this }
+}
 
 /** A web video loaded over several connections. Servers that cannot jump inside a file get one ordinary connection. */
 internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
@@ -28,13 +53,13 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
         val host = dataSpec.uri.host.orEmpty()
         val total = if (host in simple) null else look(dataSpec)
         val length = if (total == null || total - dataSpec.position < SMALL) {
-            val s = DefaultHttpDataSource.Factory().createDataSource().also { plain = it }
+            val s = WebSource.factory().createDataSource().also { plain = it }
             s.open(dataSpec).also { uri = s.uri }
         } else {
             meter.fileBytes = total
             val near = checkNotNull(uri)
             reader = SwiftReader(dataSpec.position, total, meter = meter) { at, n, take ->
-                val s = DefaultHttpDataSource.Factory().createDataSource()
+                val s = WebSource.factory().createDataSource()
                 try {
                     s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
                     val b = ByteArray(32_768)
@@ -50,7 +75,7 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
 
     /** Asks for two bytes to learn the size and whether the server can jump. Failures are left to the real request. */
     private fun look(spec: DataSpec): Long? {
-        val s = DefaultHttpDataSource.Factory().createDataSource()
+        val s = WebSource.factory().createDataSource()
         return try {
             s.open(spec.buildUpon().setPosition(0).setLength(2).build())
             uri = s.uri

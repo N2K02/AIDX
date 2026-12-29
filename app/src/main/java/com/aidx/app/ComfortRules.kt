@@ -6,8 +6,8 @@ import kotlin.math.floor
 internal class Reconnect {
     private var tries = 0
     val trying: Boolean get() = tries > 0
-    /** Milliseconds to wait before the next try, or null when it is time to ask the user. */
-    fun next(): Long? = STEPS.getOrNull(tries++)
+    /** Milliseconds to wait before the next try, or null when it is time to ask the user. What never [played] gets one more try only: it is most likely off air. */
+    fun next(played: Boolean = true): Long? = STEPS.getOrNull(tries++)?.takeIf { played || tries <= 1 }
     fun worked() { tries = 0 }
 
     companion object {
@@ -21,6 +21,27 @@ internal class Reconnect {
                 2000, 2001, 2002 -> true
                 else -> false
             }
+        }
+    }
+}
+
+/** Why nothing plays, in words. [code] is Media3's error number, [status] the web server's answer if there was one. */
+internal object Problems {
+    fun text(uri: String, code: Int, name: String, status: Int?, online: Boolean, played: Boolean): String {
+        val web = uri.startsWith("http", true) || uri.startsWith("rtsp", true)
+        return when {
+            web && !online && code in 2000..2999 -> "There is no internet connection."
+            web && status != null && code in 2000..2999 -> when (status) {
+                404, 410 -> "Off air: the server no longer has this address ($status)."
+                401, 403, 451 -> "The server does not let AIDX in ($status). It may be meant for some countries only."
+                else -> "The server has a problem right now ($status)."
+            }
+            web && played && code in 2000..2999 -> "The connection is gone."
+            web && code in 2000..2999 -> "Nothing answers at this address. It may be off air."
+            web && code in 3000..3999 -> "There is no video at this address. It may be a web page, or off air."
+            code in 6000..6999 -> "This video is protected and cannot be played here."
+            code in 2000..2999 -> "This video cannot be opened. It may have been moved or deleted."
+            else -> "This video cannot be played ($name)."
         }
     }
 }

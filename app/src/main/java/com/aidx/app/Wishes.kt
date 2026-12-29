@@ -1,9 +1,22 @@
 package com.aidx.app
 
+import com.aidx.engine.ColourHelp
+import com.aidx.engine.PictureLook
+
 /** What the user may prefer, without Android classes, so every rule can be tested directly. */
 
 internal enum class Turn(val label: String) { PHONE("As I hold the phone"), VIDEO("Follow the video"), WIDE("Always wide"), TALL("Always upright") }
 internal enum class Shade(val label: String) { SYSTEM("Like the phone"), LIGHT("Light"), DARK("Dark") }
+
+/** The user's choice for the picture as text. Anything damaged or impossible becomes the original. */
+internal object Looks {
+    fun save(l: PictureLook): String = if (!l.changed) "" else listOf(l.brightness, l.contrast, l.saturation, l.gamma, l.temperature, l.tint).joinToString(" ") + " ${if (l.automatic) 1 else 0} ${l.help.name}"
+    fun load(text: String): PictureLook {
+        val p = text.split(' '); val n = p.take(6).mapNotNull { it.toFloatOrNull()?.takeIf(Float::isFinite) }
+        if (p.size != 8 || n.size != 6) return PictureLook()
+        return PictureLook(n[0].coerceIn(-0.5f, 0.5f), n[1].coerceIn(0f, 2f), n[2].coerceIn(0f, 3f), n[3].coerceIn(0.3f, 3f), p[6] == "1", n[4].coerceIn(-1f, 1f), n[5].coerceIn(-1f, 1f), ColourHelp.entries.firstOrNull { it.name == p[7] } ?: ColourHelp.NONE)
+    }
+}
 
 internal object TurnRules {
     /** True for wide, false for upright, null to leave the screen alone. */

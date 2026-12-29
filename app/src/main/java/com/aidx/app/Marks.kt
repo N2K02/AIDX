@@ -31,5 +31,9 @@ internal class Marks(context: Context) {
     fun clearWatched() = watched.edit().clear().apply()
     fun favourites(): Set<String> = favourites.getStringSet("uris", emptySet()).orEmpty().toSet()
     fun setFavourites(set: Set<String>) = favourites.edit().putStringSet("uris", set).apply()
+    /** Channels that did not play the last time they were tried. */
+    private val silent = context.applicationContext.getSharedPreferences("aidx_silent", Context.MODE_PRIVATE)
+    fun silent(): Set<String> = silent.all.keys.toSet()
+    fun setSilent(uri: String, on: Boolean) { if (on != silent.contains(uri)) silent.edit().apply { if (on) { if (silent.all.size >= 2000) clear(); putBoolean(uri, true) } else remove(uri) }.apply() }
     companion object { const val DELAYS = "aidx_sound_delays" }
 }

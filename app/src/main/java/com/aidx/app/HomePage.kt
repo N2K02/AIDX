@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -45,15 +46,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: MutableState<Boolean>, guarded: (() -> Unit) -> Unit, play: (List<RecentVideo>, String, Boolean) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit, onChange: () -> Unit) {
+internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: MutableState<Boolean>, wantsList: MutableState<String?>, guarded: (() -> Unit) -> Unit, play: (List<RecentVideo>, String, Boolean) -> Unit, onNetwork: () -> Unit, onPrivate: () -> Unit, onRemove: (RecentVideo) -> Unit, onChange: () -> Unit) {
     val context = LocalContext.current
     val library = remember(context) { VideoLibrary(context) }
     val marks = remember(context) { Marks(context) }
@@ -71,6 +74,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     val lists = remember(context) { Playlists(context) }
     var listNames by remember(refresh) { mutableStateOf(lists.names()) }
     var playlist by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The part of a channel list that is shown, such as one country. */
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
+    /** A list is being loaded: from where, and the work that can be stopped. */
+    var loading by remember { mutableStateOf<Pair<String, Job>?>(null) }
+    /** What went wrong with a list, and how to try again. */
+    var trouble by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    /** A channel that is a web page instead of a stream. */
+    var webPage by remember { mutableStateOf<LibraryVideo?>(null) }
     /** Videos ticked for one common action. */
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var adding by remember { mutableStateOf<List<RecentVideo>?>(null) }
@@ -84,6 +95,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     var wide by rememberSaveable { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
+    val silent = remember(refresh) { marks.silent() }
     var watched by remember(refresh) { mutableStateOf(marks.watched()) }
     /** The video whose menu is open. */
     var held by remember { mutableStateOf<RecentVideo?>(null) }
@@ -91,42 +103,59 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     val folders = remember(videos) { LibraryRules.folders(videos) }
     var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
     /** An episode plays with its series behind it, everything else with the list it was chosen from. */
-    fun playVideo(uri: String, list: List<LibraryVideo>, soundOnly: Boolean = false) = play((SeriesRules.of(series, uri)?.episodes?.map { it.second }?.takeIf { playlist == null } ?: list).map { RecentVideo(it.uri, it.title) }, uri, soundOnly)
-    val shown = remember(videos, folder, query, sort, onlyFavourites, favourites, playlist, listNames, refresh) {
-        val list = playlist
-        if (list != null) { val known = (all.orEmpty() + songs.orEmpty()).associateBy { it.uri }; lists.items(list).map { known[it.uri] ?: LibraryVideo(it.uri, it.title, "", it.durationMs, 0, 0, 0) }.filter { v -> query.lowercase().split(' ').all { it in v.title.lowercase() } } }
+    fun playVideo(uri: String, list: List<LibraryVideo>, soundOnly: Boolean = false) = play((SeriesRules.of(series, uri)?.episodes?.map { it.second }?.takeIf { playlist == null } ?: if (playlist != null && list.any { it.folder.isNotEmpty() }) ChannelRules.queue(list, uri) else list).map { RecentVideo(it.uri, it.title) }, uri, soundOnly)
+    /** What the open playlist holds. A channel's group stands in place of the folder. Read beside the page: such lists can be long. */
+    val entries by produceState<Pair<String, List<LibraryVideo>>?>(null, playlist, refresh, all, songs) {
+        val name = playlist
+        if (value?.first != name) value = null
+        if (name != null) value = name to withContext(Dispatchers.Default) {
+            val known = (all.orEmpty() + songs.orEmpty()).associateBy { it.uri }
+            lists.load(name).channels.map { c -> known[c.uri]?.copy(folder = c.group, logo = c.logo) ?: LibraryVideo(c.uri, c.title, c.group, c.durationMs, 0, 0, 0, c.logo) }
+        }
+    }
+    val groups = remember(entries) { ChannelRules.groups(entries?.second.orEmpty()) }
+    val shown = remember(videos, folder, query, sort, onlyFavourites, favourites, playlist, entries, group) {
+        if (playlist != null) ChannelRules.view(entries?.takeIf { it.first == playlist }?.second.orEmpty(), group?.takeIf { g -> groups.any { it.first == g } }, query)
         else LibraryRules.view(if (onlyFavourites) videos.filter { it.uri in favourites } else videos, folder?.takeIf { f -> videos.any { it.folder == f } }, query, sort)
     }
+    val rows = remember(shown, group, groups) { if (groups.isEmpty()) emptyList() else ChannelRules.rows(shown, titles = group == null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
     val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { music = it; folder = null; if (!it) say("Android needs your permission to list music") }
     /** Keeps the entries of a playlist file under its name and shows them. */
-    fun keep(name: String, found: List<RecentVideo>) {
-        if (found.isEmpty()) { say("This playlist has no addresses AIDX can open"); return }
-        val n = lists.free(name); lists.set(n, found); listNames = lists.names(); query = ""; playlist = n
-        say(if (found.size == 1) "1 entry in $n" else "${found.size} entries in $n")
-    }
-    fun openLink(url: String) {
-        if (!M3u.isList(url)) { play(listOf(RecentVideo(url, StreamLink.title(url))), url, false); return }
-        scope.launch {
-            val text = withContext(Dispatchers.IO) { runCatching { WebText.read(url, 8_000_000) }.getOrNull() }
-            if (text == null || M3u.isStream(text)) play(listOf(RecentVideo(url, StreamLink.title(url))), url, false) else keep(M3u.name(url), M3u.read(text, url))
+    fun show(name: String) { listNames = lists.names(); refresh++; query = ""; picked = emptySet(); if (playlist != name) group = null; playlist = name }
+    fun take(from: String, again: () -> Unit, stream: () -> Unit, look: () -> Opened) {
+        loading?.second?.cancel()
+        loading = from to scope.launch {
+            val found = withContext(Dispatchers.IO) { look() }
+            val name = if (found is Opened.Listed) withContext(Dispatchers.IO) { runCatching { lists.keep(found.name, found.list) }.getOrNull() } else ""
+            loading = null
+            if (name == null) { say("The list could not be stored. Is the phone full?"); return@launch }
+            when (found) {
+                is Opened.Listed -> { show(name); say(ChannelRules.summary(name, found.list)) }
+                is Opened.Failed -> trouble = found.why to again
+                Opened.Stream -> stream()
+            }
         }
     }
+    fun openLink(url: String) {
+        val single = { play(listOf(RecentVideo(url, StreamLink.title(url))), url, false) }
+        if (M3u.maybe(url)) take(StreamLink.title(url), { openLink(url) }, single) { ListOpener.web(url) } else single()
+    }
+    LaunchedEffect(wantsList.value) { wantsList.value?.let { wantsList.value = null; if (it in lists.names()) { music = false; show(it) } } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = PlayerActivity.displayName(context, uri)
-            if (M3u.isList(name)) scope.launch {
-                val text = withContext(Dispatchers.IO) { runCatching { Reading.text(context, uri, 8_000_000) }.getOrDefault("") }
-                keep(M3u.name(name), M3u.read(text))
-            } else {
+            val single = {
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 play(listOf(RecentVideo(uri.toString(), name)), uri.toString(), false)
             }
+            fun open() { take(name, ::open, single) { ListOpener.file(context, uri, name) } }
+            if (M3u.maybe(uri.toString(), name, runCatching { context.contentResolver.getType(uri) }.getOrNull())) open() else single()
         }
     }
     var exporting by rememberSaveable { mutableStateOf("") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
-        val text = M3u.write(lists.items(exporting))
+        val text = lists.export(exporting)
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray()) } }.isSuccess }
             say(if (ok) "Playlist saved" else "The playlist could not be saved")
@@ -160,13 +189,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "sources", span = full) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream")) }
+                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }
                 Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { guarded { wantsLink.value = true } }
                 Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
                 Source(Icons.Rounded.Lock, "Private", Modifier.weight(1f), onPrivate)
             }
         }
-        if (!allowed) {
+        // A list from the web needs no access to the phone's videos.
+        if (!allowed && playlist == null) {
             item(key = "allow", span = full) {
                 Card(shape = RoundedCornerShape(24.dp)) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -174,6 +204,11 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                         Text("Allow access to list the videos stored on your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(onClick = { ask.launch(VideoLibrary.permissions) }) { Text("Allow") }
                     }
+                }
+            }
+            if (listNames.isNotEmpty()) item(key = "lists", span = full) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listNames, key = { it }) { n -> FilterChip(selected = false, onClick = { group = null; playlist = n }, label = { Text(n) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) }) }
                 }
             }
             return@LazyVerticalGrid
@@ -216,8 +251,10 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 item { FilledTonalIconButton(onClick = { wide = !wide }) { Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show large") } }
                 item { FilterChip(selected = music, onClick = { playlist = null; folder = null; picked = emptySet(); if (music) music = false else if (musicLibrary.allowed()) music = true else askMusic.launch(MusicLibrary.permission) }, label = { Text("Music") }, leadingIcon = { Icon(Icons.Rounded.MusicNote, null) }) }
                 val open = playlist
-                items(if (open == null) listNames else listOf(open), key = { "list $it" }) { n -> FilterChip(selected = open == n, onClick = { picked = emptySet(); playlist = if (open == n) null else n }, label = { Text(n) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) }) }
+                items(if (open == null) listNames else listOf(open), key = { "list $it" }) { n -> FilterChip(selected = open == n, onClick = { picked = emptySet(); group = null; query = ""; playlist = if (open == n) null else n }, label = { Text(n) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) }) }
                 if (open != null) {
+                    val source = lists.source(open)
+                    if (source.isNotEmpty()) item { AssistChip(onClick = { openLink(source) }, label = { Text("Refresh") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }) }
                     item { AssistChip(onClick = { editing = open }, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }) }
                     item { AssistChip(onClick = { exporting = open; exporter.launch("$open.m3u") }, label = { Text("Save as file") }, leadingIcon = { Icon(Icons.Rounded.Save, null) }) }
                     return@LazyRow
@@ -228,11 +265,27 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 items(folders, key = { "folder $it" }) { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
             }
         }
-        if (if (music) songs == null else all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        else if (shown.isEmpty()) item(key = "empty", span = full) {
-            Text(if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (playlist != null && groups.isNotEmpty()) item(key = "groups", span = full) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterChip(selected = group == null, onClick = { group = null }, label = { Text("All") }) }
+                items(groups, key = { it.first }) { (g, n) -> FilterChip(selected = group == g, onClick = { group = if (group == g) null else g }, label = { Text("$g  $n") }) }
+            }
         }
-        items(shown, key = { it.uri }) { v ->
+        if (if (playlist != null) entries?.first != playlist else if (music) songs == null else all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (shown.isEmpty()) item(key = "empty", span = full) {
+            Text(if (playlist?.let(lists::source).orEmpty().isNotEmpty() && query.isEmpty() && entries?.second.isNullOrEmpty()) "Tap Refresh to load this list." else if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (playlist != null && groups.isNotEmpty()) {
+            // Channels stand under the name of their group, as cards or as rows.
+            items(rows, key = { it.key }, span = { GridItemSpan(if (it.video == null) maxLineSpan else 1) }, contentType = { it.video == null }) { row ->
+                val v = row.video
+                if (v == null) Text(row.group.ifEmpty { "Other" }, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                else ChannelCard(v, wide, v.uri in favourites, v.uri in picked, v.uri in silent,
+                    onFavourite = { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
+                    onHold = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else held = RecentVideo(v.uri, v.title) },
+                ) { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else if (ChannelRules.page(v.uri) != null) webPage = v else playVideo(v.uri, shown) }
+            }
+        } else items(shown, key = { it.uri }) { v ->
             VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
@@ -246,11 +299,34 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     }
     held?.let { v ->
         VideoMenu(v, videos.firstOrNull { it.uri == v.uri }, recent.any { it.uri == v.uri }, marks, onDismiss = { held = null }, onChange = { favourites = marks.favourites(); refresh++; onChange() },
-            playlist = playlist?.takeIf { shown.any { it.uri == v.uri } }, onSelect = if (shown.any { it.uri == v.uri }) ({ picked = setOf(v.uri) }) else null, guarded = guarded) { soundOnly ->
+            playlist = playlist?.takeIf { lists.source(it).isEmpty() && shown.any { it.uri == v.uri } }, onSelect = if (shown.any { it.uri == v.uri }) ({ picked = setOf(v.uri) }) else null, guarded = guarded) { soundOnly ->
             playVideo(v.uri, shown.takeIf { list -> list.any { it.uri == v.uri } } ?: listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)), soundOnly)
         }
     }
     if (wantsLink.value) LinkDialog(onDismiss = { wantsLink.value = false }) { url -> wantsLink.value = false; openLink(url) }
+    loading?.let { (from, work) ->
+        fun stop() { work.cancel(); loading = null }
+        AlertDialog(
+            onDismissRequest = ::stop, title = { Text("Opening the list") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { Text(from, maxLines = 1, overflow = TextOverflow.Ellipsis); LinearProgressIndicator(Modifier.fillMaxWidth()) } },
+            confirmButton = {}, dismissButton = { TextButton(onClick = ::stop) { Text("Cancel") } },
+        )
+    }
+    trouble?.let { (why, again) ->
+        AlertDialog(
+            onDismissRequest = { trouble = null }, title = { Text("The list did not open") }, text = { Text(why) },
+            confirmButton = { TextButton(onClick = { trouble = null; again() }) { Text("Try again") } },
+            dismissButton = { TextButton(onClick = { trouble = null }) { Text("Close") } },
+        )
+    }
+    webPage?.let { v ->
+        val site = ChannelRules.page(v.uri)
+        AlertDialog(
+            onDismissRequest = { webPage = null }, title = { Text(v.title) }, text = { Text("This entry is a $site page, not a stream, so AIDX cannot play it. It opens in $site or in your browser.") },
+            confirmButton = { TextButton(onClick = { webPage = null; runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v.uri))) }.onFailure { say("No app for this was found") } }) { Text("Open $site") } },
+            dismissButton = { TextButton(onClick = { webPage = null }) { Text("Close") } },
+        )
+    }
     adding?.let { list -> PlaylistDialog(list, onDismiss = { adding = null }) { adding = null; picked = emptySet(); listNames = lists.names(); say(it) } }
     editing?.let { n ->
         var name by remember(n) { mutableStateOf(n) }
@@ -261,6 +337,46 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             confirmButton = { TextButton(enabled = name.isNotBlank() && !taken, onClick = { lists.rename(n, name.trim()); listNames = lists.names(); playlist = name.trim(); editing = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { lists.delete(n); listNames = lists.names(); playlist = null; editing = null }) { Text("Delete playlist", color = MaterialTheme.colorScheme.error) } },
         )
+    }
+}
+
+/** One channel of a list: its logo, or a letter in the colour that always belongs to its name. */
+@Composable
+private fun ChannelCard(v: LibraryVideo, row: Boolean, favourite: Boolean, picked: Boolean, silent: Boolean, onFavourite: () -> Unit, onHold: () -> Unit, onClick: () -> Unit) {
+    val site = remember(v.uri) { ChannelRules.page(v.uri) }
+    val note = if (site != null) "$site page" else if (silent) "Did not play last time" else ""
+    val star = @Composable { tint: Color -> IconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) Color(0xFFFFB300) else tint) } }
+    Surface(shape = RoundedCornerShape(20.dp), color = if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onClick)) {
+        if (row) Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Logo(v, site != null, Modifier.size(72.dp, 44.dp).clip(RoundedCornerShape(14.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            star(MaterialTheme.colorScheme.onSurfaceVariant)
+        } else Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                Logo(v, site != null, Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape).background(Color(0x66000000)), contentAlignment = Alignment.Center) { star(Color.White) }
+            }
+            Column(Modifier.padding(12.dp)) {
+                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Logo(v: LibraryVideo, page: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
+    val logo by produceState(Logos.ready(v.logo), v.logo) { value = Logos.ready(v.logo) ?: Logos.load(context, v.logo) }
+    val picture = logo
+    // Logos are made for white or for black; a middle grey shows both.
+    Box(modifier.background(if (picture != null) Color(0xFF8A93A0) else Color.hsv(AmbientRules.hue(v.title), 0.55f, 0.5f)), contentAlignment = Alignment.Center) {
+        if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+        else if (page) Icon(Icons.Rounded.Public, null, tint = Color.White)
+        else Text(v.title.trim().take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -356,7 +472,9 @@ private fun LinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Open link") },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") }, supportingText = { Text("Video files, HLS, DASH, RTSP and M3U playlists") }) },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("https://…") },
+            // A keyboard that corrects words turns iptv into IPTV, and then nothing is at the address.
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri), supportingText = { Text("Video files, HLS, DASH, RTSP and M3U playlists") }) },
         confirmButton = { TextButton(enabled = url != null, onClick = { url?.let(onOpen) }) { Text("Play") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

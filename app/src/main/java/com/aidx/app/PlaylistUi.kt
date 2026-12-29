@@ -28,7 +28,7 @@ internal fun PlaylistDialog(items: List<RecentVideo>, onDismiss: () -> Unit, onD
         onDismissRequest = onDismiss, title = { Text("Add to playlist") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                lists.names().forEach { n -> ListItem(headlineContent = { Text(n) }, leadingContent = { Icon(Icons.Rounded.PlaylistPlay, null) }, modifier = Modifier.clickable { add(n) }) }
+                lists.own().forEach { n -> ListItem(headlineContent = { Text(n) }, leadingContent = { Icon(Icons.Rounded.PlaylistPlay, null) }, modifier = Modifier.clickable { add(n) }) }
                 OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("New playlist") })
             }
         },

@@ -21,6 +21,7 @@ internal class TrackMemory {
     private var waiting = false
 
     fun chose(type: Int, key: Key?) { chosen[type] = if (key == null) Choice.Off else Choice.Track(key) }
+    fun off(type: Int) = chosen[type] == Choice.Off
     /** A new video starts with its own defaults. */
     fun forget() { chosen.clear(); waiting = false }
     /** Track choices belong to one video; "off" stays, exactly as Media3 does within one player. */

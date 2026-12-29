@@ -9,6 +9,8 @@ import android.provider.MediaStore
 
 internal data class LibraryVideo(
     val uri: String, val title: String, val folder: String, val durationMs: Long, val bytes: Long, val addedSec: Long, val height: Int,
+    /** Where a channel list says its picture is. */
+    val logo: String = "",
 )
 
 internal enum class LibrarySort(val label: String) { NEWEST("Newest"), NAME("Name"), LONGEST("Longest"), LARGEST("Largest") }

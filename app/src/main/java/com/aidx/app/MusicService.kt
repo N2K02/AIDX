@@ -54,7 +54,7 @@ class MusicService : MediaLibraryService() {
         if (loaded.second.isEmpty() || now - loaded.first > 60_000) loaded = now to runCatching { MusicLibrary(this).load() }.getOrDefault(emptyList())
         return loaded.second
     }
-    private fun lists(): Map<String, List<String>> = Playlists(this).let { p -> p.names().associateWith { n -> p.items(n).map { it.uri } } }.filterValues { l -> l.any { it.startsWith("content://media/external/audio") } }
+    private fun lists(): Map<String, List<String>> = Playlists(this).let { p -> p.own().associateWith { n -> p.items(n).map { it.uri } } }.filterValues { l -> l.any { it.startsWith("content://media/external/audio") } }
 
     override fun onCreate() {
         super.onCreate()

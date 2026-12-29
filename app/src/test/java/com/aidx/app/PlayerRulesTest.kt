@@ -105,4 +105,15 @@ class PlayerRulesTest {
     }
 
     @Test fun aspectCycles() { var a = Aspect.FIT; repeat(Aspect.entries.size) { a = a.next() }; assertEquals(Aspect.FIT, a); assertEquals(16 / 9f, Aspect.WIDE.ratio!!, 0f) }
+
+    @Test fun leavingWhileItLoadsDoesNotStopIt() {
+        val idle = 1; val loads = 2; val ready = 3; val ended = 4
+        assertTrue(LeaveRules.underway(true, loads, false))
+        assertTrue(LeaveRules.underway(true, ready, false))
+        assertTrue("the connection is being made again", LeaveRules.underway(true, idle, true))
+        assertFalse("paused while it loads", LeaveRules.underway(false, loads, false))
+        assertFalse(LeaveRules.underway(false, idle, true))
+        assertFalse("failed for good", LeaveRules.underway(true, idle, false))
+        assertFalse(LeaveRules.underway(true, ended, false))
+    }
 }

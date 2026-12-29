@@ -179,4 +179,19 @@ class SessionRestoreTest {
         val failed = code.substringAfter("private fun takeTurns").substringBefore("// ---- The connection broke")
         assertTrue("an error continues in the same player", failed.indexOf("tuning.refuse = true") in 0 until failed.indexOf("p.prepare()"))
     }
+
+    @Test fun subtitlesThatWereSwitchedOffStayOff() {
+        val m = TrackMemory()
+        assertFalse(m.off(C.TRACK_TYPE_TEXT))
+        m.chose(C.TRACK_TYPE_TEXT, null)
+        m.nextVideo()
+        assertTrue("also for the next video", m.off(C.TRACK_TYPE_TEXT))
+        m.newPlayer()
+        assertTrue(C.TRACK_TYPE_TEXT in m.prepare(TrackSelectionParameters.Builder().build(), true).disabledTrackTypes)
+        m.chose(C.TRACK_TYPE_TEXT, TrackMemory.Key("en", null, null, 0))
+        assertFalse("until some are picked", m.off(C.TRACK_TYPE_TEXT))
+        val player = File("src/main/java/com/aidx/app/PlayerActivity.kt").takeIf { it.isFile } ?: File("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue("the brain asks before it shows any", player.readText().contains("if (memory.off(C.TRACK_TYPE_TEXT) || !ui.brainOn"))
+        assertTrue("and AIDX remembers it", player.readText().contains("settings.subtitlesOff = choice == null"))
+    }
 }

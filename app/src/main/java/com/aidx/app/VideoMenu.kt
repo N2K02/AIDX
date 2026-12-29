@@ -193,7 +193,7 @@ internal object VideoSharing {
             val uri = Uri.parse(v.uri)
             send.setType(type(context, v)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             send.clipData = ClipData.newUri(context.contentResolver, v.title, uri) // carries the permission to the chosen app
-        } else send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, v.uri)
+        } else send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, WebAddress.plain(v.uri))
         go(context, Intent.createChooser(send, "Share"))
     }
     /** Several at once. Addresses at home stay out: they mean nothing to others. */
@@ -201,7 +201,7 @@ internal object VideoSharing {
         val all = list.filter { it.uri.startsWith("content:") }.map { Uri.parse(it.uri) }
         val files = all.take(MOST)
         if (all.size > MOST) Toast.makeText(context, "Android passes on $MOST at once. The first $MOST are shared.", Toast.LENGTH_LONG).show()
-        val links = list.filter { it.uri.startsWith("http", true) }.joinToString("\n") { it.uri }
+        val links = list.filter { it.uri.startsWith("http", true) }.joinToString("\n") { WebAddress.plain(it.uri) }
         if (files.isEmpty() && links.isEmpty()) return
         val send = if (files.isEmpty()) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, links)
             else Intent(Intent.ACTION_SEND_MULTIPLE).setType(if (list.all { MusicFiles.isMusic(it.uri) }) "audio/*" else "video/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).also { s ->
@@ -210,10 +210,10 @@ internal object VideoSharing {
         go(context, Intent.createChooser(send, "Share"))
     }
     fun open(context: Context, v: RecentVideo) {
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(v.uri), type(context, v)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(WebAddress.plain(v.uri)), type(context, v)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         go(context, Intent.createChooser(view, "Open with").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(context, PlayerActivity::class.java))))
     }
-    private fun type(context: Context, v: RecentVideo) = (if (v.uri.startsWith("content:")) runCatching { context.contentResolver.getType(Uri.parse(v.uri)) }.getOrNull() else VideoFiles.mime(StreamLink.title(v.uri))) ?: "video/*"
+    private fun type(context: Context, v: RecentVideo) = (if (v.uri.startsWith("content:")) runCatching { context.contentResolver.getType(Uri.parse(v.uri)) }.getOrNull() else VideoFiles.mime(StreamLink.title(WebAddress.plain(v.uri)))) ?: "video/*"
     private const val MOST = 200
     private fun go(context: Context, i: Intent) {
         try { context.startActivity(i) }

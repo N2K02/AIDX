@@ -37,6 +37,11 @@ internal enum class Aspect(val label: String, val ratio: Float? = null) { FIT("F
     fun next(): Aspect = entries[(ordinal + 1) % entries.size]
 }
 
+internal object LeaveRules {
+    /** A video that still loads, or whose connection is being made again, belongs to the ones that play. [state] is Media3's: 2 loads, 3 is ready. */
+    fun underway(wanted: Boolean, state: Int, reconnecting: Boolean): Boolean = wanted && (state == 2 || state == 3 || reconnecting)
+}
+
 internal object PipRules {
     /** Android accepts shapes between 1:2.39 and 2.39:1 only. Returned as width to height in thousandths. */
     fun shape(width: Int, height: Int, pixelRatio: Float): Pair<Int, Int> {

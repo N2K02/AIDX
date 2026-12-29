@@ -81,10 +81,10 @@ internal class CastControl(
     fun play(uri: String, title: String, positionMs: Long): Boolean {
         val p = player ?: return false
         val web = uri.startsWith("http", true)
-        val mime = VideoFiles.mime(title) ?: VideoFiles.mime(uri) ?: context.contentResolver.getType(Uri.parse(uri)) ?: "video/mp4"
+        val mime = VideoFiles.mime(title) ?: VideoFiles.mime(WebAddress.plain(uri)) ?: context.contentResolver.getType(Uri.parse(uri)) ?: "video/mp4"
         server?.close()
         server = null
-        val address = if (web) uri else ShareServer(RoutingDataSource.Factory(context), Uri.parse(uri), mime).also { server = it }.address() ?: return false
+        val address = if (web) WebAddress.plain(uri) else ShareServer(RoutingDataSource.Factory(context), Uri.parse(uri), mime).also { server = it }.address() ?: return false
         p.setMediaItem(MediaItem.Builder().setUri(address).setMimeType(mime).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build(), positionMs)
         p.prepare()
         p.play()

@@ -102,6 +102,10 @@ internal class PlayerUi {
     var artwork by mutableStateOf<Bitmap?>(null)
     /** Waits for the answer whether mobile data may be used. */
     var askMobile by mutableStateOf(false)
+    /** Why nothing plays; empty while everything is fine. */
+    var problem by mutableStateOf("")
+    /** A channel that is on air right now. */
+    var live by mutableStateOf(false)
     var bands by mutableStateOf(emptyList<Int>())
     var bandLevels by mutableStateOf(emptyList<Int>())
     var subtitleStyle by mutableStateOf(SubtitleStyle())
@@ -159,6 +163,8 @@ internal interface PlayerActions {
     fun next()
     fun previous()
     fun playItem(index: Int)
+    /** Once more after a problem. */
+    fun retry()
     fun scrub(ms: Long?)
     fun seek(ms: Long)
     fun enterPip()
@@ -238,7 +244,8 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
             }
             ui.level?.let { (kind, value) -> LevelPill(kind, value, Modifier.align(if (kind == DragKind.VOLUME) Alignment.CenterStart else Alignment.CenterEnd)) }
             AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) { TopRow(ui, canPip, actions) }
-            AnimatedVisibility(visible, Modifier.align(Alignment.Center), enter = fadeIn() + scaleIn(initialScale = 0.85f), exit = fadeOut() + scaleOut(targetScale = 0.85f)) { Transport(ui, actions) }
+            if (ui.problem.isNotEmpty()) Trouble(ui, actions, Modifier.align(Alignment.Center))
+            else AnimatedVisibility(visible, Modifier.align(Alignment.Center), enter = fadeIn() + scaleIn(initialScale = 0.85f), exit = fadeOut() + scaleOut(targetScale = 0.85f)) { Transport(ui, actions) }
             AnimatedVisibility(visible, Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomArea(ui, actions) }
             AnimatedVisibility(ui.locked && ui.controls, Modifier.align(Alignment.TopCenter).padding(16.dp), enter = fadeIn(), exit = fadeOut()) {
                 LaunchedEffect(ui.touches) { delay(2500); if (ui.locked) ui.controls = false }
@@ -264,6 +271,20 @@ internal fun PlayerOverlay(ui: PlayerUi, canPip: Boolean, actions: PlayerActions
         confirmButton = { TextButton(onClick = { actions.mobileData(true) }) { Text("Play") } },
         dismissButton = { TextButton(onClick = { actions.mobileData(false) }) { Text("Not now") } },
     )
+}
+
+/** Says why the screen is black and what can be done. */
+@Composable
+private fun Trouble(ui: PlayerUi, actions: PlayerActions, modifier: Modifier) = Surface(modifier.padding(24.dp).widthIn(max = 440.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(ui.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(ui.problem, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = actions::close) { Text("Close") }
+            TextButton(onClick = actions::retry) { Text("Try again") }
+            if (ui.queue.size > 1) Button(onClick = actions::next) { Text("Next") }
+        }
+    }
 }
 
 /** In place of a picture: the cover of the album, or a note. */
@@ -360,7 +381,7 @@ private fun BottomArea(ui: PlayerUi, actions: PlayerActions) = Column(Modifier.f
             listOf(ui.finishText, ui.batteryText).filter { it.isNotEmpty() }.joinToString("  ·  "), color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.weight(1f))
-        Text("-" + TimeText.clock(ui.durationMs - shown), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(if (ui.live) "Live" else "-" + TimeText.clock(ui.durationMs - shown), color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
     Timeline(ui, actions)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

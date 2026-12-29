@@ -82,6 +82,16 @@ internal class AppSettings(context: Context) {
     var hiddenFolders by set("hiddenFolders")
     var history by flag("history", true)
     var remote by flag("remote", false)
+    // ---- Switches of the player: they stay as they were left, also for the next video
+    var look by text("look")
+    var aspect: Aspect
+        get() = parseEnum(prefs.getString("aspect", null), Aspect.FIT)
+        set(v) = prefs.edit().putString("aspect", v.name).apply()
+    /** Off stays off: nothing shows subtitles again until the user picks some. */
+    var subtitlesOff by flag("subtitlesOff", false)
+    var shuffle by flag("shuffle", false)
+    var repeatAll by flag("repeatAll", false)
+    var repeatOne by flag("repeatOne", false)
 
     var clearVoices by flag("clearVoices", false)
     var immersive by flag("immersive", true)

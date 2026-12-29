@@ -96,6 +96,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - Shared folders (SMB 2 and 3), media servers (DLNA) and casting to Chromecast devices, with Android 17's local network permission
 - Music on the phone with covers, untouched by the film sound helpers. It goes on behind the lists with a small bar, and in the car with Android Auto
 - Playlists: make them, open and save M3U files, station lists from the web; several videos at once with "Select several"
+- Channel lists (M3U) by link, file, Share or "Open with": thousands of channels grouped by country or subject, with search and Refresh; a channel that is off air says why, and web pages such as YouTube open in their own app
 - Remote control from any browser on the same Wi-Fi: choose, play, seek, volume, tracks. Off by default, opened with a code that works once, plain HTTP
 - Parental PIN for settings, links, network, the private folder and deleting
 - History that can be cleared or switched off, incognito, hidden folders

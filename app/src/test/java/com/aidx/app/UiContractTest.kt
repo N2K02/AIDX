@@ -162,11 +162,18 @@ class UiContractTest {
         for (n in names) assertTrue("$n would be renamed and could not be called", "com.aidx.engine.$n " in rules)
     }
 
-    @Test fun everyVideoStartsInItsOwnColours() {
+    @Test fun everyVideoStartsInItsOwnColoursOrTheUsersChoice() {
         val p = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
-        assertTrue(p.substringAfter("private fun freshColours()").substringBefore("private fun setLook").contains("setLook(PictureLook(help = ui.look.help))"))
+        assertTrue(p.substringAfter("private fun freshColours()").substringBefore("private fun setLook").let { it.contains("setLook(kept)") && it.contains("Looks.load(settings.look)") })
         assertEquals("nothing but the user's tap on the offer turns the repair on", 1, p.split("automatic = true").size - 1)
-        assertTrue(p.substringAfter("override fun takeOffer()").substringBefore("override fun scenes()").contains("automatic = true")); assertFalse(p.contains("automatic = settings"))
+        assertTrue("an offer is for one video", p.substringAfter("override fun takeOffer()").substringBefore("override fun scenes()").contains("change(ui.look.copy(automatic = true))"))
+        assertTrue("a switch in the menu stays", p.contains("override fun look(value: PictureLook) { settings.look = Looks.save(value); change(value) }"))
+        for (part in listOf("settings.aspect = next", "settings.shuffle = on", "settings.repeatOne = ui.repeatOne", "settings.repeatAll = ui.repeatAll")) assertTrue(part, p.contains(part))
+    }
+
+    @Test fun theScreenFollowsTheSensorEvenWhenRotationIsLocked() {
+        assertEquals("both screens", 2, src("app/src/main/AndroidManifest.xml").split("android:screenOrientation=\"sensor\"").size - 1)
+        assertTrue(src("app/src/main/java/com/aidx/app/PlayerActivity.kt").contains("if (settings.turn == Turn.PHONE) ActivityInfo.SCREEN_ORIENTATION_SENSOR else return"))
     }
 
     @Test fun theParentalPinCoversWhatItPromises() {

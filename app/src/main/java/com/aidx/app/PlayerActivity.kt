@@ -60,7 +60,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
@@ -207,6 +206,7 @@ class PlayerActivity : ComponentActivity() {
         ui.showStats = settings.showStats
         ui.clearVoices = settings.clearVoices
         ui.immersive = settings.immersive
+        ui.shuffle = settings.shuffle; ui.repeatAll = settings.repeatAll; ui.repeatOne = settings.repeatOne; ui.aspect = settings.aspect
         ui.skipSeconds = settings.skipSeconds.toInt()
         ui.hideMs = (settings.hideSeconds * 1000).toLong()
         if (settings.keepSpeed) ui.speed = settings.speed
@@ -247,16 +247,45 @@ class PlayerActivity : ComponentActivity() {
         hidden = PrivateStore.holds(this, uri)
         ui.soundOnly = intent.getBooleanExtra(SOUND_ONLY, false)
         ui.askMobile = false; mobileOk = false
+        looking?.cancel(); looking = null; ui.problem = ""
         if (hidden) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         remember = !hidden && settings.history && !Incognito.on && (waiting != null || recents.find(uri) != null) // also true when Android restores the screen
-        queue = waiting?.first ?: listOf(RecentVideo(uri, displayName(this, address)))
-        index = waiting?.second ?: 0
+        val name = if (waiting == null) displayName(this, address) else ""
+        if (waiting == null && M3u.maybe(uri, name, intent.type)) look(address, name) else begin(uri, waiting?.first ?: listOf(RecentVideo(uri, name)), waiting?.second ?: 0)
+    }
+
+    /** Other apps hand over channel lists like videos. A list belongs on the first page, a stream is played here. */
+    private fun look(address: Uri, name: String) {
+        val uri = address.toString()
+        queue = emptyList(); index = 0; ui.queue = queue; ui.title = name; ui.buffering = true; ui.touch()
+        looking = lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { if (uri.startsWith("http", true)) ListOpener.web(uri) else ListOpener.file(this@PlayerActivity, address, name) }
+            ui.buffering = false
+            when (r) {
+                Opened.Stream -> { begin(uri, listOf(RecentVideo(uri, name)), 0); if (visible && cast?.active != true) start() }
+                is Opened.Failed -> { ui.problem = r.why; ui.touch() }
+                is Opened.Listed -> {
+                    val kept = withContext(Dispatchers.IO) { runCatching { Playlists(this@PlayerActivity).keep(r.name, r.list) }.getOrNull() }
+                    if (kept == null) { ui.problem = "The list could not be stored. Is the phone full?"; ui.touch(); return@launch }
+                    Toast.makeText(this@PlayerActivity, ChannelRules.summary(kept, r.list), Toast.LENGTH_LONG).show()
+                    startActivity(MainActivity.list(this@PlayerActivity, kept))
+                    finish()
+                }
+            }
+        }
+    }
+    private var looking: kotlinx.coroutines.Job? = null
+
+    private fun begin(uri: String, videos: List<RecentVideo>, at: Int) {
+        queue = videos
+        index = at
         positionMs = if (settings.resume) recents.find(uri)?.resumeMs ?: 0L else 0L
         fromStartUntilMs = if (positionMs > 30_000) SystemClock.elapsedRealtime() + 8_000 else 0L
         playWhenReady = true
         ui.queue = queue
         tuning.refuse = false; tuning.sound = 0; turned = false
         memory.forget()
+        if (settings.subtitlesOff) memory.chose(C.TRACK_TYPE_TEXT, null)
         readPhone()
         pilot.newVideo(adaptive = adaptive())
         meter.reset()
@@ -276,8 +305,10 @@ class PlayerActivity : ComponentActivity() {
         override fun open() = startActivity(Intent(this@PlayerActivity, PlayerActivity::class.java).setAction(ACTION_RETURN))
     }
 
+    /** Plays, or will as soon as enough has arrived. Leaving then must not stop it. */
+    private val underway: Boolean get() = player?.let { LeaveRules.underway(it.playWhenReady, it.playbackState, reconnect.trying) } == true
     private fun leave() {
-        if (!heard || hidden || player?.isPlaying != true || cast?.active == true) { finish(); return }
+        if (!heard || hidden || !underway || cast?.active == true) { finish(); return }
         listsOpened = true
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
     }
@@ -291,12 +322,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun sharedFile(intent: Intent): Uri? = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
 
-    private fun adaptive() = queue.any { Util.inferContentType(Uri.parse(it.uri)) != C.CONTENT_TYPE_OTHER }
+    private fun adaptive() = queue.any { Util.inferContentType(Uri.parse(WebAddress.plain(it.uri))) != C.CONTENT_TYPE_OTHER }
     private val meter = NetMeter()
 
     private fun showItem(v: RecentVideo) {
         ui.title = v.title
         ui.index = index
+        ui.problem = ""; ui.live = false; played = false
         ui.bookmarks = marks.bookmarks(v.uri)
         ui.positionMs = positionMs
         ui.durationMs = 0
@@ -325,6 +357,7 @@ class PlayerActivity : ComponentActivity() {
         // Music plays as it was made: no room, no voice lift, no speed left over from a film.
         tuning.room.wanted = settings.immersive && !ui.music
         if (settings.keepSpeed) { ui.speed = if (ui.music) 1f else settings.speed; player?.setPlaybackSpeed(ui.speed) }
+        if (ui.aspect != Aspect.FIT) actions.aspect(ui.aspect)
         stayAwake()
         if (NowPlaying.owner === owner) NowPlaying.title = v.title
         turnedByHand = false
@@ -377,7 +410,7 @@ class PlayerActivity : ComponentActivity() {
         report()
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
-        if (p != null && (settings.background || ui.soundOnly || ui.music) && p.isPlaying && !isFinishing) { showVideo(p, false); if (heard && !hidden) NowPlaying.show(owner, ui.title, true) } else { stop(); speech?.stop(); speech = null }
+        if (p != null && (settings.background || ui.soundOnly || ui.music) && underway && !isFinishing) { showVideo(p, false); if (heard && !hidden) NowPlaying.show(owner, ui.title, true) } else { stop(); speech?.stop(); speech = null }
         if (player == null) Remote.release(this)
         if (remember) ContinueWidget.refresh(this)
         super.onStop()
@@ -410,7 +443,7 @@ class PlayerActivity : ComponentActivity() {
         policy.reset()
         decoder = ""
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(this, meter.takeUnless { adaptive() })))
+            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() }))
             .setLoadControl(PatientLoadControl(meter))
             .setSeekBackIncrementMs(ui.skipSeconds * 1000L).setSeekForwardIncrementMs(ui.skipSeconds * 1000L).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -446,7 +479,8 @@ class PlayerActivity : ComponentActivity() {
             if (settings.textLanguage.isNotEmpty()) setPreferredTextLanguage(settings.textLanguage)
         }.build(), visible && !ui.soundOnly)
         view.player = p
-        p.setMediaItems(queue.map(::item), index, positionMs)
+        // A channel starts where it is now, not at the oldest minute its server still has.
+        p.setMediaItems(queue.map(::item), index, if (positionMs > 0) positionMs else C.TIME_UNSET)
         p.repeatMode = repeats()
         p.shuffleModeEnabled = ui.shuffle
         p.pauseAtEndOfMediaItems = ui.stopAtEnd || !settings.autoNext
@@ -463,7 +497,7 @@ class PlayerActivity : ComponentActivity() {
     private fun repeats() = if (ui.repeatOne) Player.REPEAT_MODE_ONE else if (ui.repeatAll) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
 
     private fun item(v: RecentVideo): MediaItem {
-        val b = MediaItem.Builder().setUri(v.uri).setMediaId(v.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(if (hidden) getString(R.string.private_video) else v.title).build())
+        val b = MediaItem.Builder().setUri(WebAddress.plain(v.uri)).setMimeType(if (v.uri in segmented) MimeTypes.APPLICATION_M3U8 else null).setMediaId(v.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(if (hidden) getString(R.string.private_video) else v.title).build())
         val added = subtitles[v.uri] ?: online.saved(v.uri)?.let { Uri.fromFile(it) to MimeTypes.APPLICATION_SUBRIP }
         added?.let { (uri, mime) ->
             b.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime)
@@ -478,17 +512,23 @@ class PlayerActivity : ComponentActivity() {
             // Network and missing-file errors are not the decoder's fault.
             val decoding = error.errorCode in 4000..4999 || error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED
             val address = queue.getOrNull(index)?.uri.orEmpty()
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player?.apply { seekToDefaultPosition(); prepare() }; return } // paused for longer than the server remembers
+            // Many channels are HLS streams whose address does not say so.
+            if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && address.startsWith("http", true) && segmented.add(address)) {
+                // Not replaceMediaItem: the player keeps reading in the old way when only the kind differs.
+                player?.apply { setMediaItems(queue.map(::item), index, C.TIME_UNSET); prepare() }
+                return
+            }
             val status = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
-            if (Reconnect.worthIt(address, error.errorCode, status)) tryAgain()
+            if (Reconnect.worthIt(address, error.errorCode, status)) tryAgain(error, status)
             else if (decoding && takeTurns(error)) Unit // the other decoder continues
-            else if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && address.startsWith("http", true)) toast(R.string.not_a_video)
-            else Toast.makeText(this@PlayerActivity, getString(R.string.cannot_play, error.errorCodeName), Toast.LENGTH_LONG).show()
+            else explain(error, status)
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
             lag.reset()
             if (old.mediaItemIndex == new.mediaItemIndex) return
-            save(old.mediaItemIndex, old.positionMs, lengthMs)
+            save(old.mediaItemIndex, if (ui.live) 0 else old.positionMs, lengthMs)
             // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
             tuning.refuse = false; tuning.sound = 0; turned = false
             pilot.newVideo(adaptive = adaptive())
@@ -502,7 +542,7 @@ class PlayerActivity : ComponentActivity() {
             policy.reset()
         }
 
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { unplugged = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY }
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { updatePip(); unplugged = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY }
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
             if (!ui.music && !ui.soundOnly) return
             val data = mediaMetadata.artworkData; val v = queue.getOrNull(index) ?: return
@@ -511,13 +551,14 @@ class PlayerActivity : ComponentActivity() {
                 if (queue.getOrNull(index)?.uri == v.uri && picture != null) ui.artwork = picture
             }
         }
-        override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; if (NowPlaying.owner === owner) NowPlaying.playing = isPlaying; updatePip() }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; AppLog.add("player", if (isPlaying) "plays" else "rests"); if (NowPlaying.owner === owner) NowPlaying.playing = isPlaying; updatePip() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             ui.buffering = playbackState == Player.STATE_BUFFERING
+            updatePip()
             val now = SystemClock.elapsedRealtime()
             if (playbackState == Player.STATE_BUFFERING) { stallAt = now; lag.reset() }
             else if (stallAt > 0) { stalls++; stalledMs += now - stallAt; stallAt = 0 }
-            if (playbackState == Player.STATE_READY && reconnect.trying) { reconnect.worked(); hint("") }
+            if (playbackState == Player.STATE_READY) { played = true; ui.problem = ""; queue.getOrNull(index)?.let { marks.setSilent(it.uri, false) }; ui.live = player?.isCurrentMediaItemLive == true; if (reconnect.trying) { reconnect.worked(); hint("") } }
             if (playbackState == Player.STATE_ENDED) { ui.touch(); seen(1, 1, ended = true) }
         }
         override fun onTracksChanged(tracks: Tracks) {
@@ -545,7 +586,8 @@ class PlayerActivity : ComponentActivity() {
         requestedOrientation = when (TurnRules.wide(settings.turn, size.width, size.height, size.pixelWidthHeightRatio)) {
             true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            null -> return
+            // Follows the sensor, also when the phone's own rotation is locked.
+            null -> if (settings.turn == Turn.PHONE) ActivityInfo.SCREEN_ORIENTATION_SENSOR else return
         }
     }
     private var turnedByHand = false
@@ -585,9 +627,9 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         NowPlaying.hide(owner)
         stopTrying()
-        positionMs = p.currentPosition
+        positionMs = if (ui.live) 0 else p.currentPosition
         playWhenReady = p.playWhenReady
-        if (p.duration != C.TIME_UNSET) lengthMs = p.duration
+        if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         save(index, positionMs, lengthMs)
         stopService(Intent(this, PlaybackService::class.java))
         SessionHolder.session = null
@@ -639,11 +681,23 @@ class PlayerActivity : ComponentActivity() {
     private val retry = Runnable { player?.let { if (it.playbackState == Player.STATE_IDLE) it.prepare() } }
     private var networkWatch: ConnectivityManager.NetworkCallback? = null
 
-    private fun tryAgain() {
-        val wait = reconnect.next()
+    /** Stays on the screen until something plays: a short message over black is easily missed. */
+    private fun explain(error: PlaybackException, status: Int?) {
+        val online = getSystemService(ConnectivityManager::class.java).activeNetwork != null
+        ui.problem = Problems.text(queue.getOrNull(index)?.uri.orEmpty(), error.errorCode, error.errorCodeName, status, online, played)
+        if (online && !played && !hidden) queue.getOrNull(index)?.uri?.takeIf { it.startsWith("http", true) }?.let { marks.setSilent(it, true) }
+        ui.touch()
+    }
+    /** The current video or channel was heard or seen. */
+    private var played = false
+    /** Addresses that turned out to be HLS streams. */
+    private val segmented = HashSet<String>()
+
+    private fun tryAgain(error: PlaybackException, status: Int?) {
+        val wait = reconnect.next(played)
         clock.removeCallbacks(retry)
-        if (wait == null) { reconnect.worked(); hint(""); toast(R.string.connection_lost); ui.touch(); return }
-        hint(getString(R.string.reconnecting), keep = true)
+        if (wait == null) { reconnect.worked(); hint(""); explain(error, status); return }
+        hint(getString(if (played) R.string.reconnecting else R.string.connecting), keep = true)
         clock.postDelayed(retry, wait)
         if (networkWatch == null) runCatching {
             // As soon as a new network is there, waiting makes no sense any more.
@@ -688,7 +742,7 @@ class PlayerActivity : ComponentActivity() {
             SystemClock.elapsedRealtime() < fromStartUntilMs -> Offer(START_OVER, 0)
             skip != null -> Offer("Skip intro", skip)
             SystemClock.elapsedRealtime() < fadedUntilMs && !ui.look.automatic -> Offer(REPAIR, null)
-            next != null && p.duration > 300_000 && SeriesRules.seen(at, p.duration) -> Offer(SeriesRules.parse(next.title)?.let { "Next: ${it.label}" } ?: "Next video", null)
+            next != null && !ui.live && p.duration > 300_000 && SeriesRules.seen(at, p.duration) -> Offer(SeriesRules.parse(next.title)?.let { "Next: ${it.label}" } ?: "Next video", null)
             else -> null
         }
     }
@@ -727,7 +781,7 @@ class PlayerActivity : ComponentActivity() {
     private fun attachSubtitle(uri: Uri) {
         val name = displayName(this, uri)
         if (SubtitleFiles.mimeOf(name) == null) { Toast.makeText(this, R.string.subtitle_unsupported, Toast.LENGTH_LONG).show(); return }
-        val v = queue[index]
+        val v = queue.getOrNull(index) ?: return
         lifecycleScope.launch {
             val ready = withContext(Dispatchers.IO) { runCatching { SubtitleFinder(this@PlayerActivity, settings).prepare(uri, name, RoutingDataSource.Factory(this@PlayerActivity)) }.getOrNull() }
             if (ready == null) { toast(R.string.subtitle_unreadable); return@launch }
@@ -736,6 +790,7 @@ class PlayerActivity : ComponentActivity() {
         }
     }
     private fun reloadSubtitles() {
+        settings.subtitlesOff = false
         memory.forget(C.TRACK_TYPE_TEXT) // show the new file, keep the chosen sound
         stop()
         start()
@@ -759,7 +814,7 @@ class PlayerActivity : ComponentActivity() {
         if (ticks % 2 == 0) keepFinishTime(p, at)
         if (ticks % 4 != 0) return
 
-        if (p.duration != C.TIME_UNSET) lengthMs = p.duration
+        if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         ui.sleepLeft = sleep.minutesLeft(now)
         tuning.thermal = if (Build.VERSION.SDK_INT >= 29) getSystemService(PowerManager::class.java).currentThermalStatus else 0
         val counters = p.videoDecoderCounters?.apply { ensureUpdated() }
@@ -787,7 +842,7 @@ class PlayerActivity : ComponentActivity() {
             autopilot.tell(now, "Loading ahead, the connection is slower than this video")
             ui.decisions = autopilot.notes()
         }
-        seen(at, p.duration)
+        if (!ui.live) seen(at, p.duration)
         explore(p, at)
         tuning.voices.automatic = ui.brainOn && !tuning.saveBattery
         tuning.voices.strength = if (ui.music) 0f else if (settings.clearVoices) 1f else if (ui.brainOn && (p.audioFormat?.channelCount ?: 2) > 2) 0.3f else 0f
@@ -875,14 +930,16 @@ class PlayerActivity : ComponentActivity() {
         if (fadedUntilMs != 0L || !ui.brainOn || ui.look.changed) return
         if (EngineStats.scene?.let(fadedFilm::faded) == true) fadedUntilMs = now + 12_000
     }
-    /** Every video starts with its own colours, exactly as they were made. Changes belong to one video; only colour vision help stays. */
+    /** Every video starts with its own colours, exactly as they were made, or with what the user chose before. */
     private fun freshColours() {
-        colourAsked = false
         fadedFilm.forget(); fadedUntilMs = 0L
         EngineStats.scene = null
         ui.compare = false; tuning.compare = false
-        setLook(PictureLook(help = ui.look.help))
+        colourAsked = kept.changed
+        setLook(kept)
     }
+    /** What the user chose for the picture; every video starts with it until it is changed again. */
+    private val kept: PictureLook get() = Looks.load(settings.look)
     private fun setLook(value: PictureLook) { ui.look = value; tuning.look = value }
 
     // ---- The brain: which processor does what
@@ -960,7 +1017,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Subtitles come on by themselves when the sound is in a language the phone's owner has not set. */
     private fun helpToRead(tracks: Tracks) {
-        if (!ui.brainOn || ownSubtitles || ui.speechOn || ui.textTracks.isEmpty() || ui.textTracks.any { it.selected }) return
+        if (memory.off(C.TRACK_TYPE_TEXT) || !ui.brainOn || ownSubtitles || ui.speechOn || ui.textTracks.isEmpty() || ui.textTracks.any { it.selected }) return
         val spoken = ui.audioTracks.firstOrNull { it.selected } ?: return
         val list = resources.configuration.locales
         val languages = (0 until list.size()).map { list[it].language }
@@ -1040,7 +1097,7 @@ class PlayerActivity : ComponentActivity() {
         val area = Rect()
         if (view.videoSurfaceView?.getGlobalVisibleRect(area) == true) b.setSourceRectHint(area)
         if (Build.VERSION.SDK_INT >= 31) {
-            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip && !heard, player?.isPlaying == true, ui.locked) && cast?.active != true)
+            b.setAutoEnterEnabled(PipRules.autoEnter(settings.pip && !heard, underway, ui.locked) && cast?.active != true)
             b.setSeamlessResizeEnabled(true)
         }
         return b.build()
@@ -1050,7 +1107,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && PipRules.autoEnter(settings.pip && !heard, player?.isPlaying == true, ui.locked)) enterPip()
+        if (Build.VERSION.SDK_INT < 31 && PipRules.autoEnter(settings.pip && !heard, underway, ui.locked)) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -1127,14 +1184,22 @@ class PlayerActivity : ComponentActivity() {
     private val actions = object : PlayerActions {
         private val shown: Player? get() = view.player
         override fun close() = leave()
-        override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_IDLE) { reconnect.worked(); clock.removeCallbacks(retry); it.prepare(); it.play() } else if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
+        override fun playPause() { shown?.let { if (it.playbackState == Player.STATE_IDLE) { ui.problem = ""; reconnect.worked(); clock.removeCallbacks(retry); it.prepare(); it.play() } else if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() } else if (it.isPlaying) it.pause() else it.play() } }
         override fun skip(forward: Boolean) {
             shown?.let { if (forward) it.seekForward() else it.seekBack() }
             ui.flash = (kotlin.math.abs(ui.flash) + 1) * if (forward) 1 else -1
         }
-        override fun next() { player?.seekToNextMediaItem() }
-        override fun previous() { player?.seekToPreviousMediaItem() }
-        override fun playItem(index: Int) { player?.seekTo(index, 0); player?.play() }
+        override fun next() = go { it.seekToNextMediaItem() }
+        override fun previous() = go { it.seekToPreviousMediaItem() }
+        override fun playItem(index: Int) = go { it.seekToDefaultPosition(index); it.play() }
+        /** After an error the player rests, and moving on alone would not wake it. */
+        private fun go(move: (ExoPlayer) -> Unit) {
+            val p = player ?: return
+            ui.problem = ""; reconnect.worked(); clock.removeCallbacks(retry); hint("")
+            move(p)
+            if (p.playbackState == Player.STATE_IDLE) { p.prepare(); p.play() }
+        }
+        override fun retry() { if (queue.isEmpty()) open(intent) else playPause() }
         override fun scrub(ms: Long?) { ui.scrubMs = ms; if (ms == null) ui.preview = null else preview?.request(ms) }
         override fun seek(ms: Long) {
             val to = if (ui.durationMs > 0) ms.coerceIn(0, ui.durationMs) else ms.coerceAtLeast(0)
@@ -1149,8 +1214,8 @@ class PlayerActivity : ComponentActivity() {
             showVideo(p, !on)
             if (on) { listener.onMediaMetadataChanged(p.mediaMetadata); runCatching { startService(Intent(this@PlayerActivity, PlaybackService::class.java)) } }
         }
-        override fun shuffle(on: Boolean) { ui.shuffle = on; player?.shuffleModeEnabled = on }
-        override fun repeatAll(on: Boolean) { ui.repeatAll = on; if (on) ui.repeatOne = false; player?.repeatMode = repeats() }
+        override fun shuffle(on: Boolean) { ui.shuffle = on; settings.shuffle = on; player?.shuffleModeEnabled = on }
+        override fun repeatAll(on: Boolean) { ui.repeatAll = on; if (on) ui.repeatOne = false; keepRepeat(); player?.repeatMode = repeats() }
         override fun keepQueue(name: String) { if (!hidden) Playlists(this@PlayerActivity).add(name, queue); hint(if (hidden) "Private videos cannot be put into playlists" else "Saved in $name") }
         override fun mobileData(yes: Boolean) { ui.askMobile = false; if (yes) { mobileOk = true; start() } else finish() }
         override fun band(index: Int, level: Int) {
@@ -1174,7 +1239,7 @@ class PlayerActivity : ComponentActivity() {
             if (p.playbackState == Player.STATE_BUFFERING) return // the last step is still on its way
             seek(FrameStep.target(if (shownUs >= 0) shownUs else p.currentPosition * 1000, realFps(p.videoFormat?.frameRate ?: 0f), forward))
         }
-        override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.label == REPAIR) { fadedUntilMs = -1L; look(ui.look.copy(automatic = true)) } else if (o.label == START_OVER) { fromStartUntilMs = 0L; seek(0) } else if (o.seekTo != null) seek(o.seekTo) else next() }
+        override fun takeOffer() { val o = ui.offer ?: return; ui.offer = null; if (o.label == REPAIR) { fadedUntilMs = -1L; change(ui.look.copy(automatic = true)) } else if (o.label == START_OVER) { fromStartUntilMs = 0L; seek(0) } else if (o.seekTo != null) seek(o.seekTo) else next() }
         override fun scenes() { ui.panel = Panel.SCENES; if (ui.scenes.isEmpty()) findScenes() }
         override fun sceneWords(atMs: Long): String = speech?.track?.all().orEmpty().firstOrNull { it.startMs in atMs..atMs + 60_000 }?.text.orEmpty()
         override fun immersive(on: Boolean) { ui.immersive = on; settings.immersive = on; tuning.room.wanted = on && !ui.music }
@@ -1210,7 +1275,7 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun stats(on: Boolean) { ui.showStats = on; settings.showStats = on }
         override fun aspect(next: Aspect) {
-            ui.aspect = next
+            ui.aspect = next; settings.aspect = next
             if (next != Aspect.FIT) hands(Autopilot.Part.BARS)
             shape()
             view.resizeMode = when (next) {
@@ -1232,7 +1297,8 @@ class PlayerActivity : ComponentActivity() {
             ui.decisions = autopilot.notes()
         }
         override fun speed(value: Float) { cancelFinish(); ui.speed = value; if (settings.keepSpeed && !ui.music) settings.speed = value; player?.setPlaybackSpeed(value) }
-        override fun repeatOne(on: Boolean) { ui.repeatOne = on; if (on) ui.repeatAll = false; player?.repeatMode = repeats() }
+        override fun repeatOne(on: Boolean) { ui.repeatOne = on; if (on) ui.repeatAll = false; keepRepeat(); player?.repeatMode = repeats() }
+        private fun keepRepeat() { settings.repeatOne = ui.repeatOne; settings.repeatAll = ui.repeatAll }
         override fun pressAb() { player?.let { ab.press(it.currentPosition) }; ui.abLabel = ab.label }
         override fun sleep(minutes: Int) {
             val now = SystemClock.elapsedRealtime()
@@ -1278,6 +1344,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun textTrack(choice: TrackChoice?) {
             recallEnds?.let(clock::removeCallbacks); recallEnds = null // from now on the user decides
+            settings.subtitlesOff = choice == null
             hands(Autopilot.Part.SUBTITLES, undoes = choice == null && ownSubtitles)
             choose(C.TRACK_TYPE_TEXT, choice)
         }
@@ -1330,7 +1397,9 @@ class PlayerActivity : ComponentActivity() {
             p.play()
         }
 
-        override fun look(value: PictureLook) {
+        override fun look(value: PictureLook) { settings.look = Looks.save(value); change(value) }
+        /** For this video only, such as the repair that was offered for it. */
+        private fun change(value: PictureLook) {
             setLook(value)
             val first = value.changed && !colourAsked
             colourAsked = value.changed

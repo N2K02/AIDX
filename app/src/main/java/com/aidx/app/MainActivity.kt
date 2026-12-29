@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
     private val shade = mutableStateOf(Shade.SYSTEM)
     /** The icon's menu asked for a link. */
     private val shortcutLink = mutableStateOf(false)
+    /** A list that came from another app and is to be shown. */
+    private val shownList = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +62,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = when (shade.value) { Shade.SYSTEM -> isSystemInDarkTheme(); Shade.LIGHT -> false; Shade.DARK -> true }
             SideEffect { WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
-            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, shortcutLink) }
+            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, shortcutLink, shownList) }
         }
         if (savedInstanceState == null) shortcut(intent)
     }
@@ -71,6 +73,7 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playSpoken(intent.getStringExtra(SearchManager.QUERY).orEmpty())
             "com.aidx.app.LINK" -> shortcutLink.value = true
+            LIST -> shownList.value = intent.getStringExtra(LIST)
             "com.aidx.app.CONTINUE" -> RecentVideos(this).load().firstOrNull()?.let { PlayQueue.set(listOf(it)); startActivity(PlayerActivity.intent(this, Uri.parse(it.uri))) }
         }
     }
@@ -99,6 +102,12 @@ class MainActivity : ComponentActivity() {
         recent.value = RecentVideos(this).load()
         LiveUpdater.onResume(this)
     }
+
+    companion object {
+        private const val LIST = "com.aidx.app.LIST"
+        /** Shows one of AIDX's lists on the first page, also when that page waits behind the player. */
+        fun list(context: android.content.Context, name: String) = Intent(context, MainActivity::class.java).setAction(LIST).putExtra(LIST, name).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
 }
 
 internal enum class Screen(val title: String, val icon: ImageVector) {
@@ -120,7 +129,7 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, shortcutLink: MutableState<Boolean>) {
+private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, shortcutLink: MutableState<Boolean>, shownList: MutableState<String?>) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val settings = remember(context) { AppSettings(context) }
@@ -137,6 +146,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
     }
     val wantsLink = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(shortcutLink.value) { if (shortcutLink.value) { shortcutLink.value = false; page = Screen.HOME; guarded { wantsLink.value = true } } }
+    LaunchedEffect(shownList.value) { if (shownList.value != null) page = Screen.HOME }
     // The PIN opens one page or one action, not AIDX for the rest of the day.
     LaunchedEffect(page) { if (page == Screen.HOME) guard.close() }
     val updaterState by LiveUpdater.controller.status.collectAsState()
@@ -195,7 +205,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
     ) { padding ->
         AnimatedContent(page, transitionSpec = { (fadeIn() + slideInHorizontally { it / 12 }) togetherWith fadeOut() }, label = "page") { screen ->
         if (screen == Screen.HOME) {
-            HomePage(recent, Modifier.padding(padding), wantsLink, ::guarded, play = ::play, onNetwork = { guarded { page = Screen.NETWORK } }, onPrivate = { guarded { page = Screen.PRIVATE } }, onRemove = { store.remove(it.uri); reload() }, onChange = reload)
+            HomePage(recent, Modifier.padding(padding), wantsLink, shownList, ::guarded, play = ::play, onNetwork = { guarded { page = Screen.NETWORK } }, onPrivate = { guarded { page = Screen.PRIVATE } }, onRemove = { store.remove(it.uri); reload() }, onChange = reload)
             return@AnimatedContent
         }
         if (screen == Screen.PRIVATE) {
