@@ -34,6 +34,7 @@ import java.nio.ByteOrder
 
 /** Media3 video renderer backed by AIDX's decoder (CPU), screen stage (GPU) and filter (NPU). */
 class AidxVideoRenderer(
+    private val codecContext: Context,
     joiningMs: Long,
     handler: Handler?,
     listener: VideoRendererEventListener?,
@@ -75,7 +76,7 @@ class AidxVideoRenderer(
                 format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null -> C.FORMAT_UNSUPPORTED_DRM
                 uncovered(codec, format) != null -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 // Android's renderer is next in line, so refusing here hands the video to the video chip.
-                !tuning.accepts(Tuning.Ask(codec, format.width, format.height, format.frameRate, format.bitrate) { chipCan(format) }) -> C.FORMAT_UNSUPPORTED_SUBTYPE
+                !tuning.accepts(Tuning.Ask(codec, format.width, format.height, format.frameRate, format.bitrate) { chipCan(codecContext, format) }) -> C.FORMAT_UNSUPPORTED_SUBTYPE
                 else -> return RendererCapabilities.create(C.FORMAT_HANDLED, ADAPTIVE_NOT_SEAMLESS, TUNNELING_NOT_SUPPORTED)
             },
         )
@@ -135,8 +136,8 @@ class AidxVideoRenderer(
 
     companion object {
         /** The phone has a video chip for this format, size and speed. Software decoders would not help. */
-        private fun chipCan(format: Format): Boolean = runCatching {
-            MediaCodecUtil.getDecoderInfos(checkNotNull(format.sampleMimeType), false, false).any { it.hardwareAccelerated && it.isFormatSupported(format) }
+        private fun chipCan(context: Context, format: Format): Boolean = runCatching {
+            MediaCodecUtil.getDecoderInfos(checkNotNull(format.sampleMimeType), false, false).any { it.hardwareAccelerated && it.isFormatSupported(context, format) }
         }.getOrDefault(false)
 
         internal fun codecOf(mime: String?): Int? = when (mime) {
@@ -242,7 +243,7 @@ class AidxRenderersFactory(
         allowedVideoJoiningTimeMs: Long,
         out: ArrayList<Renderer>,
     ) {
-        out.add(AidxVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))
+        out.add(AidxVideoRenderer(context, allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))
         out.add(
             ChipRenderer(
                 MediaCodecVideoRenderer.Builder(context).setCodecAdapterFactory(codecAdapterFactory).setMediaCodecSelector(mediaCodecSelector)

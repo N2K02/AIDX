@@ -167,6 +167,18 @@ class UiContractTest {
         }
     }
 
+    @Test fun hardwareCodecSupportReceivesTheRendererContext() {
+        val renderer = src("engine/src/main/java/com/aidx/engine/AidxVideoRenderer.kt")
+        val constructor = renderer.substringAfter("class AidxVideoRenderer(").substringBefore(") : DecoderVideoRenderer")
+        assertTrue(constructor.contains("private val codecContext: Context"))
+        assertTrue(renderer.contains("out.add(AidxVideoRenderer(context, allowedVideoJoiningTimeMs, eventHandler, eventListener, tuning))"))
+        assertTrue(renderer.contains("{ chipCan(codecContext, format) }"))
+        val probe = renderer.substringAfter("private fun chipCan(").substringBefore("internal fun codecOf(")
+        assertTrue(probe.contains("context: Context, format: Format"))
+        assertTrue(probe.contains("it.hardwareAccelerated && it.isFormatSupported(context, format)"))
+        assertTrue(probe.contains("getOrDefault(false)"))
+    }
+
     @Test fun everyDecoderHasAStandIn() {
         val turns = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private fun takeTurns(").substringBefore("private var turned")
         assertTrue(turns.contains("tuning.sound = ") && turns.contains("tuning.refuse = true") && turns.contains("pilot.chipFails(") && turns.contains("p.prepare()"))
