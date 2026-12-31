@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIDX remote</title>
+<style>
+:root{color-scheme:light dark;--bg:#fdf8ff;--card:#efe8f6;--ink:#1d1b20;--dim:#5b5666;--accent:#65558f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141218;--card:#241f2d;--ink:#e6e0e9;--dim:#b3adbd;--accent:#cfbcff;--on:#38265f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px;display:grid;gap:16px}.card{background:var(--card);border-radius:24px;padding:20px}
+h1{font-size:20px;margin:0;overflow-wrap:anywhere}p{margin:4px 0;color:var(--dim)}[hidden]{display:none!important}
+button,input{font:inherit;color:inherit;border:0;border-radius:18px;min-height:48px;padding:0 16px;background:transparent}
+button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+input[type=text],input[type=search]{width:100%;background:var(--bg)}input[type=range]{width:100%;padding:0;accent-color:var(--accent)}
+.main{background:var(--accent);color:var(--on)}.row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:12px 0}.row button{background:var(--bg);min-width:52px;padding:0 12px}.row .main{background:var(--accent);min-width:84px}
+.times{display:flex;justify-content:space-between;color:var(--dim);font-variant-numeric:tabular-nums}
+label{display:block;color:var(--dim);margin-top:12px}ul{list-style:none;margin:12px 0 0;padding:0}li button{width:100%;text-align:left;padding:10px 12px;overflow-wrap:anywhere}li button:hover{background:var(--bg)}small{color:var(--dim);display:block}
+</style></head><body><main>
+<section class="card" id="pair" hidden><h1>Connect to AIDX</h1><p>Type the code shown on the phone under Settings, Remote control.</p>
+<form id="form"><label for="code">Code</label><input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="6"><p id="wrong" role="alert"></p><button class="main">Connect</button></form></section>
+<section class="card" id="now" hidden><h1 id="title">Nothing is playing</h1><p id="note"></p><p id="fail" role="alert"></p><div id="player">
+<input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><div class="times"><span id="at"></span><span id="length"></span></div>
+<div class="row"><button data-do="previous" aria-label="Previous video">⏮</button><button data-do="back" aria-label="Back">↺</button><button class="main" data-do="toggle" id="toggle">Play</button><button data-do="forward" aria-label="Forward">↻</button><button data-do="next" aria-label="Next video">⏭</button></div>
+<label for="volume">Volume</label><input type="range" id="volume" min="0" max="100"><label for="audio" id="audioLabel">Sound</label><div class="row" id="audio"></div><label id="textLabel">Subtitles</label><div class="row" id="text"></div>
+<div class="row"><button data-do="close">Close video</button></div></div></section>
+<section class="card" id="library" hidden><h1>Videos on the phone</h1><label for="find">Search</label><input id="find" type="search"><ul id="list"></ul></section>
+</main><script>
+const $=id=>document.getElementById(id);let token='',videos=[],dragging=false;try{token=localStorage.getItem('aidx')||''}catch(e){}
+const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,'0');return(s>=3600?Math.floor(s/3600)+':':'')+p(Math.floor(s/60)%60)+':'+p(s%60)};
+const call=(path,body)=>fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-AIDX':token||'none'},body});
+const show=paired=>{$('pair').hidden=paired;$('now').hidden=!paired;$('library').hidden=!paired};
+const act=async(what,value='')=>{try{const r=await call('/do',new URLSearchParams({what,value}).toString());$('fail').textContent=r.status==409?(what=='open'?'The phone cannot open it now. AIDX has to be on its screen.':'That is not possible right now.'):''}catch(e){}setTimeout(state,250)};
+function chips(box,label,tracks,what){label.hidden=box.hidden=tracks.length<(what=='text'?1:2);const key=JSON.stringify(tracks);if(box.dataset.key==key)return;box.dataset.key=key;box.replaceChildren();
+ (what=='text'?[{label:'Off',on:!tracks.some(t=>t.on),i:-1}]:[]).concat(tracks.map((t,i)=>({...t,i}))).forEach(t=>{const b=document.createElement('button');b.textContent=t.label;if(t.on)b.className='main';b.setAttribute('aria-pressed',!!t.on);b.onclick=()=>act(what,t.i);box.append(b)})}
+async function state(){try{const r=await call('/state');if(r.status==401){show(false);return}const s=await r.json();if($('now').hidden){show(true);library()}
+ $('player').hidden=!s.open;$('title').textContent=s.open?s.title:'Nothing is playing';$('note').textContent=s.open?'':'Choose a video below. The phone has to show AIDX.';if(!s.open)return;
+ $('toggle').textContent=s.playing?'Pause':'Play';$('length').textContent=clock(s.length);if(!dragging){$('seek').max=s.length||1;$('seek').value=s.at;$('at').textContent=clock(s.at);if(document.activeElement!=$('volume'))$('volume').value=s.volume}
+ chips($('audio'),$('audioLabel'),s.audio,'audio');chips($('text'),$('textLabel'),s.text,'text')}catch(e){$('note').textContent='The phone does not answer. Is AIDX open?'}}
+async function library(){const r=await call('/library');if(r.ok){videos=await r.json();list()}}
+function list(){const q=$('find').value.toLowerCase();$('list').replaceChildren(...videos.filter(v=>v.title.toLowerCase().includes(q)).slice(0,200).map(v=>{const l=document.createElement('li'),b=document.createElement('button'),m=document.createElement('small');b.textContent=v.title;m.textContent=v.folder+(v.ms?' · '+clock(v.ms):'');b.append(m);b.onclick=()=>{act('open',v.id);scrollTo({top:0,behavior:'smooth'})};l.append(b);return l}))}
+$('form').onsubmit=async e=>{e.preventDefault();const r=await call('/pair',$('code').value);if(r.ok){token=await r.text();try{localStorage.setItem('aidx',token)}catch(e){}$('wrong').textContent='';state()}else $('wrong').textContent=r.status==429?'Too many attempts. Wait half a minute and use the new code.':'That code is not right. Check the phone.'};
+document.querySelectorAll('[data-do]').forEach(b=>b.onclick=()=>act(b.dataset.do));
+$('seek').oninput=()=>{dragging=true;$('at').textContent=clock($('seek').value)};$('seek').onchange=()=>{act('seek',$('seek').value);dragging=false};$('volume').onchange=()=>act('volume',$('volume').value);$('find').oninput=list;
+state();setInterval(()=>{if(!document.hidden&&$('pair').hidden)state()},1000);
+</script></body></html>
