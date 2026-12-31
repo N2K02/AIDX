@@ -1,0 +1,5 @@
+# Called from C++ by name.
+-keepclasseswithmembernames class com.aidx.engine.AidxNative { native <methods>; }
+-keepclasseswithmembernames class com.aidx.engine.SpeechNative { native <methods>; }
+-keepclasseswithmembernames class com.aidx.engine.SoundNative { native <methods>; }
+-keepclasseswithmembernames class com.aidx.engine.VoiceNative { native <methods>; }

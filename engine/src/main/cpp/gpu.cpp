@@ -1,0 +1,611 @@
+#include "gpu.h"
+#include <chrono>
+#include <cstring>
+
+namespace aidx {
+namespace {
+
+constexpr float kReach = .08f;  // as in training/clean.py
+
+const char* kVertex = R"(#version 300 es
+out vec2 uv;
+uniform mat2 turn;
+uniform vec4 crop;    // the part that is shown: left, top, width, height
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  uv = crop.xy + crop.zw * (turn * (vec2(p.x, 1.0 - p.y) - 0.5) + 0.5);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+})";
+
+// The same text serves every pass. CHIP: the picture comes from the video chip, already converted to red, green and
+// blue. Otherwise from AIDX's three planes. PASS says what is drawn.
+const char* kHead = R"(
+precision highp float;
+precision highp sampler2D;
+in vec2 uv;
+out vec4 color;
+uniform vec2 size;    // the video's pixels as they are shown
+uniform sampler2D td; // what a network adds at twice the size
+#ifdef CHIP
+#ifdef PLAIN
+uniform sampler2D tc;
+#else
+precision highp samplerExternalOES;
+uniform samplerExternalOES tc;
+#endif
+uniform mat4 place;   // Android's texture position, whose y points up
+vec3 px(vec2 p) { return texture(tc, (place * vec4(p.x, 1.0 - p.y, 0.0, 1.0)).xy).rgb; }
+float Y(vec2 p) { return dot(px(p), vec3(0.2126, 0.7152, 0.0722)); }
+#else
+uniform sampler2D ty, tu, tv;
+uniform vec4 matrix;  // r from v, g from u, g from v, b from u
+uniform vec3 range;   // black level, brightness scale, colour scale
+uniform vec2 pick;    // joins the low and high byte of deep samples, on the 8-bit scale
+uniform bool direct;  // the planes hold green, blue and red
+float Y(vec2 p) { return dot(texture(ty, p).rg, pick); }
+float light(float y) { return (y - range.x) * range.y; }
+#endif
+)";
+
+// Small helpers: a small copy of the picture, and a piece in the video's own pixels.
+const char* kSmallPass = R"(
+uniform vec2 step1;   // distance between the 4 x 4 samples
+#if PASS == 1
+void main() {
+#ifdef CHIP
+  vec3 s = vec3(0.0);
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += px(uv + (vec2(x, y) - 1.5) * step1);
+  color = vec4(s / 16.0, 1.0);
+#else
+  float s = 0.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += Y(uv + (vec2(x, y) - 1.5) * step1);
+  s = light(s / 16.0);
+  vec2 c = vec2(dot(texture(tu, uv).rg, pick), dot(texture(tv, uv).rg, pick));  // the colour planes are small already
+  if (direct) { c = (c - range.x) * range.y; color = vec4(clamp(vec3(c.y, s, c.x), 0.0, 1.0), 1.0); return; }
+  c = (c - 128.0 / 255.0) * range.z;
+  color = vec4(clamp(vec3(s + matrix.x * c.y, s - matrix.y * c.x - matrix.z * c.y, s + matrix.w * c.x), 0.0, 1.0), 1.0);
+#endif
+}
+#elif PASS == 3
+void main() {   // four neighbours in one pixel, so reading them back is quick
+  vec4 v; vec2 at = vec2(floor(gl_FragCoord.x) * 4.0 + 0.5, gl_FragCoord.y);
+  for (int i = 0; i < 4; i++) v[i] = Y(vec2(min(at.x + float(i), size.x - 0.5), at.y) / size);
+  color = (16.0 + 219.0 * v) / 255.0;
+}
+#else
+void main() { color = vec4(vec3(Y((floor(uv * step1) + 0.5 + floor(size * 0.5 - step1 * 0.5)) / size)), 1.0); }
+#endif
+)";
+
+// The screen: sharp enlarging (9 taps), repair of interlacing and compression, sharpening, colour.
+const char* kScreenPass = R"(
+uniform float sharpen;
+uniform float detail; // how much of what a network adds is used: less where the video is damaged, or it would draw the damage finer
+uniform float cover;  // share of its width that the picture fills
+uniform float clean;  // differences between neighbours up to this size count as damage
+uniform float smooth1; // colour steps in soft areas up to this size are smoothed out
+uniform vec4 look;    // brightness, contrast, saturation, gamma
+uniform vec4 fix;     // repair of faded colours: black, white, life for dull colours, on
+uniform float split;  // pixels from the left that stay untouched, for comparing
+uniform mat3 grade;
+uniform int curve;    // 0 ordinary video, 1 PQ, 2 HLG
+#ifndef CHIP
+uniform bool weave;   // two moments in alternating lines (interlaced video)
+// Bright HDR pictures on an ordinary screen: decode to light, compress what is brighter than paper white, encode.
+vec3 toScreen(vec3 c) {
+  vec3 l;  // 1.0 is paper white, 203 candela per square metre
+  if (curve == 1) {
+    vec3 p = pow(c, vec3(1.0 / 78.84375));
+    l = pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), vec3(1.0 / 0.1593017578125)) * (10000.0 / 203.0);
+  } else {
+    l = mix(c * c / 3.0, (exp((c - 0.55991073) / 0.17883277) + 0.28466892) / 12.0, step(0.5, c));
+    l *= pow(max(dot(l, vec3(0.2627, 0.678, 0.0593)), 1e-6), 0.2) * (1000.0 / 203.0);
+  }
+  float y = max(dot(l, vec3(0.2627, 0.678, 0.0593)), 1e-6), k = 0.6;
+  l *= (y < k ? y : k + (1.0 - k) * (1.0 - exp(-(y - k) / (1.0 - k)))) / y;
+  l = mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * l;
+  return pow(clamp(l, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+float luma(vec2 p) {
+  vec2 c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+  vec2 a = (c - 1.0) / size, b = (c + w2 / w12) / size, d = (c + 2.0) / size;
+  return dot(texture(ty, vec2(a.x, a.y)).rg, pick) * w0.x * w0.y + dot(texture(ty, vec2(b.x, a.y)).rg, pick) * w12.x * w0.y + dot(texture(ty, vec2(d.x, a.y)).rg, pick) * w3.x * w0.y
+       + dot(texture(ty, vec2(a.x, b.y)).rg, pick) * w0.x * w12.y + dot(texture(ty, vec2(b.x, b.y)).rg, pick) * w12.x * w12.y + dot(texture(ty, vec2(d.x, b.y)).rg, pick) * w3.x * w12.y
+       + dot(texture(ty, vec2(a.x, d.y)).rg, pick) * w0.x * w3.y + dot(texture(ty, vec2(b.x, d.y)).rg, pick) * w12.x * w3.y + dot(texture(ty, vec2(d.x, d.y)).rg, pick) * w3.x * w3.y;
+}
+float row(float n) { return dot(texture(ty, vec2(uv.x, (n + 0.5) / size.y)).rg, pick); }
+// Interlaced video: where a line fits the lines two away but not its neighbours, something moved between the
+// two fields. Only there it is replaced by its neighbours. x: brightness, y: how much was replaced.
+vec2 unweave() {
+  float p = uv.y * size.y - 0.5, r = floor(p), f = p - r;
+  bool low = mod(r, 2.0) > 0.5;
+  float n = low ? r : r + 1.0;
+  float a = row(n - 1.0), b = row(n + 1.0), c = row(n), d = c - a, e = c - b;
+  float comb = d * e > 0.0 ? min(abs(d), abs(e)) : 0.0;
+  float own = 0.5 * (abs(c - row(n - 2.0)) + abs(c - row(n + 2.0)));
+  float k = smoothstep(0.015, 0.05, comb - own);
+  c = mix(c, 0.5 * (a + b), k);
+  return vec2(low ? mix(c, b, f) : mix(a, c, f), k);
+}
+#endif
+float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// Into what the screen can show, along the line to grey: the hue stays.
+vec3 fit(vec3 c) {
+  float y = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+  vec3 d = c - y, room = mix(vec3(y), vec3(1.0 - y), step(0.0, d)) / max(abs(d), 1e-4);
+  return clamp(y + d * min(1.0, min(room.r, min(room.g, room.b))), 0.0, 1.0);
+}
+// Dull colours gain, strong ones and faces hardly, greys not at all. In Oklab, where equal steps look equal and a colour
+// can get stronger without turning into another one.
+vec3 enliven(vec3 c, float life) {
+  vec3 l = pow(c, vec3(2.2));
+  l = pow(mat3(0.4122214708, 0.2119034982, 0.0883024619, 0.5363325363, 0.6806995451, 0.2817188376, 0.0514459929, 0.1073969566, 0.6299787005) * l, vec3(1.0 / 3.0));
+  vec3 k = mat3(0.2104542553, 1.9779984951, 0.0259040371, 0.7936177850, -2.4285922050, 0.7827717662, -0.0040720468, 0.4505937099, -0.8086757660) * l;
+  float s = length(k.yz);
+  float face = smoothstep(0.9, 0.98, dot(k.yz / max(s, 1e-4), vec2(0.64, 0.77)));
+  k.yz *= 1.0 + life * smoothstep(0.008, 0.035, s) * (1.0 - smoothstep(0.05, 0.2, s)) * (1.0 - 0.7 * face);
+  l = mat3(1.0, 1.0, 1.0, 0.3963377774, -0.1055613458, -0.0894841775, 0.2158037573, -0.0638541728, -1.2914855480) * k;
+  l = mat3(4.0767416621, -1.2684380046, -0.0041960863, -3.3077115913, 2.6097574011, -0.7034186147, 0.2309699292, -0.3413193965, 1.7076147010) * (l * l * l);
+  return fit(sign(l) * pow(abs(l), vec3(1.0 / 2.2)));
+}
+
+void main() {
+  float still = 1.0;
+  bool plain = gl_FragCoord.x < split;
+  vec2 o = 1.0 / size;
+#ifdef CHIP
+  vec3 s = px(uv);
+  float y = dot(s, vec3(0.2126, 0.7152, 0.0722));
+  vec2 c = (s.br - y) / vec2(1.8556, 1.5748);
+#else
+  float y = luma(uv * size);
+  vec2 cv = vec2(0.0);
+  if (weave) {
+    vec2 w = unweave();
+    y = mix(y, w.x, w.y); still = 1.0 - w.y;
+    cv.y = w.y / size.y;  // half a colour line up and down mixes both fields
+  }
+#endif
+  if (smooth1 > 0.0 && !plain) {
+    float a = 6.2831853 * noise(gl_FragCoord.xy), r = 4.0 + 12.0 * noise(gl_FragCoord.yx + 17.0);
+    vec2 q = r * vec2(cos(a), sin(a)) * o, t = vec2(-q.y * size.y / size.x, q.x * size.x / size.y);
+    vec4 far = vec4(Y(uv + q), Y(uv - q), Y(uv + t), Y(uv - t));
+    vec4 d = abs(far - y);
+    float most = max(max(d.x, d.y), max(d.z, d.w));
+    y = mix(dot(far, vec4(0.25)), y, smoothstep(0.7, 1.0, most / smooth1));
+  }
+  float lowest = 0.0, highest = 1.0;
+  if ((sharpen > 0.0 || clean > 0.0 || detail > 0.0) && still > 0.0) {
+    vec4 d = vec4(Y(uv + vec2(o.x, 0.0)), Y(uv - vec2(o.x, 0.0)), Y(uv + vec2(0.0, o.y)), Y(uv - vec2(0.0, o.y))) - y;
+    float high = -0.25 * dot(d, vec4(1.0));
+    // Sharper, but hardly darker or brighter than what is around: more than that looks painted and closes dark eyes.
+    float a = y + min(0.0, min(min(d.x, d.y), min(d.z, d.w))), b = y + max(0.0, max(max(d.x, d.y), max(d.z, d.w)));
+    lowest = a - 0.06 * (b - a) - 0.016; highest = b + 0.06 * (b - a) + 0.016;
+    high *= 1.0 - smoothstep(0.12, 0.4, b - a);  // what has contrast needs none
+    if (clean > 0.0 && !plain) {
+      // Each neighbour pulls by how close it already is, so edges stay; then only what is stronger is sharpened.
+      vec4 w = max(vec4(0.0), 1.0 - abs(d) / clean);
+      y += still * dot(w, d) / (1.0 + dot(w, vec4(1.0)));
+      high *= smoothstep(0.25 * clean, clean, abs(high));
+    }
+    if (!plain) y += still * sharpen * high;
+  }
+#ifdef CHIP
+  if (detail > 0.0 && !plain) y += detail * (texture(td, vec2(uv.x * cover, uv.y)).r - 128.0 / 255.0) * 255.0 / 219.0;
+  if (!plain) y = clamp(y, lowest, highest);
+#endif
+#ifndef CHIP
+  if (detail > 0.0 && !plain) y += detail * still * (texture(td, uv).r - 128.0 / 255.0);
+  if (!plain) y = clamp(y, lowest, highest);
+  y = light(y);
+  vec2 c = vec2(dot(0.5 * (texture(tu, uv - cv).rg + texture(tu, uv + cv).rg), pick), dot(0.5 * (texture(tv, uv - cv).rg + texture(tv, uv + cv).rg), pick));
+  if (direct) {
+    c = (c - range.x) * range.y;
+    y = dot(vec3(c.y, y, c.x), vec3(0.2126, 0.7152, 0.0722));
+    c = (c - y) / vec2(1.8556, 1.5748);
+  } else c = (c - 128.0 / 255.0) * range.z;
+#endif
+  vec4 k = plain ? vec4(0.0, 1.0, 1.0, 1.0) : look;
+  bool repair = fix.w > 0.0 && !plain;
+  if (repair) {
+    float gain = 1.0 / (fix.y - fix.x), t = (y - fix.x) * gain;
+    // Soft ends: nothing is cut off, neither in the shadows nor in the clouds.
+    y = t < 0.08 ? 0.08 * exp(t / 0.08 - 1.0) : t > 0.92 ? 1.0 - 0.08 * exp((0.92 - t) / 0.08) : t;
+    c *= gain;
+  }
+  c *= k.z;
+  y = (y - 0.5) * k.y + 0.5 + k.x;
+#ifdef CHIP
+  vec4 m = vec4(1.5748, 0.1873, 0.4681, 1.8556);
+#else
+  vec4 m = matrix;
+#endif
+  vec3 rgb = vec3(y + m.x * c.y, y - m.y * c.x - m.z * c.y, y + m.w * c.x);
+  rgb = repair ? enliven(fit(rgb), fix.z) : clamp(rgb, 0.0, 1.0);
+#ifndef CHIP
+  if (curve > 0) rgb = toScreen(rgb);
+#endif
+  if (!plain) rgb = clamp(grade * rgb, 0.0, 1.0);
+  if (split > 0.0 && abs(gl_FragCoord.x - split) < 1.5) { color = vec4(1.0); return; }
+  if (k.w != 1.0) rgb = pow(rgb, vec3(1.0 / k.w));
+  if (smooth1 > 0.0 && !plain) rgb += (noise(gl_FragCoord.xy + 5.0) - 0.5) / 255.0;  // hides the last steps
+  color = vec4(rgb, 1.0);
+})";
+
+GLuint shader(GLenum type, const char* src, std::string* err) {
+  GLuint s = glCreateShader(type);
+  glShaderSource(s, 1, &src, nullptr);
+  glCompileShader(s);
+  GLint ok = 0;
+  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (ok) return s;
+  char log[512] = {};
+  glGetShaderInfoLog(s, sizeof log - 1, nullptr, log);
+  *err = std::string("shader: ") + log;
+  glDeleteShader(s);
+  return 0;
+}
+
+}  // namespace
+
+bool Gpu::setup() {
+  dpy_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (dpy_ == EGL_NO_DISPLAY || !eglInitialize(dpy_, nullptr, nullptr)) return fail("no EGL display");
+  EGLint want[] = {EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL_SURFACE_TYPE, offscreen_ ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+  EGLint n = 0;
+  if (!eglChooseConfig(dpy_, want, &cfg_, 1, &n) || n < 1) return fail("no EGL config");
+  const EGLint attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  ctx_ = eglCreateContext(dpy_, cfg_, EGL_NO_CONTEXT, attr);
+  return ctx_ != EGL_NO_CONTEXT || fail("no EGL context");
+}
+
+void Gpu::park() {
+  if (ctx_ == EGL_NO_CONTEXT) return;
+  eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
+  const EGLint size[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+  surf_ = eglCreatePbufferSurface(dpy_, cfg_, size);
+  win_ = 0; parked_ = true;
+  if (surf_ == EGL_NO_SURFACE || !eglMakeCurrent(dpy_, surf_, surf_, ctx_)) fail("no hidden surface");
+}
+
+bool Gpu::open() {
+  if (ctx_ != EGL_NO_CONTEXT) return true;
+  if (!setup()) return false;
+  park();
+  return ctx_ != EGL_NO_CONTEXT;
+}
+
+GLuint Gpu::chipTexture() {
+  GLuint t = 0;
+  glGenTextures(1, &t);
+  return t;
+}
+
+bool Gpu::attach(EGLNativeWindowType window) {
+  if (ctx_ == EGL_NO_CONTEXT && !setup()) return false;
+  if (win_ != window || surf_ == EGL_NO_SURFACE || parked_) {
+    eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
+    const EGLint size[] = {EGL_WIDTH, offscreen_, EGL_HEIGHT, offscreen_, EGL_NONE};
+    // No colour space of its own: Android shows the picture like that of any other player.
+    surf_ = offscreen_ ? eglCreatePbufferSurface(dpy_, cfg_, size) : eglCreateWindowSurface(dpy_, cfg_, window, nullptr);
+    if (surf_ == EGL_NO_SURFACE) return fail("could not attach to the screen surface");
+    win_ = window; parked_ = false;
+  }
+  if (!eglMakeCurrent(dpy_, surf_, surf_, ctx_)) return fail("could not use the screen surface");
+  if (!vao_) {
+    glGenVertexArrays(1, &vao_);
+    glGenTextures(4, tex_);
+    glGenTextures(5, small_);
+    glGenFramebuffers(5, fbo_);
+    glGenBuffers(1, &pbo_);
+  }
+  glBindVertexArray(vao_);
+  EGLint sw = 0, sh = 0;
+  eglQuerySurface(dpy_, surf_, EGL_WIDTH, &sw);
+  eglQuerySurface(dpy_, surf_, EGL_HEIGHT, &sh);
+  sw_ = sw; sh_ = sh;
+  return true;
+}
+
+const Gpu::Program* Gpu::use(Pass pass, bool chip) {
+  Program& p = prog_[pass * 2 + chip];
+  if (!p.id) {
+    std::string f = "#version 300 es\n";
+    if (chip) f += plainTexture ? "#define CHIP\n#define PLAIN\n" : "#extension GL_OES_EGL_image_external_essl3 : require\n#define CHIP\n";
+    f += "#define PASS " + std::to_string((int)pass) + "\n";
+    f += kHead;
+    f += pass == kScreen ? kScreenPass : kSmallPass;
+    GLuint v = shader(GL_VERTEX_SHADER, kVertex, &err_), g = v ? shader(GL_FRAGMENT_SHADER, f.c_str(), &err_) : 0;
+    if (!g) { std::string e = err_; release(); err_ = e; return nullptr; }
+    p.id = glCreateProgram();
+    glAttachShader(p.id, v); glAttachShader(p.id, g);
+    glLinkProgram(p.id);
+    glDeleteShader(v); glDeleteShader(g);
+    GLint ok = 0;
+    glGetProgramiv(p.id, GL_LINK_STATUS, &ok);
+    if (!ok) { fail("shader link failed"); return nullptr; }
+    glUseProgram(p.id);
+    const char* names[] = {"ty", "tu", "tv", "td", "tc"};
+    const int units[] = {0, 1, 2, 3, 5};
+    for (int i = 0; i < 5; i++) glUniform1i(at(&p, names[i]), units[i]);
+  }
+  glUseProgram(p.id);
+  return &p;
+}
+
+GLint Gpu::at(const Program* p, const char* name) {
+  auto& m = const_cast<Program*>(p)->at;
+  auto i = m.find(name);
+  return i != m.end() ? i->second : m[name] = glGetUniformLocation(p->id, name);
+}
+
+// Draws into one of the small pictures from now on.
+void Gpu::target(int i, int w, int h) {
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo_[i]);
+  if (sizes_[i][0] != w || sizes_[i][1] != h) {
+    sizes_[i][0] = w; sizes_[i][1] = h;
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, small_[i]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
+    for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, small_[i], 0);
+  }
+  glViewport(0, 0, w, h);
+}
+
+void Gpu::source(const Program* p, bool chip, const ChipPicture* c) {
+  // The small pictures are stored upside down for GL, so their first line is the top of the video.
+  const float flip[4] = {1, 0, 0, -1};
+  glUniformMatrix2fv(at(p, "turn"), 1, GL_FALSE, flip);
+  glUniform4f(at(p, "crop"), 0, 0, 1, 1);
+  if (!chip) return;
+  glUniformMatrix4fv(at(p, "place"), 1, GL_FALSE, c->matrix);
+}
+
+// A small copy of the chip's picture, to measure it.
+void Gpu::survey(const ChipPicture& c) {
+  int a = 480, b = 272;
+  if (c.height > c.width) std::swap(a, b);
+  target(0, a, b);
+  const Program* p = use(kSmall, true);
+  if (!p) return;
+  source(p, true, &c);
+  glUniform2f(at(p, "step1"), .25f / a, .25f / b);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  read(1, a, b);
+}
+
+// A new piece in the video's own pixels: for the judge, and to see how sharp the video is.
+void Gpu::examine() {
+  pieceNew_ = true;
+  const float e = edges(piece_.data(), kTile);
+  if (e > 0) softGoal_ = known_ ? softGoal_ * .7f + softness(e) * .3f : softness(e);
+  known_ |= e > 0;
+}
+
+// Asks for the pixels of the current small picture without waiting for them.
+void Gpu::read(int kind, int w, int h) {
+  if (fence_) return;
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_);
+  glBufferData(GL_PIXEL_PACK_BUFFER, w * h * 4, nullptr, GL_STREAM_READ);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  fence_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  reading_ = kind;
+}
+
+// Takes what [read] asked for, once it is there.
+void Gpu::collect() {
+  if (!fence_) return;
+  const GLenum r = glClientWaitSync(fence_, offscreen_ ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, offscreen_ ? 1000000000ull : 0);
+  if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED) return;
+  glDeleteSync(fence_);
+  fence_ = nullptr;
+  const int from = reading_ == 1 ? 0 : 3, w = sizes_[from][0], h = sizes_[from][1], n = w * h;
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo_);
+  if (auto* p = static_cast<const uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, n * 4, GL_MAP_READ_BIT))) {
+    if (reading_ == 2) {
+      piece_.resize(n);
+      for (int i = 0; i < n; i++) piece_[i] = p[i * 4];
+      examine();
+    } else {
+      planes_.resize(n * 3);
+      for (int i = 0; i < n; i++) { planes_[i] = p[i * 4 + 1]; planes_[n + i] = p[i * 4 + 2]; planes_[2 * n + i] = p[i * 4]; }
+      Frame f;
+      f.width = w; f.height = h; f.ssx = f.ssy = 0; f.colorspace = 4; f.fullRange = true;
+      for (int i = 0; i < 3; i++) { f.plane[i] = planes_.data() + i * n; f.stride[i] = w; }
+      auto_.look(f);
+      borders_ = borders(f);
+    }
+    glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+  }
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+}
+
+// The brightness of every pixel, for the network. Waits for the GPU; the picture is not due yet.
+bool Gpu::pack(const ChipPicture& c) {
+  const int w = (c.width + 3) / 4, h = c.height;
+  target(4, w, h);
+  const Program* p = use(kPack, true);
+  if (!p) return false;
+  source(p, true, &c);
+  glUniform2f(at(p, "size"), (float)c.width, (float)c.height);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  packed_.resize((size_t)w * 4 * h);
+  const auto t = std::chrono::steady_clock::now();
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, packed_.data());
+  packMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t).count();
+  return glGetError() == GL_NO_ERROR;
+}
+
+void Gpu::addDetail(const uint8_t* data, int w, int h) {
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, tex_[3]);
+  if (dw_ != w || dh_ != h) {
+    dw_ = w; dh_ = h;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, data);
+    for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
+    for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
+  } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, data);
+}
+
+bool Gpu::tile(std::vector<uint8_t>* out) {
+  if (!pieceNew_) return false;
+  pieceNew_ = false;
+  *out = piece_;
+  return true;
+}
+
+// Everything that does not depend on where the picture came from.
+bool Gpu::finish(const Program* p, float sharpen, const Look& look, const Correction& x, int64_t showAt) {
+  faded_ += (clean - faded_) * .05f;  // never a visible jump
+  soft_ += (softGoal_ - soft_) * .03f;
+  glUniform1f(at(p, "sharpen"), sharpen * soft_ * .7f);
+  glUniform1f(at(p, "clean"), sharpen > 0 && faded_ > .08f ? faded_ * kReach * .6f : 0);
+  // Four more samples per point are only spent where the video is not larger than Full HD.
+  glUniform1f(at(p, "smooth1"), sharpen > 0 && (int64_t)w_ * h_ <= 2200000 ? (1.2f + 2 * faded_) / 255 : 0);
+  glUniform4f(at(p, "look"), look.brightness, look.contrast, look.saturation, look.gamma);
+  glUniform4f(at(p, "fix"), x.black, x.white, x.life, x.on);
+  glUniform1f(at(p, "split"), look.compare > 0 ? (float)(sw_ / 2) : 0.f);
+  glUniformMatrix3fv(at(p, "grade"), 1, GL_TRUE, look.grade);
+  glUniform4f(at(p, "crop"), look.left, look.top, 1 - look.left - look.right, 1 - look.top - look.bottom);
+  glUniform2f(at(p, "size"), (float)w_, (float)h_);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  drawn_++;
+#ifdef __ANDROID__
+  static const auto stamp = reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLSurface, int64_t)>(eglGetProcAddress("eglPresentationTimeANDROID"));
+  if (showAt && stamp) stamp(dpy_, surf_, showAt);
+#endif
+  if (!eglSwapBuffers(dpy_, surf_)) return fail("the screen surface went away");
+  return true;
+}
+
+bool Gpu::draw(const ChipPicture& c, EGLNativeWindowType window, float sharpen, const Look& look, bool extras, const Enlarge* enlarge) {
+  if (!attach(window)) return false;
+  // Pictures arrive ahead of time with the moment they are due, so none may replace another.
+  eglSwapInterval(dpy_, 1);
+  if (w_ != c.width || h_ != c.height) { w_ = c.width; h_ = c.height; depth_ = 0; }  // depth 0: the planes are not valid any more
+  collect();
+  const GLenum kind = plainTexture ? GL_TEXTURE_2D : 0x8D65;  // GL_TEXTURE_EXTERNAL_OES
+  glActiveTexture(GL_TEXTURE5);
+  glBindTexture(kind, c.texture);
+  for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(kind, k, GL_LINEAR);
+  for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(kind, k, GL_CLAMP_TO_EDGE);
+  Correction x = look.automatic > 0 ? auto_.step() : Correction();
+  if (drawn_ % 12 == 0) survey(c);
+  if (extras && drawn_ % 24 == 6 && std::min(c.width, c.height) >= kTile) {
+    target(3, kTile, kTile);
+    if (const Program* p = use(kPiece, true)) {
+      source(p, true, &c);
+      glUniform2f(at(p, "size"), (float)c.width, (float)c.height);
+      glUniform2f(at(p, "step1"), kTile, kTile);
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+      read(2, kTile, kTile);
+    }
+  }
+  bool larger = false;
+  if (extras && enlarge && ctx_ != EGL_NO_CONTEXT && pack(c)) {
+    const int w = (c.width + 3) / 4 * 4;
+    larger = (*enlarge)(packed_.data(), w, c.height, &detail_) && detail_.size() == (size_t)w * 4 * c.height;
+    if (larger) addDetail(detail_.data(), w * 2, c.height * 2);
+  }
+  const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, true);
+  if (!p) return false;
+  glUniform1f(at(p, "detail"), larger ? adding() : 0.f);
+  glUniform1f(at(p, "cover"), (float)c.width / ((c.width + 3) / 4 * 4));
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, sw_, sh_);
+  const Turn t = turn(0);
+  glUniformMatrix2fv(at(p, "turn"), 1, GL_FALSE, t.m);
+  glUniformMatrix4fv(at(p, "place"), 1, GL_FALSE, c.matrix);
+  return finish(p, sharpen, look, x, c.showAtNs);
+}
+
+bool Gpu::draw(const Frame& f, EGLNativeWindowType window, float sharpen, int degrees, const Look& look, int64_t showAtNs) {
+  if (!attach(window)) return false;
+  eglSwapInterval(dpy_, showAtNs ? 1 : 0);  // with a time to be shown at, no picture may replace the one before it
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  const bool deep = f.depth > 8;
+  const GLenum format = deep ? GL_RG : GL_RED;
+  bool resize = w_ != f.width || h_ != f.height || depth_ != f.depth || ssx_ != f.ssx || ssy_ != f.ssy;
+  for (int i = 0; i < 3; i++) {
+    int w = i ? (f.width + f.ssx) >> f.ssx : f.width, h = i ? (f.height + f.ssy) >> f.ssy : f.height;
+    glActiveTexture(GL_TEXTURE0 + i);
+    glBindTexture(GL_TEXTURE_2D, tex_[i]);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, f.stride[i]);
+    if (resize) {
+      glTexImage2D(GL_TEXTURE_2D, 0, deep ? GL_RG8 : GL_R8, w, h, 0, format, GL_UNSIGNED_BYTE, f.plane[i]);
+      for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_LINEAR);
+      for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
+    } else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, GL_UNSIGNED_BYTE, f.plane[i]);
+  }
+  w_ = f.width; h_ = f.height; depth_ = f.depth; ssx_ = f.ssx; ssy_ = f.ssy;
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, tex_[3]);
+  if (f.detail) addDetail(f.detail, w_ * 2, h_ * 2);
+  const float unit = 1.f / (1 << (f.depth - 8));
+  pick_[0] = deep ? unit : 1.f; pick_[1] = deep ? 256 * unit : 0.f;
+  planeRange_ = range(f.fullRange);
+  const Correction x = look.automatic > 0 ? auto_.update(f) : Correction();
+  const Matrix c = matrix(f.colorspace == 4 ? 2 : f.colorspace, f.width, f.height);
+  matrix_[0] = c.rv; matrix_[1] = c.gu; matrix_[2] = c.gv; matrix_[3] = c.bu;
+  direct_ = f.colorspace == 4;
+  if (look.automatic <= 0 && drawn_ % 48 == 0 && f.transfer != 16 && f.transfer != 18) auto_.look(f);  // to know a faded film
+  if (drawn_ % 24 == 6 && std::min(f.width, f.height) >= kTile) {
+    piece_.resize(kTile * kTile);
+    const int left = (f.width - kTile) / 2, top = (f.height - kTile) / 2;
+    for (int y = 0; y < kTile; y++) {
+      const uint8_t* s = f.plane[0] + (size_t)(top + y) * f.stride[0] * (deep ? 2 : 1);
+      for (int i = 0; i < kTile; i++) piece_[(size_t)y * kTile + i] = deep ? std::min(255, reinterpret_cast<const uint16_t*>(s)[left + i] >> (f.depth - 8)) : s[left + i];
+    }
+    examine();
+  }
+  if (drawn_ % 12 == 0) borders_ = borders(f);
+  const Program* p = ctx_ == EGL_NO_CONTEXT ? nullptr : use(kScreen, false);
+  if (!p) return false;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, sw_, sh_);
+  const Turn t = turn(degrees);
+  glUniform4fv(at(p, "matrix"), 1, matrix_);
+  glUniform3f(at(p, "range"), planeRange_.offset, planeRange_.luma, planeRange_.chroma);
+  glUniform2f(at(p, "pick"), pick_[0], pick_[1]);
+  glUniform1i(at(p, "curve"), f.transfer == 16 ? 1 : f.transfer == 18 ? 2 : 0);
+  glUniform1f(at(p, "detail"), f.detail ? adding() : 0.f);
+  glUniform1i(at(p, "weave"), f.interlaced);
+  glUniform1i(at(p, "direct"), f.colorspace == 4);
+  glUniformMatrix2fv(at(p, "turn"), 1, GL_FALSE, t.m);
+  return finish(p, sharpen, look, x, showAtNs);
+}
+
+void Gpu::release() {
+  if (dpy_ != EGL_NO_DISPLAY) {
+    if (surf_ != EGL_NO_SURFACE && ctx_ != EGL_NO_CONTEXT && vao_ && eglMakeCurrent(dpy_, surf_, surf_, ctx_)) {
+      if (fence_) glDeleteSync(fence_);
+      glDeleteTextures(4, tex_);
+      glDeleteTextures(5, small_);
+      glDeleteFramebuffers(5, fbo_);
+      glDeleteBuffers(1, &pbo_);
+      glDeleteVertexArrays(1, &vao_);
+      for (auto& p : prog_) if (p.id) glDeleteProgram(p.id);
+    }
+    eglMakeCurrent(dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (surf_ != EGL_NO_SURFACE) eglDestroySurface(dpy_, surf_);
+    if (ctx_ != EGL_NO_CONTEXT) eglDestroyContext(dpy_, ctx_);
+  }
+  dpy_ = EGL_NO_DISPLAY; ctx_ = EGL_NO_CONTEXT; surf_ = EGL_NO_SURFACE; win_ = 0;
+  for (auto& p : prog_) p = Program();
+  fence_ = nullptr; pieceNew_ = false; drawn_ = 0; known_ = false; softGoal_ = soft_ = 0;
+  for (auto& s : sizes_) s[0] = s[1] = 0;
+  vao_ = 0; w_ = h_ = depth_ = dw_ = dh_ = sw_ = sh_ = 0;
+}
+
+}  // namespace aidx
