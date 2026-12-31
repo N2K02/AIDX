@@ -139,17 +139,30 @@ class SessionRestoreTest {
         val selector = DefaultTrackSelector(RuntimeEnvironment.getApplication())
         val both = arrayOf<RendererCapabilities>(Fake(C.TRACK_TYPE_VIDEO) { accepts }, Fake(C.TRACK_TYPE_VIDEO) { true }, Fake(C.TRACK_TYPE_AUDIO) { true })
         val groups = TrackGroupArray(track("1", "video/avc", "und"), track("2", "audio/mp4a-latm", "en"), track("3", "audio/mp4a-latm", "fr"))
-        selector.init({}, DefaultBandwidthMeter.Builder(RuntimeEnvironment.getApplication()).build())
+        // Media3 now delivers parameter changes to the playback thread through this callback.
+        // A real ExoPlayer activates the parameters before reselection; this standalone selector must too.
+        var activations = 0
+        selector.init({ parameters ->
+            selector.onParametersActivated(parameters)
+            if (parameters != null) activations++
+        }, DefaultBandwidthMeter.Builder(RuntimeEnvironment.getApplication()).build())
         val timeline = SinglePeriodTimeline(1_000_000, true, false, false, null, MediaItem.EMPTY)
         fun select() = selector.selectTracks(both, groups, MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0)), timeline).selections
 
         selector.parameters = selector.buildUponParameters().setOverrideForType(TrackSelectionOverride(groups[2], 0)).build()
         val first = select()
         assertNotNull(first[0]); assertNull(first[1])
+        assertTrue("the original override reached playback", activations > 0)
+        assertEquals(groups[2], first[2]!!.trackGroup)
+        assertEquals("the initial sound track is French", "fr", first[2]!!.selectedFormat.language)
         accepts = false
+        val before = activations
         selector.setParameters(TrackMemory.askAgain(selector.parameters))
+        assertTrue("moving the decoder invalidates selection", activations > before)
         val second = select()
         assertNull(second[0]); assertNotNull(second[1])
+        assertEquals("the same audio group survives the handover", first[2]!!.trackGroup, second[2]!!.trackGroup)
+        assertEquals("the same audio track survives the handover", first[2]!!.selectedIndexInTrackGroup, second[2]!!.selectedIndexInTrackGroup)
         assertEquals("the sound track is untouched", "fr", second[2]!!.selectedFormat.language)
         selector.release()
     }
@@ -171,13 +184,16 @@ class SessionRestoreTest {
         val start = code.substringAfter("private fun start()").substringBefore("private fun item(")
         assertTrue(start.indexOf("memory.prepare(p.trackSelectionParameters") in 0 until start.indexOf("p.prepare()") && start.contains(".build(), visible && !ui.soundOnly)"))
         assertTrue(start.contains("memory.newPlayer()"))
+        assertTrue("the real player owns selector activation", start.contains("ExoPlayer.Builder("))
         assertTrue(code.substringAfter("override fun onStart()").substringBefore("start()\n    }").contains("visible = true"))
         assertTrue(code.substringAfter("override fun onStop()").substringBefore("super.onStop()").contains("visible = false"))
         assertTrue(code.substringAfter("override fun onTracksChanged").substringBefore("choices(").contains("memory.restore("))
         val move = code.substringAfter("private fun moveToChip").substringBefore("private fun attachSubtitle")
         assertFalse("changing the decoder must not rebuild the player", move.contains(" stop()") || move.contains(" start()"))
+        assertTrue("decoder changes go through ExoPlayer parameters", move.contains("p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)"))
         val failed = code.substringAfter("private fun takeTurns").substringBefore("// ---- The connection broke")
         assertTrue("an error continues in the same player", failed.indexOf("tuning.refuse = true") in 0 until failed.indexOf("p.prepare()"))
+        assertTrue("failure recovery also goes through ExoPlayer parameters", failed.contains("p.trackSelectionParameters = TrackMemory.askAgain(p.trackSelectionParameters)"))
     }
 
     @Test fun subtitlesThatWereSwitchedOffStayOff() {
