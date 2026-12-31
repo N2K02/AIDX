@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [player, choices, public]
+        part: [player, choices, public, reliability]
     name: emulator (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -49,6 +49,8 @@ jobs:
         with:
           name: app-for-emulator
           path: ${{ runner.temp }}
+      - name: Verify reliability check parsers and geometry
+        run: python3 .github/scripts/test_reliability_contract.py
       - name: Start the emulator, and get ffmpeg meanwhile
         run: |
           bash .github/scripts/get_ffmpeg.sh & ffmpeg=$!

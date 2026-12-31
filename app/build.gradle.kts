@@ -43,6 +43,7 @@ android {
     }
 }
 
+val material3Version = "1.6.0-alpha03"
 val media3Version = providers.gradleProperty("media3Version").get()
 
 dependencies {
@@ -50,7 +51,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("dev.n2k02:updater:0.1.49")
     implementation("dev.n2k02:theme:0.1.20")
-    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+    implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
@@ -90,7 +91,26 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
     }
 }
+// The published theme uses the Expressive Material3 ABI. Verify the selected
+// resolved component, not the declared dependency (the BOM can override it).
+val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
+    group = "verification"
+    description = "Verify the Material3 ABI in debug and release compile/runtime classpaths"
+    doLast {
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
+            val components = configurations.getByName(name).incoming.resolutionResult.allComponents.mapNotNull { it.moduleVersion }
+            val versions = components.filter { it.group == "androidx.compose.material3" && it.name == "material3" }.map { it.version }.distinct()
+            check(versions == listOf(material3Version)) {
+                "$name resolves Material3 to $versions; AIDX requires $material3Version for the shared theme ABI"
+            }
+            val platformVersions = components.filter { it.group == "androidx.compose.material3" && it.name == "material3-android" }.map { it.version }.distinct()
+            check(platformVersions.all { it == material3Version }) {
+                "$name resolves Material3 Android to $platformVersions; expected $material3Version"
+            }
+        }
+    }
+}
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
-    dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifySharedUpdaterVersion, verifyComposeMaterial3RuntimeAbi)
 }

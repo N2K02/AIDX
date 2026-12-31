@@ -47,6 +47,15 @@ internal object Remote {
         if (server != null) problem = if (address.isEmpty()) "Connect the phone to Wi-Fi first." else ""
     }
 
+    /** Explicit Quit closes the server immediately, without changing the user's setting. */
+    fun quit() {
+        main.removeCallbacks(leave)
+        users.clear()
+        seen.clear()
+        player = null
+        stop()
+    }
+
     /** Also forgets every browser. */
     fun off(context: Context) { AppSettings(context).remote = false; stop(); desk = null }
     private fun stop() { server?.close(); server = null; address = "" }

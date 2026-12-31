@@ -5,6 +5,7 @@ A small server on this machine plays the internet, with a real live stream made 
 depend on which stations are on air today. The public list is opened as well, because its size matters.
 """
 import http.server
+import json
 import os
 import re
 import struct
@@ -15,7 +16,8 @@ import threading
 import time
 import urllib.request
 
-from emulator import (CheckFailed, adb, alive, back, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
+from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
 
 PACKAGE = "com.aidx.app"
 BIG = "https://iptv-org.github.io/iptv/index.m3u"
@@ -400,7 +402,105 @@ def from_a_file():
     screenshot("file")
 
 
+def reliability():
+    """Rendered layout, measured synthetic playback and explicit Quit while music is playing"""
+    baseline = {
+        "model": shell("getprop ro.product.model").strip(),
+        "api": shell("getprop ro.build.version.sdk").strip(),
+        "abi": shell("getprop ro.product.cpu.abi").strip(),
+        "environment": "CI emulator; synthetic HLS test pattern and tone. Not a Pixel battery benchmark.",
+        "cold_start_ms": [],
+        "idle_pss_kib": [],
+    }
+
+    def measure_pss():
+        return total_pss_kib(shell(f"dumpsys meminfo {PACKAGE}"))
+
+    def frame(title, name):
+        def layout():
+            png = adb("exec-out", "screencap", "-p", binary=True)
+            w, h = struct.unpack(">II", png[16:24])
+            try:
+                check_shell_layout(nodes(), w, h, title)
+            except AssertionError as failure:
+                raise CheckFailed(str(failure)) from failure
+            return True
+        wait_for(f"{title}: header and navigation", layout, 30)
+        screenshot(name)
+
+    for _ in range(3):
+        shell(f"am force-stop {PACKAGE}")
+        baseline["cold_start_ms"].append(startup_ms(shell(f"am start -W -n {PACKAGE}/.MainActivity")))
+        see("Link")
+        baseline["idle_pss_kib"].append(measure_pss())
+    frame("Home", "reliability-home")
+    tap("Settings", last=True)
+    frame("Settings", "reliability-settings")
+    tap("Playback")
+    frame("Playback", "reliability-playback-settings")
+    back()
+    # CI has a disposable fresh device; restore its settings after the layout check.
+    font = shell("settings get system font_scale").strip()
+    try:
+        shell("cmd uimode night yes; settings put system font_scale 1.3")
+        time.sleep(3)
+        tap("Home", last=True)
+        frame("Home", "reliability-home-dark-large")
+        tap("Settings", last=True)
+        frame("Settings", "reliability-settings-dark-large")
+    finally:
+        if re.fullmatch(r"[0-9.]+", font):
+            shell(f"settings put system font_scale {font}")
+        else:
+            shell("settings delete system font_scale")
+        shell("cmd uimode night auto")
+    tap("Home", last=True)
+    began = time.monotonic()
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/live.m3u8 -n {PACKAGE}/.PlayerActivity")
+    wait_for("synthetic stream is playing", lambda: session()[0] == 3, 40, every=0.3)
+    baseline["observed_start_to_playing_ms"] = round((time.monotonic() - began) * 1000)
+    wait_for("video decoder used", pictures, 30)
+    plays("synthetic video")
+    baseline["decoder_log"] = pictures()
+    baseline["playing_pss_kib"] = measure_pss()
+    screenshot("reliability-player")
+    with open(os.path.join(OUT, "performance-baseline.json"), "w") as output:
+        json.dump(baseline, output, indent=2)
+    print(json.dumps(baseline, indent=2), flush=True)
+    back()
+    wait_for("player service removed", lambda: "PlaybackService" not in active_services(shell(f"dumpsys activity services {PACKAGE}"), PACKAGE), 30)
+
+    # The player's actual public intent handles soundOnly, then Back keeps the owner on
+    # its Now Playing bar. Do not force-stop the app during this exercise.
+    # Do not accept a stale PLAYING event from the previous video.
+    requests = len(Internet.asked)
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/live.m3u8 --ez soundOnly true -n {PACKAGE}/.PlayerActivity")
+    wait_for("new HLS requests for sound-only", lambda: len(Internet.asked) > requests, 30)
+    plays("sound-only stream")
+    back()
+    see("Stop the music")
+    wait_for("real playback service present", lambda: "PlaybackService" in active_services(shell(f"dumpsys activity services {PACKAGE}"), PACKAGE), 30)
+    tap("Quit", last=True)
+    wait_for("Quit leaves app", lambda: not focused(PACKAGE), 30)
+    def stopped():
+        return not focused(PACKAGE) and not active_services(shell(f"dumpsys activity services {PACKAGE}"), PACKAGE)
+    wait_for("playback and music services removed", stopped, 30)
+    time.sleep(1)  # permit cancellation of the last in-flight HTTP request
+    requests = len(Internet.asked)
+    for _ in range(6):
+        time.sleep(1)
+        if len(Internet.asked) != requests:
+            raise CheckFailed("Quit left a synthetic stream request running")
+        if not stopped():
+            raise CheckFailed("Quit restarted the app or a playback service")
+    launch(PACKAGE, ".MainActivity")  # explicit new user action only
+    see("Link")
+    if "Stop the music" in texts() or active_services(shell(f"dumpsys activity services {PACKAGE}"), PACKAGE):
+        raise CheckFailed("Quit left playback alive after a deliberate reopen")
+
+
 PARTS = {
+    "reliability": [start, reliability],
     "player": [start, loading_and_errors, channels, pause_for_long],
     "choices": [start, loading_and_errors, rotation_lock, choices_stay, from_other_apps, from_a_file, leave_while_it_loads],
     "public": [start, public_list, search_and_groups, same_link_again, big_list],

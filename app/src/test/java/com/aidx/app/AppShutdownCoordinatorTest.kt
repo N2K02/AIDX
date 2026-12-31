@@ -9,10 +9,10 @@ class AppShutdownCoordinatorTest {
         val events = mutableListOf<String>()
         val coordinator = AppShutdownCoordinator(
             cleanupActions = listOf(
-                { events += "leave guest" },
-                { events += "revoke invitation"; error("Firebase not reachable") },
-                { events += "stop server" },
-                { events += "stop foreground service" },
+                { events += "end player" },
+                { events += "stop playback service"; error("service already gone") },
+                { events += "stop car music service" },
+                { events += "close remote server" },
                 { events += "cancel updater" },
             ),
             finishActivity = { events += "finish" },
@@ -21,10 +21,18 @@ class AppShutdownCoordinatorTest {
         coordinator.quit()
 
         assertEquals(
-            listOf("leave guest", "revoke invitation", "stop server",
-                "stop foreground service", "cancel updater", "finish"),
+            listOf("end player", "stop playback service", "stop car music service",
+                "close remote server", "cancel updater", "finish"),
             events,
         )
+    }
+
+    @Test fun aReentrantQuitDoesNotRestartCleanup() {
+        val events = mutableListOf<String>()
+        lateinit var coordinator: AppShutdownCoordinator
+        coordinator = AppShutdownCoordinator(listOf({ events += "stop"; coordinator.quit() }), { events += "finish" })
+        coordinator.quit()
+        assertEquals(listOf("stop", "finish"), events)
     }
 
     @Test fun multipleQuitTapsDoNotRepeatCleanup() {

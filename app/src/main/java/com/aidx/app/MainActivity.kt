@@ -152,7 +152,13 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
     val updaterState by LiveUpdater.controller.status.collectAsState()
     val quitCoordinator = remember(activity) {
         AppShutdownCoordinator(
-            cleanupActions = listOf({ LiveUpdater.controller.cancel() }),
+            cleanupActions = listOf(
+                { NowPlaying.owner?.end() },
+                { context.stopService(Intent(context, PlaybackService::class.java)) },
+                { context.stopService(Intent(context, MusicService::class.java)) },
+                { Remote.quit() },
+                { LiveUpdater.controller.cancel() },
+            ),
             finishActivity = { Incognito.on = false; activity?.finishAndRemoveTask() },
         )
     }

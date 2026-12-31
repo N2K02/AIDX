@@ -301,7 +301,11 @@ class PlayerActivity : ComponentActivity() {
     private val owner: NowPlaying.Owner = object : NowPlaying.Owner {
         override fun toggle() = actions.playPause()
         override fun next() = actions.next()
-        override fun end() = this@PlayerActivity.finish()
+        override fun end() {
+            // The stopped activity can still own a live decoder and audio session.
+            // Release these immediately rather than waiting for task removal.
+            try { stop() } finally { this@PlayerActivity.finish() }
+        }
         override fun open() = startActivity(Intent(this@PlayerActivity, PlayerActivity::class.java).setAction(ACTION_RETURN))
     }
 

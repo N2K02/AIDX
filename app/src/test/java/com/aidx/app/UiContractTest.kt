@@ -24,7 +24,16 @@ class UiContractTest {
         val settings = main.indexOf("label = { Text(\"Settings\") }")
         val quit = main.indexOf("label = { Text(\"Quit\") }")
         assertTrue(home in 0 until settings && settings < quit)
-        assertTrue(main.contains("LiveUpdater.controller.cancel()") && main.contains("finishAndRemoveTask()"))
+        val cleanup = main.substringAfter("cleanupActions = listOf(").substringBefore("finishActivity =")
+        listOf("NowPlaying.owner?.end()", "PlaybackService::class.java", "MusicService::class.java", "Remote.quit()", "LiveUpdater.controller.cancel()").forEach { assertTrue(it, cleanup.contains(it)) }
+        assertTrue(main.contains("finishAndRemoveTask()"))
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.substringAfter("override fun end()").substringBefore("override fun open()").contains("try { stop() } finally"))
+        val stop = player.substringAfter("private fun stop() {").substringBefore("private fun moveToChip")
+        listOf("stopTrying()", "session?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
+        val remote = src("app/src/main/java/com/aidx/app/Remote.kt").substringAfter("fun quit()").substringBefore("fun off(")
+        listOf("main.removeCallbacks(leave)", "users.clear()", "seen.clear()", "player = null", "stop()").forEach { assertTrue(it, remote.contains(it)) }
+        assertFalse(remote.contains("remote = false"))
     }
 
     @Test fun updatesComeLastAfterADivider() {
