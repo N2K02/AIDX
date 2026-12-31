@@ -112,5 +112,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
 }
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
-    dependsOn(verifySharedUpdaterVersion, verifyComposeMaterial3RuntimeAbi)
+    // Keep the standalone updater hook for the shared compatibility workflow.
+    dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
