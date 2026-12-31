@@ -58,6 +58,7 @@ internal class AppSettings(context: Context) {
     var askMobile by flag("askMobile", false)
     var networkBoost by flag("networkBoost", false)
     var rangeCache by flag("rangeCache", false)
+    var segmentPrefetch by flag("segmentPrefetch", false)
     var networkMode: PlaybackNetworkMode
         get() = parseEnum(prefs.getString("networkMode", null), PlaybackNetworkMode.INTELLIGENT)
         set(v) = prefs.edit().putString("networkMode", v.name).apply()

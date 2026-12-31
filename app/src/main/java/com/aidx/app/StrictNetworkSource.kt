@@ -16,7 +16,7 @@ import java.net.URL
 
 /** Fail-closed HTTP(S) source. Android owns network-scoped connections and TLS trust. */
 internal class StrictNetworkSource(context: Context, private val mode: PlaybackNetworkMode,
-    private val wishes: Map<String,String>) : BaseDataSource(true) {
+    private val wishes: Map<String,String>, private val prefetchAllowed: (() -> Boolean)? = null) : BaseDataSource(true) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val settings = AppSettings(context)
     private var network: Network? = null
@@ -30,7 +30,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
     private val transport get() = if (mode == PlaybackNetworkMode.WIFI_ONLY) Caps.TRANSPORT_WIFI else Caps.TRANSPORT_CELLULAR
     private fun permitted(n: Network): Boolean = try {
         val c = cm.getNetworkCapabilities(n)
-        mode.strict && settings.networkMode == mode &&
+        mode.strict && (if(prefetchAllowed == null) settings.networkMode == mode else prefetchAllowed.invoke() && n == cm.activeNetwork && !cm.isActiveNetworkMetered) &&
             c != null && c.hasTransport(transport) && !c.hasTransport(Caps.TRANSPORT_VPN) &&
             c.hasCapability(Caps.NET_CAPABILITY_NOT_VPN) && c.hasCapability(Caps.NET_CAPABILITY_VALIDATED) &&
             c.hasCapability(Caps.NET_CAPABILITY_INTERNET) && cm.defaultProxy == null &&

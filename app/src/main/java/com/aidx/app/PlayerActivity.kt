@@ -159,6 +159,7 @@ class PlayerActivity : ComponentActivity() {
     private var charge = 1f
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
+    private var segmentPrefetch: AdaptiveSegments? = null
     private var offlineJob: kotlinx.coroutines.Job? = null
     private var offlineAddress: String? = null
     private val saveVideo = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
@@ -467,8 +468,9 @@ class PlayerActivity : ComponentActivity() {
         if (MobileData.ask(settings.askMobile, queue[index].uri, getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered, mobileOk)) { ui.askMobile = true; return }
         policy.reset()
         decoder = ""
+        val segments=AdaptiveSegments(this).also{segmentPrefetch=it}
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
-            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() }))
+            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() },segments))
             .setLoadControl(PatientLoadControl(meter,this))
             .setSeekBackIncrementMs(ui.skipSeconds * 1000L).setSeekForwardIncrementMs(ui.skipSeconds * 1000L).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -553,6 +555,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
             lag.reset()
+            segmentPrefetch?.discontinuity()
             if (old.mediaItemIndex == new.mediaItemIndex) return
             save(old.mediaItemIndex, if (ui.live) 0 else old.positionMs, lengthMs)
             // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
@@ -580,6 +583,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; AppLog.add("player", if (isPlaying) "plays" else "rests"); if (NowPlaying.owner === owner) NowPlaying.playing = isPlaying; updatePip() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             ui.buffering = playbackState == Player.STATE_BUFFERING
+            if(playbackState != Player.STATE_READY)segmentPrefetch?.cancel()
             updatePip()
             val now = SystemClock.elapsedRealtime()
             if (playbackState == Player.STATE_BUFFERING) { stallAt = now; lag.reset() }
@@ -588,6 +592,7 @@ class PlayerActivity : ComponentActivity() {
             if (playbackState == Player.STATE_ENDED) { ui.touch(); seen(1, 1, ended = true) }
         }
         override fun onTracksChanged(tracks: Tracks) {
+            segmentPrefetch?.discontinuity()
             player?.let { p -> memory.restore(tracks, p.trackSelectionParameters)?.let { p.trackSelectionParameters = it } }
             ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
             ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
@@ -651,6 +656,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun stop() {
         offlineJob?.cancel(); offlineAddress = null
+        segmentPrefetch?.close(); segmentPrefetch=null
         val p = player ?: return
         NowPlaying.hide(owner)
         stopTrying()
@@ -840,6 +846,7 @@ class PlayerActivity : ComponentActivity() {
         ticks++
         if (ticks % 2 == 0) keepFinishTime(p, at)
         if (ticks % 4 != 0) return
+        segmentPrefetch?.tick(p,visible,hidden,now)
 
         if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         ui.sleepLeft = sleep.minutesLeft(now)

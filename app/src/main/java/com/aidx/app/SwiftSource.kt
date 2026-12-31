@@ -28,14 +28,25 @@ internal object WebSource {
 }
 
 /** Every channel gets the requests its server asks for, also for the pieces of its stream. */
-internal class ChannelSources(private val context: Context, private val meter: NetMeter?) : MediaSource.Factory {
+internal class ChannelSources(private val context: Context, private val meter: NetMeter?, private val segments: AdaptiveSegments? = null) : MediaSource.Factory {
     private val made = HashMap<Map<String, String>, DefaultMediaSourceFactory>()
     private var drm: DrmSessionManagerProvider? = null
     private var errors: LoadErrorHandlingPolicy? = null
     private fun factory(wishes: Map<String, String>) = made.getOrPut(wishes) {
         DefaultMediaSourceFactory(RoutingDataSource.Factory(context, meter, wishes)).apply { drm?.let(::setDrmSessionManagerProvider); errors?.let(::setLoadErrorHandlingPolicy) }
     }
-    override fun createMediaSource(mediaItem: MediaItem): MediaSource = factory(WebAddress.wishes(mediaItem.mediaId)).createMediaSource(mediaItem)
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val wishes=WebAddress.wishes(mediaItem.mediaId)
+        val root=mediaItem.localConfiguration?.uri
+        val type=root?.let { androidx.media3.common.util.Util.inferContentType(it) }
+        if(segments!=null&&wishes.isEmpty()&&type in listOf(C.CONTENT_TYPE_HLS,C.CONTENT_TYPE_DASH)){
+            val base=RoutingDataSource.Factory(context,null,wishes)
+            return DefaultMediaSourceFactory(segments.playback(mediaItem,base)).apply{
+                drm?.let(::setDrmSessionManagerProvider);errors?.let(::setLoadErrorHandlingPolicy)
+            }.createMediaSource(mediaItem)
+        }
+        return factory(wishes).createMediaSource(mediaItem)
+    }
     override fun getSupportedTypes(): IntArray = factory(emptyMap()).supportedTypes
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory { drm = provider; made.values.forEach { it.setDrmSessionManagerProvider(provider) }; return this }
     override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory { errors = policy; made.values.forEach { it.setLoadErrorHandlingPolicy(policy) }; return this }

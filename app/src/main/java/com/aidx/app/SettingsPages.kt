@@ -323,6 +323,7 @@ internal object Reading {
 internal fun StreamingPage(settings: AppSettings) {
     var mode by remember { mutableStateOf(settings.networkMode) }
     var cache by remember { mutableStateOf(settings.rangeCache) }
+    var prefetch by remember { mutableStateOf(settings.segmentPrefetch) }
     var boost by remember { mutableStateOf(settings.networkBoost) }
     Choice("Playback network", PlaybackNetworkMode.entries.map { it.label }, mode.ordinal) {
         mode = PlaybackNetworkMode.entries[it]; settings.networkMode = mode
@@ -330,9 +331,10 @@ internal fun StreamingPage(settings: AppSettings) {
     Text("Wi-Fi only and Mobile only restrict HTTP(S) media requests to the selected network. No automatic fallback to another network. Reopen playback after changing mode.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
     Toggle("Wi-Fi + mobile boost", "Supported HTTPS videos in Intelligent or Turbo mode; extra reserved payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
     Toggle("Reusable video ranges", "Stores up to 128 MiB of validated public HTTPS video ranges. Disabled in incognito and strict transport modes.", cache) { cache = it; settings.rangeCache = it }
+    Toggle("Parallel HLS/DASH prefetch (experimental)", "Prefetches clear, fixed-rendition on-demand streams over validated unmetered Wi-Fi; uses a separate 64 MiB cache. No live, DRM or private playback.", prefetch) { prefetch = it; settings.segmentPrefetch = it }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    OutlinedButton(onClick = { scope.launch { withContext(Dispatchers.IO) { PlaybackRangeCache.clear(context) } } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Clear video cache") }
+    OutlinedButton(onClick = { scope.launch { withContext(Dispatchers.IO) { PlaybackRangeCache.clear(context); AdaptiveSegmentCache.clear() } } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Clear video cache") }
     Text("Interrupted offline saves can resume when you save the same unchanged video again. One private partial file set, up to 1 GiB.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { scope.launch {
         val cleared = withContext(Dispatchers.IO) { OfflineVideo.discard(context) }
