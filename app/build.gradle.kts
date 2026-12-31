@@ -33,6 +33,8 @@ android {
         }
     }
 
+    // Keep source/license notices alongside distributed native binaries.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
     buildFeatures { compose = true }
     packaging { resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     testOptions { unitTests.isIncludeAndroidResources = true }

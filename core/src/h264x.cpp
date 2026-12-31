@@ -108,13 +108,9 @@ class Decoder final : public VideoDecoder {
     if (!err_.empty()) return false;
     const bool annex = n > 3 && !d[0] && !d[1] && (d[2] == 1 || (!d[2] && d[3] == 1));
     if (annex || !nalLen_) { if (!annexB(d, n, pts)) return false; }
-    else for (size_t p = 0; p + nalLen_ <= n;) {
-      size_t l = 0;
-      for (int i = 0; i < nalLen_; i++) l = l << 8 | d[p++];
-      l = std::min(l, n - p);
-      if (!nalSafe(d + p, l, pts)) return false;
-      p += l;
-    }
+    else if (!forEachNal(d, n, nalLen_, false, [&](const uint8_t* p, size_t l) {
+      return nalSafe(p, l, pts);
+    })) return false;
     finishPicture();
     return true;
   }
@@ -144,14 +140,9 @@ class Decoder final : public VideoDecoder {
 
  private:
   bool annexB(const uint8_t* d, size_t n, int64_t pts) {
-    auto start = [&](size_t k) { while (k + 3 <= n && !(d[k] == 0 && d[k + 1] == 0 && d[k + 2] == 1)) k++; return k + 3 <= n ? k : n; };
-    for (size_t i = start(0); i < n;) {
-      const size_t b = i + 3, e = start(b); size_t t = e;
-      while (t > b && !d[t - 1]) t--;
-      if (!nalSafe(d + b, t - b, pts)) return false;
-      i = e;
-    }
-    return true;
+    return forEachNal(d, n, 0, true, [&](const uint8_t* p, size_t l) {
+      return nalSafe(p, l, pts);
+    });
   }
   bool nalSafe(const uint8_t* d, size_t n, int64_t pts) {
     if (!n) return true;

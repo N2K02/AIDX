@@ -1,6 +1,6 @@
 # AIDX
 
-An Android video player with its **own video decoders**, written from scratch in C++, and a pipeline that spreads the work over the phone's processors.
+An Android video player with its **own video decoders**, written from scratch in C++ with bounded Rust bitstream handling, and a pipeline that spreads the work over the phone's processors.
 
 | Processor | Work |
 | --- | --- |
@@ -110,15 +110,21 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 
 ## Layout
 
-- `core/`: the decoders, plain C++17, no dependencies
+- `core/`: the C++17 decoders; H.264 and H.265 use the allocation-free Rust NAL framing and RBSP parser in `core/rust/`. Rust is statically linked into the existing decoder library, not a separate Android service or shared library. Pixel reconstruction, the hardware fallback, and all other codecs are unchanged.
 - `engine/`: Android library with the native bridge, GPU stage, NPU runtime and Media3 renderer
 - `app/`: the player, using the shared N2K02 theme and updater
 
 ## Checks
 
+Install [rustup](https://rustup.rs/) alongside the Android NDK and CMake. The repository pins Rust 1.101.0 and the ARM64/x86_64 Android targets in `rust-toolchain.toml`. Once that toolchain is installed, Cargo builds the dependency-free parser with the checked-in lockfile and no network access. The actual Gradle/CMake build links the native code for each existing ABI.
+
 ```
+rustup show
+cargo test --release --locked --offline --manifest-path core/rust/Cargo.toml
+
 cmake -S core -B build/core -G Ninja && cmake --build build/core
-ctest --test-dir build/core                                  # NPU runtime, simulated device
+ctest --test-dir build/core                                  # parser and NPU runtime on a simulated device
+ctest --test-dir build/core -V -R nal_framing                # old-vs-Rust randomized byte equivalence/throughput
 python3 core/tests/conformance.py build/core/aidx_cli        # byte-for-byte against FFmpeg
 python3 core/tests/fields.py build/core/aidx_cli             # H.264 field pictures
 python3 core/tests/hevc.py build/core/aidx_cli               # the same for H.265
@@ -131,6 +137,8 @@ python3 core/tests/links.py build/core/aidx_cli              # public clips: exa
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```
+
+The release emulator comparison records APK and per-ABI native sizes, 16 KiB ELF load alignment, three cold starts, PSS, CPU tick sampling and the app's reported dropped/stalled frames against the exact signed [AIDX 1.0 stable package](https://github.com/N2K02/AIDX/releases/tag/v1.0), pinned by SHA-256. These are CI emulator and synthetic workload measurements, not a real phone battery or Android Auto claim.
 
 The app contains FFmpeg's sound decoders only; everything else of FFmpeg is used by the tests alone.
 
