@@ -45,6 +45,5 @@
         android:layout_marginStart="12dp"
         android:contentDescription="@string/widget_continue"
         android:padding="8dp"
-        android:src="@drawable/ic_play"
-        android:tint="@color/widget_ink" />
+        android:src="@drawable/ic_widget_play" />
 </LinearLayout>
