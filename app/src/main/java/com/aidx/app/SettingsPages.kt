@@ -56,8 +56,6 @@ internal fun PlaybackPage(settings: AppSettings) {
     var next by remember { mutableStateOf(settings.autoNext) }
     var resume by remember { mutableStateOf(settings.resume) }
     var mobile by remember { mutableStateOf(settings.askMobile) }
-    var boost by remember { mutableStateOf(settings.networkBoost) }
-    var networkMode by remember { mutableStateOf(settings.networkMode) }
     var speed by remember { mutableStateOf(settings.keepSpeed) }
     var headset by remember { mutableStateOf(settings.headsetResume) }
     var turn by remember { mutableStateOf(settings.turn) }
@@ -72,8 +70,6 @@ internal fun PlaybackPage(settings: AppSettings) {
     Toggle("Keep the speed", "The next video plays at the speed you chose last", speed) { speed = it; settings.keepSpeed = it }
     Toggle("Headphones back in", "Continue when headphones return after they were unplugged", headset) { headset = it; settings.headsetResume = it }
     Toggle("Ask before using mobile data", "For videos from the internet", mobile) { mobile = it; settings.askMobile = it }
-    Choice("Network mode", PlaybackNetworkMode.entries.map { it.label }, networkMode.ordinal) { networkMode = PlaybackNetworkMode.entries[it]; settings.networkMode = networkMode }
-    Toggle("Wi-Fi + mobile boost (experimental)", "Uses mobile data alongside Wi-Fi for supported HTTPS videos. Extra reserved payload limit: 1 GB/day, 5 GB/month. Disabled when Ask before using mobile data or Eco is on.", boost) { boost = it; settings.networkBoost = it }
     Choice("Screen", Turn.entries.map { it.label }, turn.ordinal) { turn = Turn.entries[it]; settings.turn = turn }
 }
 
@@ -321,4 +317,15 @@ internal object Reading {
         while (true) { val n = s.read(b); if (n < 0) break; out.write(b, 0, n); require(out.size() <= most) { "The file is too long" } }
         SubtitleLetters.decode(out.toByteArray(), "", "en")
     }
+}
+
+@Composable
+internal fun StreamingPage(settings: AppSettings) {
+    var mode by remember { mutableStateOf(settings.networkMode) }
+    var boost by remember { mutableStateOf(settings.networkBoost) }
+    Choice("Playback network", PlaybackNetworkMode.entries.map { it.label }, mode.ordinal) {
+        mode = PlaybackNetworkMode.entries[it]; settings.networkMode = mode
+    }
+    Text("Wi-Fi only and Mobile only restrict HTTP(S) media requests to the selected network. No automatic fallback to another network. Reopen playback after changing mode.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+    Toggle("Wi-Fi + mobile boost", "Supported HTTPS videos in Intelligent or Turbo mode; extra reserved payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
 }

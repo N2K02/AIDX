@@ -37,7 +37,7 @@ internal class PlaybackBoost(context:Context):Closeable {
     }
     private fun allowed():Boolean=try {
         !closed&&Build.VERSION.SDK_INT>=29&&settings.networkBoost&&!settings.askMobile&&
-            !Incognito.on&&settings.networkMode!=PlaybackNetworkMode.ECO&&
+            !Incognito.on&&settings.networkMode.permitsBoost&&
             eligible(cm.activeNetwork,Caps.TRANSPORT_WIFI)&&cm.defaultProxy==null&&
             cm.allNetworks.none{cm.getNetworkCapabilities(it)?.hasTransport(Caps.TRANSPORT_VPN)==true}&&
             cm.restrictBackgroundStatus==ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED&&

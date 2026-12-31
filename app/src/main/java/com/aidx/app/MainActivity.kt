@@ -117,6 +117,7 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Rounded.Settings),
     BRAIN("Brain", Icons.Rounded.AutoAwesome),
     PLAYBACK("Playback", Icons.Rounded.PlayCircle),
+    STREAMING("Streaming & downloads", Icons.Rounded.CloudDownload),
     CONTROLS("Player controls", Icons.Rounded.TouchApp),
     LANGUAGE("Languages & subtitles", Icons.Rounded.Subtitles),
     LIBRARY("Library & history", Icons.Rounded.VideoLibrary),
@@ -231,6 +232,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
                     SettingsLink(Screen.PLAYBACK, "Leaving the app, next video, screen, mobile data") { page = it }
+                    SettingsLink(Screen.STREAMING, "Network modes and boost") { page = it }
                     SettingsLink(Screen.CONTROLS, "Swipes, taps, how far to skip") { page = it }
                     SettingsLink(Screen.LANGUAGE, "Preferred languages, subtitle files") { page = it }
                     SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
@@ -248,6 +250,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                     )
                 }
                 Screen.PLAYBACK -> PlaybackPage(settings)
+                Screen.STREAMING -> StreamingPage(settings)
                 Screen.CONTROLS -> ControlsPage(settings)
                 Screen.LANGUAGE -> LanguagePage(settings)
                 Screen.LIBRARY -> LibraryPage(settings, recent, reload)

@@ -2,7 +2,10 @@ package com.aidx.app
 
 /** Local playback policy; mobile boost is independently opt-in. */
 internal enum class PlaybackNetworkMode(val label: String,val workers: Int) {
-    ECO("Eco",1), INTELLIGENT("Intelligent",4), TURBO("Turbo",6)
+    ECO("Eco",1), INTELLIGENT("Intelligent",4), TURBO("Turbo",6),
+    WIFI_ONLY("Wi-Fi only",1), MOBILE_ONLY("Mobile only",1);
+    val strict: Boolean get() = this == WIFI_ONLY || this == MOBILE_ONLY
+    val permitsBoost: Boolean get() = this == INTELLIGENT || this == TURBO
 }
 internal object BoostQuota {
     const val DAILY = 1_000_000_000L
