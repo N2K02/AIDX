@@ -1,6 +1,8 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -82,21 +84,46 @@ internal class AdaptiveSegments(context:Context) {
     private fun permitted():Boolean=try{
         val n=cm.activeNetwork
         val c=n?.let{cm.getNetworkCapabilities(it)}
-        !closed&&settings.segmentPrefetch&&!Incognito.on&&settings.networkMode.permitsBoost&&
-            !pm.isPowerSaveMode&&(Build.VERSION.SDK_INT<29||pm.currentThermalStatus<PowerManager.THERMAL_STATUS_MODERATE)&&
-            n!=null&&c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&
-            !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)&&
-            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)&&!cm.isActiveNetworkMetered&&cm.defaultProxy==null&&
-            cm.getLinkProperties(n)?.httpProxy==null&&cm.allNetworks.none{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true}
-    }catch(_:RuntimeException){false}
+        val reason=when {
+            closed -> Reason.CANCELLED
+            !settings.segmentPrefetch -> Reason.DISABLED
+            Incognito.on -> Reason.PRIVATE
+            !settings.networkMode.permitsBoost -> Reason.MODE
+            pm.isPowerSaveMode -> Reason.POWER_SAVE
+            Build.VERSION.SDK_INT>=29&&pm.currentThermalStatus>=PowerManager.THERMAL_STATUS_MODERATE -> Reason.THERMAL
+            n==null||c==null||!c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||
+                c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)||
+                !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)||cm.isActiveNetworkMetered||cm.defaultProxy!=null||
+                cm.getLinkProperties(n)?.httpProxy!=null||cm.allNetworks.any{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true}->Reason.NETWORK_POLICY
+            else -> null
+        }
+        if(reason!=null)ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,reason)
+        reason==null
+    }catch(_:RuntimeException){ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,Reason.NETWORK_POLICY);false}
     private fun key(s:Session,spec:DataSpec):String {
         val input="${s.namespace}\u0000${spec.uri}\u0000${spec.key.orEmpty()}"
         return MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     }
-    private fun cacheFactory(s:Session,upstream:DataSource.Factory):CacheDataSource.Factory =
-        CacheDataSource.Factory().setCache(s.cache).setUpstreamDataSourceFactory(upstream)
+    private fun cacheFactory(s:Session,upstream:DataSource.Factory,purpose:Purpose=Purpose.PLAYBACK):CacheDataSource.Factory =
+        CacheDataSource.Factory().setCache(s.cache).setUpstreamDataSourceFactory(DataSource.Factory{
+            val delegate=upstream.createDataSource()
+            object:DataSource by delegate{
+                override fun open(spec:DataSpec):Long{
+                    ArneDiagnostics.log.event(Event.CACHE_MISS,purpose)
+                    return delegate.open(spec)
+                }
+            }
+        })
             .setCacheKeyFactory(CacheKeyFactory{spec->key(s,spec)})
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setEventListener(object:CacheDataSource.EventListener {
+                override fun onCachedBytesRead(cacheSizeBytes:Long,cachedBytesRead:Long) {
+                    ArneDiagnostics.log.event(Event.CACHE_HIT,purpose,value=cachedBytesRead)
+                }
+                override fun onCacheIgnored(reason:Int) {
+                    ArneDiagnostics.log.event(Event.BLOCK,purpose,Reason.CACHE_ERROR)
+                }
+            })
 
     /** Select cache only after a clear VOD manifest has been inspected, and only
      * for the exact same public origin; credentialed and unknown requests bypass. */
@@ -142,9 +169,10 @@ internal class AdaptiveSegments(context:Context) {
     }
     fun tick(p:ExoPlayer,visible:Boolean,privatePlayback:Boolean,now:Long){
         if(!visible||privatePlayback||!permitted()||!p.isPlaying||p.playbackState!=Player.STATE_READY||p.totalBufferedDuration<8_000){
+            if(task!=null)ArneDiagnostics.log.event(Event.PREFETCH_CANCEL,Purpose.PREFETCH,Reason.NOT_READY)
             cancel();return
         }
-        val item=eligible(p)?:run{cancel();return}
+        val item=eligible(p)?:run{ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,Reason.INELIGIBLE);cancel();return}
         val root=item.localConfiguration!!.uri
         val duration=SegmentWindowPolicy.durationMs(settings.networkMode)
         if(duration<=0)return
@@ -155,13 +183,14 @@ internal class AdaptiveSegments(context:Context) {
         if(task!=null||now-lastTime<5000||(lastRoot==root&&lastWindow==window))return
         lastTime=now;lastRoot=root;lastWindow=window
         val t=Task(root,window);task=t
+        ArneDiagnostics.log.event(Event.PREFETCH_START,Purpose.PREFETCH,value=minOf(duration,remaining))
         control.execute{
             try{
                 if(t.stopped.get()||!permitted())return@execute
                 val s=session?.takeIf{it.root==root}?:Session(root,UUID.randomUUID().toString(),AdaptiveSegmentCache.get(app)).also{session=it}
                 val budget=AtomicLong(SegmentWindowPolicy.MAX_BYTES)
                 val upstream=DataSource.Factory{
-                    val delegate=StrictNetworkSource(app,PlaybackNetworkMode.WIFI_ONLY,emptyMap()){
+                    val delegate=StrictNetworkSource(app,PlaybackNetworkMode.WIFI_ONLY,emptyMap(),Purpose.PREFETCH){
                         !t.stopped.get()&&permitted()
                     }
                     object:DataSource by delegate{
@@ -173,14 +202,17 @@ internal class AdaptiveSegments(context:Context) {
                         override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
                             if(length==0)return 0
                             val reserved=budget.getAndUpdate{(it-length).coerceAtLeast(0)}.coerceAtMost(length.toLong()).toInt()
-                            if(reserved<=0||t.stopped.get())throw IOException("Prefetch budget exhausted")
+                            if(reserved<=0||t.stopped.get()){
+                                ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,if(t.stopped.get())Reason.CANCELLED else Reason.BUDGET)
+                                throw IOException("Prefetch budget exhausted")
+                            }
                             val n=delegate.read(buffer,offset,reserved)
                             budget.addAndGet(reserved-maxOf(n,0).toLong())
                             return n
                         }
                     }
                 }
-                val factory=cacheFactory(s,upstream)
+                val factory=cacheFactory(s,upstream,Purpose.PREFETCH)
                 val downloader=when(Util.inferContentType(root)){
                     C.CONTENT_TYPE_HLS->HlsDownloader.Factory(factory).setExecutor(workers)
                         .setStartPositionUs(from*1000).setDurationUs(minOf(duration,remaining)*1000).create(item)
@@ -191,7 +223,8 @@ internal class AdaptiveSegments(context:Context) {
                 t.downloader=downloader
                 if(t.stopped.get()||!permitted())return@execute
                 downloader.download(null)
-            }catch(_:Exception){/* Speculation must never interrupt playback. */}
+                ArneDiagnostics.log.event(Event.PREFETCH_END,Purpose.PREFETCH,value=SegmentWindowPolicy.MAX_BYTES-budget.get())
+            }catch(_:Exception){ArneDiagnostics.log.event(if(t.stopped.get())Event.PREFETCH_CANCEL else Event.BLOCK,Purpose.PREFETCH,if(t.stopped.get())Reason.CANCELLED else Reason.IO)}
             finally{t.downloader=null;if(task===t)task=null}
         }
     }

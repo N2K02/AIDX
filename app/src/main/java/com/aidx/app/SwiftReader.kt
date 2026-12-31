@@ -1,5 +1,7 @@
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ExecutorService
@@ -137,9 +139,10 @@ internal class SwiftReader(
                 } catch (e: Exception) {
                     synchronized(lock) {
                         if (closed) return
-                        if (e is RangeRejected) { refused = true; allowed = 1; p.error = e; lock.notifyAll(); return }
+                        if (e is RangeRejected) { ArneDiagnostics.log.event(Event.BLOCK,Purpose.PLAYBACK,Reason.RANGE_REJECTED); refused = true; allowed = 1; p.error = e; lock.notifyAll(); return }
                         if (running > 1) { refused = true; allowed = (allowed / 2).coerceAtLeast(1) } // perhaps it was too much at once
                         if (p.filled > before) tries = 0
+                        ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,Reason.RETRY)
                         if (++tries >= TRIES) { p.error = e as? IOException ?: IOException(e); lock.notifyAll(); return }
                     }
                     try { Thread.sleep(pauseMs * tries) } catch (_: InterruptedException) { return }

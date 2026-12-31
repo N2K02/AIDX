@@ -1,6 +1,8 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -16,7 +18,8 @@ import java.net.URL
 
 /** Fail-closed HTTP(S) source. Android owns network-scoped connections and TLS trust. */
 internal class StrictNetworkSource(context: Context, private val mode: PlaybackNetworkMode,
-    private val wishes: Map<String,String>, private val prefetchAllowed: (() -> Boolean)? = null) : BaseDataSource(true) {
+    private val wishes: Map<String,String>, private val purpose: Purpose=Purpose.PLAYBACK,
+    private val prefetchAllowed: (() -> Boolean)? = null) : BaseDataSource(true) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val settings = AppSettings(context)
     private var network: Network? = null
@@ -25,6 +28,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
     private var address: Uri? = null
     private var remaining = C.LENGTH_UNSET.toLong()
     private var opened = false
+    private var stats:ArneTelemetry.Attempt?=null
     internal var responseCode = -1
         private set
     private val transport get() = if (mode == PlaybackNetworkMode.WIFI_ONLY) Caps.TRANSPORT_WIFI else Caps.TRANSPORT_CELLULAR
@@ -42,19 +46,23 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
                 cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED))
     } catch (_: RuntimeException) { false }
     private fun check() {
-        if (network?.let(::permitted) != true) throw IOException("Selected network unavailable or blocked by policy")
+        if (network?.let(::permitted) != true) {
+            ArneDiagnostics.log.event(Event.BLOCK,purpose,Reason.POLICY_CHANGED)
+            throw IOException("Selected network unavailable or blocked by policy")
+        }
     }
     override fun open(spec: DataSpec): Long {
         transferInitializing(spec)
         if (!mode.strict || spec.httpMethod != DataSpec.HTTP_METHOD_GET || spec.httpBody != null)
             throw IOException("Strict mode supports GET media requests only")
         network = cm.activeNetwork?.takeIf(::permitted) ?: cm.allNetworks.firstOrNull(::permitted)
-            ?: throw IOException("Selected network unavailable; no fallback")
+            ?: run { ArneDiagnostics.log.event(Event.BLOCK,purpose,Reason.UNAVAILABLE); throw IOException("Selected network unavailable; no fallback") }
         var url = URL(spec.uri.toString())
         try {
             repeat(6) { hop ->
                 check()
                 if (url.protocol !in listOf("https","http") || url.userInfo != null) throw IOException("Unsupported media address")
+                stats=ArneDiagnostics.log.begin(if(mode==PlaybackNetworkMode.WIFI_ONLY)Route.WIFI else Route.MOBILE,purpose)
                 val c = NetworkTransportPool.shared(network!!).openConnection(url) as? HttpURLConnection ?: throw IOException("Not HTTP")
                 connection = c
                 c.instanceFollowRedirects = false
@@ -74,7 +82,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
                     val next = URL(url,c.getHeaderField("Location") ?: throw IOException("Missing redirect"))
                     if (hop == 5 || next.host != url.host || next.port != url.port || next.protocol != url.protocol)
                         throw IOException("Strict mode refuses cross-origin redirect")
-                    c.disconnect(); connection = null; url = next
+                    c.disconnect(); connection = null; stats?.close();stats=null; url = next
                 } else {
                     if (code !in listOf(200,206) || (spec.position > 0 && code != 206)) throw IOException("HTTP range refused: $code")
                     if (c.contentEncoding?.equals("identity",true) == false) throw IOException("Encoded range refused")
@@ -105,6 +113,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
         check()
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val n = input?.read(buffer,offset,if(remaining >= 0) minOf(length.toLong(),remaining).toInt() else length) ?: throw IOException("Not open")
+        stats?.payload(n)
         check()
         if (n < 0) {
             if (remaining > 0) throw IOException("Media ended early")
@@ -118,7 +127,8 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
         ?.filter { it.key != null }?.associate { it.key!! to it.value } ?: emptyMap()
     override fun close() {
         runCatching { input?.close() }; input = null
-        connection?.disconnect(); connection = null; network = null; address = null; responseCode = -1
+        try { connection?.disconnect() } finally { stats?.close();stats=null }
+        connection = null; network = null; address = null; responseCode = -1
         if (opened) { opened = false; transferEnded() }
     }
 }

@@ -867,6 +867,7 @@ class PlayerActivity : ComponentActivity() {
         val (normalBytes, mobileBytes) = meter.paths()
         val networkFigures = if (normalBytes + mobileBytes == 0L) "" else "\nNetwork: ${meter.speed()} kbit/s, default ${normalBytes / 1_000_000} MB, boost mobile ${mobileBytes / 1_000_000} MB"
         ui.stats = (if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}") + networkFigures
+        if (ticks % 40 == 0) ArneDiagnostics.log.flush()
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())

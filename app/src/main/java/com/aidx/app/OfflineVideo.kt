@@ -1,6 +1,8 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -8,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,8 +48,18 @@ internal object OfflineVideo {
             if(Incognito.on || settings.networkMode!=mode || (settings.askMobile && cm.isActiveNetworkMetered))
                 throw IOException("Network or privacy policy blocks export")
         }
-        fun source():DataSource = if(mode.strict) StrictNetworkSource(app,mode,emptyMap())
-            else DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(false).createDataSource()
+        fun source():DataSource = if(mode.strict) StrictNetworkSource(app,mode,emptyMap(),Purpose.OFFLINE)
+            else DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(false).createDataSource().also {
+                it.addTransferListener(object:TransferListener {
+                    private var stats:ArneTelemetry.Attempt?=null
+                    override fun onTransferInitializing(source:DataSource,dataSpec:DataSpec,isNetwork:Boolean) {}
+                    override fun onTransferStart(source:DataSource,dataSpec:DataSpec,isNetwork:Boolean) {
+                        if(isNetwork)stats=ArneDiagnostics.log.begin(Route.DEFAULT,Purpose.OFFLINE)
+                    }
+                    override fun onBytesTransferred(source:DataSource,dataSpec:DataSpec,isNetwork:Boolean,bytesTransferred:Int) { stats?.payload(bytesTransferred) }
+                    override fun onTransferEnd(source:DataSource,dataSpec:DataSpec,isNetwork:Boolean) {stats?.close();stats=null}
+                })
+            }
         fun code(s:DataSource):Int = when(s) {
             is DefaultHttpDataSource -> s.responseCode
             is StrictNetworkSource -> s.responseCode
@@ -67,6 +80,7 @@ internal object OfflineVideo {
                     ?.takeIf{NativeRangePolicy.valid(code(probe),probe.responseHeaders,0,2,it)}
             }catch(_:IOException){null}finally{runCatching{probe.close()}}
             if(inspected==null) {
+                ArneDiagnostics.log.event(Event.FALLBACK,Purpose.OFFLINE,Reason.RANGE_REJECTED)
                 // No trusted range identity: do not reuse earlier bytes.
                 root(app).deleteRecursively()
                 val temp=File.createTempFile("offline-",".part",app.cacheDir)
@@ -104,14 +118,18 @@ internal object OfflineVideo {
                 while(at<size) {
                     check()
                     val n=pieces.length(at)
-                    if(pieces.read(at)==null) {
+                    val retained=pieces.read(at)
+                    if(retained!=null) ArneDiagnostics.log.event(Event.CACHE_HIT,Purpose.OFFLINE,value=retained.size.toLong())
+                    else {
                         val reusable = settings.rangeCache && !mode.strict && !Incognito.on
                         val key = if(reusable) PlaybackRangeCache.key(address,inspected.etag,size,at,n) else null
                         RangeFlights.use(key,-1,::check) {
                             val cached=key?.let{PlaybackRangeCache.get(app,it,n)}
                             if(cached!=null){
+                                ArneDiagnostics.log.event(Event.CACHE_HIT,Purpose.OFFLINE,value=cached.size.toLong())
                                 check();pieces.write(at,cached)
                             }else{
+                                if(key!=null)ArneDiagnostics.log.event(Event.CACHE_MISS,Purpose.OFFLINE)
                                 if(app.noBackupFilesDir.usableSpace<n.toLong()+65536)throw IOException("Not enough space")
                                 val stream=source()
                                 val bytes=ByteArray(n)
@@ -144,6 +162,7 @@ internal object OfflineVideo {
         }finally{
             if(Incognito.on)root(app).deleteRecursively()
             slot.unlock()
+            ArneDiagnostics.log.flush(true)
         }
     }
 }
