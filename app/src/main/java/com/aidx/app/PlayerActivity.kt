@@ -159,6 +159,26 @@ class PlayerActivity : ComponentActivity() {
     private var charge = 1f
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
+    private var offlineJob: kotlinx.coroutines.Job? = null
+    private var offlineAddress: String? = null
+    private val saveVideo = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
+        val address = offlineAddress.also { offlineAddress = null }
+        if (destination != null && address != null && !hidden && !Incognito.on && offlineJob?.isActive != true) {
+            ui.offlineProgress = 0
+            offlineJob = lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        OfflineVideo.save(this@PlayerActivity,address,destination) { percent ->
+                            withContext(Dispatchers.Main) { ui.offlineProgress = percent }
+                        }
+                    }
+                    Toast.makeText(this@PlayerActivity,"Video saved",Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { Toast.makeText(this@PlayerActivity,"Could not save complete video",Toast.LENGTH_LONG).show() }
+                finally { ui.offlineProgress = null }
+            }
+        }
+    }
     private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attachSubtitle(uri) }
     private val saveSrt = registerForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
         val text = speech?.track?.toSrt()
@@ -331,6 +351,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun showItem(v: RecentVideo) {
         ui.title = v.title
+        ui.offlineAvailable = !hidden && !Incognito.on && OfflineVideo.supported(v.uri)
         ui.index = index
         ui.problem = ""; ui.live = false; played = false
         ui.bookmarks = marks.bookmarks(v.uri)
@@ -629,6 +650,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun stop() {
+        offlineJob?.cancel(); offlineAddress = null
         val p = player ?: return
         NowPlaying.hide(owner)
         stopTrying()
@@ -1382,6 +1404,15 @@ class PlayerActivity : ComponentActivity() {
                 else if (settings.speech && ui.model == m) { ui.speechOn = true; restartSpeech() }
             }
         }
+        override fun saveOffline() {
+            val v = queue.getOrNull(index) ?: return
+            if (hidden || Incognito.on || ui.live || !OfflineVideo.supported(v.uri) || offlineJob?.isActive == true || player?.currentMediaItem?.localConfiguration?.drmConfiguration != null) return
+            offlineAddress = v.uri
+            val suffix = Uri.parse(v.uri).lastPathSegment?.substringAfterLast('.', "mp4")?.take(6).orEmpty()
+            val name = v.title.substringBeforeLast('.').map { if (it == '/' || it == '\\') '_' else it }.joinToString("").take(100).ifBlank { "Video" }
+            saveVideo.launch("$name.${suffix.ifBlank { "mp4" }}")
+        }
+        override fun cancelOffline() { offlineJob?.cancel() }
         override fun exportSpoken() {
             val text = speech?.track?.toSrt().orEmpty()
             if (text.isEmpty()) toast(R.string.nothing_heard) else saveSrt.launch(ui.title.substringBeforeLast('.') + ".srt")

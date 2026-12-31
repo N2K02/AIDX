@@ -89,6 +89,8 @@ internal class PlayerUi {
     var decisions by mutableStateOf(emptyList<Autopilot.Note>())
     /** Black bars inside the video are cut off right now. */
     var cropped by mutableStateOf(false)
+    var offlineAvailable by mutableStateOf(false)
+    var offlineProgress by mutableStateOf<Int?>(null)
     var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")
 
@@ -213,6 +215,8 @@ internal interface PlayerActions {
     fun translate(on: Boolean)
     fun model(model: SpeechModel)
     fun downloadModel()
+    fun saveOffline() {}
+    fun cancelOffline() {}
     fun exportSpoken()
     fun findSpoken(words: String)
     fun recall()

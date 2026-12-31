@@ -135,6 +135,10 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
     }
     OutlinedButton(onClick = actions::bookmark) { Text("Set a bookmark here") }
     Folded("More") {
+        if (ui.offlineAvailable || ui.offlineProgress != null) {
+            if (ui.offlineProgress == null) OutlinedButton(onClick = actions::saveOffline) { Text("Save video for offline playback") }
+            else { Text("Saving video: ${ui.offlineProgress}%"); OutlinedButton(onClick = actions::cancelOffline) { Text("Cancel save") } }
+        }
         Switcher("Repeat this video", "", ui.repeatOne, actions::repeatOne)
         OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
         Jump(actions::seek)
