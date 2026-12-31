@@ -72,7 +72,10 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
         super.render(positionUs, elapsedRealtimeUs)
     }
 
-    override fun onPositionReset(positionUs: Long, joining: Boolean) { guard.settle(); super.onPositionReset(positionUs, joining) }
+    override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
+        guard.settle()
+        super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
+    }
     override fun onStarted() { guard.settle(); super.onStarted() }
 
     private fun route() {

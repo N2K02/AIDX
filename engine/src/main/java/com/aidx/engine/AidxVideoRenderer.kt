@@ -60,7 +60,10 @@ class AidxVideoRenderer(
         speed = currentPlaybackSpeed
         pacer.forget()
     }
-    override fun onPositionReset(positionUs: Long, joining: Boolean) { pacer.forget(); super.onPositionReset(positionUs, joining) }
+    override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
+        pacer.forget()
+        super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
+    }
     override fun onStarted() { pacer.forget(); super.onStarted() }
 
     override fun supportsFormat(format: Format): Int {
@@ -208,9 +211,9 @@ class AidxRenderersFactory(
 ) : DefaultRenderersFactory(context) {
     init { setEnableDecoderFallback(true) }
 
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? =
         DelayedAudioSink(
-            DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                 .setAudioProcessors(arrayOf(VoiceStage(context, tuning.voices, tuning.room), LevellerStage(tuning.leveller))).build(),
             tuning,
         )

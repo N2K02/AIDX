@@ -149,6 +149,24 @@ class UiContractTest {
         assertTrue(picture.indexOf("Folded(") in 0 until picture.indexOf("LookSlider("))
     }
 
+    @Test fun media3UpgradeKeepsOneVersionAndBothRenderersResetOnSeek() {
+        val versions = src("gradle.properties").lineSequence().filter { it.startsWith("media3Version=") }.toList()
+        assertEquals(1, versions.size)
+        assertTrue(Regex("media3Version=\\d+\\.\\d+\\.\\d+").matches(versions.single()))
+        for (path in listOf("app/build.gradle.kts", "engine/build.gradle.kts")) {
+            val build = src(path)
+            assertTrue(path, build.contains("providers.gradleProperty(\"media3Version\")"))
+            val media3 = build.lineSequence().filter { it.contains("androidx.media3:media3-") }.toList()
+            assertTrue(path, media3.isNotEmpty() && media3.all { it.contains(":\$media3Version") })
+        }
+        for ((renderer, reset) in listOf("AidxVideoRenderer.kt" to "pacer.forget()", "ChipRenderer.kt" to "guard.settle()")) {
+            val code = src("engine/src/main/java/com/aidx/engine/$renderer")
+            val callback = code.substringAfter("override fun onPositionReset(").substringBefore("override fun onStarted")
+            assertTrue(renderer, callback.contains("sampleStreamIsResetToKeyFrame: Boolean"))
+            assertTrue(renderer, callback.indexOf(reset) in 0 until callback.indexOf("super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)"))
+        }
+    }
+
     @Test fun everyDecoderHasAStandIn() {
         val turns = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private fun takeTurns(").substringBefore("private var turned")
         assertTrue(turns.contains("tuning.sound = ") && turns.contains("tuning.refuse = true") && turns.contains("pilot.chipFails(") && turns.contains("p.prepare()"))

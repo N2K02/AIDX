@@ -17,7 +17,9 @@ android {
     }
 }
 
+val media3Version = providers.gradleProperty("media3Version").get()
+
 dependencies {
-    api("androidx.media3:media3-exoplayer:1.8.0")
+    api("androidx.media3:media3-exoplayer:$media3Version")
     testImplementation("junit:junit:4.13.2")
 }

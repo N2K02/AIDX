@@ -43,21 +43,24 @@ android {
     }
 }
 
+val media3Version = providers.gradleProperty("media3Version").get()
+
 dependencies {
     implementation(project(":engine"))
-    implementation("dev.n2k02:updater:0.1.39")
-    implementation("dev.n2k02:theme:0.1.15")
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("dev.n2k02:updater:0.1.49")
+    implementation("dev.n2k02:theme:0.1.20")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
-    implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast").forEach { implementation("androidx.media3:media3-$it:1.8.0") }
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast").forEach { implementation("androidx.media3:media3-$it:$media3Version") }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("androidx.mediarouter:mediarouter:1.8.1")
-    implementation("androidx.fragment:fragment:1.8.9") // Cast brings an outdated one
-    implementation("com.hierynomus:smbj:0.14.0")
+    implementation("androidx.mediarouter:mediarouter:1.9.1")
+    implementation("androidx.fragment:fragment:1.9.2") // Cast brings an outdated one
+    implementation("com.hierynomus:smbj:0.15.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.18")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
 
 // Shared updater compatibility contract: every Android build must use a pinned
