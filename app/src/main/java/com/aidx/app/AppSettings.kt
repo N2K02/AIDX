@@ -57,6 +57,7 @@ internal class AppSettings(context: Context) {
         set(v) = prefs.edit().putString("shade", v.name).apply()
     var askMobile by flag("askMobile", false)
     var networkBoost by flag("networkBoost", false)
+    var rangeCache by flag("rangeCache", false)
     var networkMode: PlaybackNetworkMode
         get() = parseEnum(prefs.getString("networkMode", null), PlaybackNetworkMode.INTELLIGENT)
         set(v) = prefs.edit().putString("networkMode", v.name).apply()

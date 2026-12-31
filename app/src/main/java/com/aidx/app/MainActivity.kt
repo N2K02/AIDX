@@ -232,7 +232,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                 Screen.SETTINGS -> {
                     SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
                     SettingsLink(Screen.PLAYBACK, "Leaving the app, next video, screen, mobile data") { page = it }
-                    SettingsLink(Screen.STREAMING, "Network modes and boost") { page = it }
+                    SettingsLink(Screen.STREAMING, "Network modes, boost and video cache") { page = it }
                     SettingsLink(Screen.CONTROLS, "Swipes, taps, how far to skip") { page = it }
                     SettingsLink(Screen.LANGUAGE, "Preferred languages, subtitle files") { page = it }
                     SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
