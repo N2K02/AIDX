@@ -21,6 +21,40 @@ class SwiftRangeTest {
         assertNotEquals(RangeIdentity.inspect(206, headers, 0, 2),
             RangeIdentity.inspect(206, headers + ("ETag" to listOf("\"v2\"")), 0, 2))
     }
+    @Test fun onlyTrustedOriginalMediaMayUseExactBenignIcyNegotiation() {
+        val internal=mapOf("Icy-MetaData" to "1")
+        assertTrue(ProgressiveRequestPolicy.permitted(true,internal,false,false))
+        assertTrue(ProgressiveRequestPolicy.permitted(true,emptyMap(),false,false))
+        assertFalse(ProgressiveRequestPolicy.permitted(false,internal,false,false)) // another URI/source/subtitle
+        assertFalse(ProgressiveRequestPolicy.permitted(false,emptyMap(),false,false))
+        assertFalse(ProgressiveRequestPolicy.permitted(true,internal,true,false))
+        assertFalse(ProgressiveRequestPolicy.permitted(true,internal,false,true))
+        for (extra in listOf("Authorization", "Cookie", "Referer", "Origin", "If-Range", "Range", "X-Private"))
+            assertFalse(ProgressiveRequestPolicy.permitted(true,internal+(extra to "synthetic"),false,false))
+        assertFalse(ProgressiveRequestPolicy.permitted(true,mapOf("Icy-MetaData" to "0"),false,false))
+        assertFalse(ProgressiveRequestPolicy.permitted(true,mapOf("icy-metadata" to "1"),false,false))
+    }
+    @Test fun markOnlyOriginalProgressiveNonDrmMediaAndExactUri() {
+        val original="https://media.example.org/movie.mp4"
+        assertTrue(ProgressiveRequestPolicy.mayMarkOriginal(true,false,false,true))
+        assertFalse(ProgressiveRequestPolicy.mayMarkOriginal(false,false,false,true))
+        assertFalse(ProgressiveRequestPolicy.mayMarkOriginal(true,true,false,true))
+        assertFalse(ProgressiveRequestPolicy.mayMarkOriginal(true,false,true,true))
+        assertFalse(ProgressiveRequestPolicy.mayMarkOriginal(true,false,false,false))
+        assertTrue(ProgressiveRequestPolicy.exactOriginal(original,original))
+        for(request in listOf("https://media.example.org/subtitle.vtt","https://media.example.org/live.m3u8",original+"?key=x","https://cdn.example.org/movie.mp4"))
+            assertFalse(ProgressiveRequestPolicy.exactOriginal(original,request))
+        assertFalse(ProgressiveRequestPolicy.exactOriginal(null,original))
+    }
+    @Test fun finiteExactRangeWithAnyIcyResponseMustRemainOrdinary() {
+        for(name in listOf("icy-metaint","Icy-Name","ICY-BR","icy-genre","icy-url","icy-pub")) {
+            val icy=headers+(name to listOf("1"))
+            assertFalse(ProgressiveRequestPolicy.nonIcy(icy))
+            assertNull(RangeIdentity.inspect(206,icy,0,2))
+        }
+        assertTrue(ProgressiveRequestPolicy.nonIcy(headers))
+        assertNotNull(RangeIdentity.inspect(206,headers,0,2))
+    }
     @Test(timeout=5000) fun permanentRejectionIsNotRetried() {
         val calls=AtomicInteger()
         val reader=SwiftReader(0,100,pauseMs=1) { _,_,_ -> calls.incrementAndGet(); throw RangeRejected() }

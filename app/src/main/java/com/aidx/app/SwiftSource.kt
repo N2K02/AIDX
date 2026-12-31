@@ -38,20 +38,27 @@ internal class ChannelSources(private val context: Context, private val meter: N
     private val made = HashMap<Map<String, String>, DefaultMediaSourceFactory>()
     private var drm: DrmSessionManagerProvider? = null
     private var errors: LoadErrorHandlingPolicy? = null
-    private fun factory(wishes: Map<String, String>) = made.getOrPut(wishes) {
-        DefaultMediaSourceFactory(RoutingDataSource.Factory(context, meter, wishes, foreground)).apply { drm?.let(::setDrmSessionManagerProvider); errors?.let(::setLoadErrorHandlingPolicy) }
-    }
+    private fun make(wishes: Map<String,String>, originalProgressive:Uri?=null) =
+        DefaultMediaSourceFactory(RoutingDataSource.Factory(context,meter,wishes,originalProgressive,foreground)).apply {
+            drm?.let(::setDrmSessionManagerProvider);errors?.let(::setLoadErrorHandlingPolicy)
+        }
+    private fun factory(wishes: Map<String, String>) = made.getOrPut(wishes) { make(wishes) }
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val wishes=WebAddress.wishes(mediaItem.mediaId)
-        val root=mediaItem.localConfiguration?.uri
-        val type=root?.let { androidx.media3.common.util.Util.inferContentType(it) }
+        val configuration=mediaItem.localConfiguration
+        val root=configuration?.uri
+        val type=configuration?.let { androidx.media3.common.util.Util.inferContentTypeForUriAndMimeType(it.uri,it.mimeType) }
         if(segments!=null&&wishes.isEmpty()&&type in listOf(C.CONTENT_TYPE_HLS,C.CONTENT_TYPE_DASH)){
             val base=RoutingDataSource.Factory(context,null,wishes)
             return DefaultMediaSourceFactory(segments.playback(mediaItem,base)).apply{
                 drm?.let(::setDrmSessionManagerProvider);errors?.let(::setLoadErrorHandlingPolicy)
             }.createMediaSource(mediaItem)
         }
-        return factory(wishes).createMediaSource(mediaItem)
+        // Only this internally built, non-DRM progressive Media3 source may
+        // supply the known ICY negotiation header, and only for its exact URI.
+        // Do not keep a factory map keyed by every media URL in a large list.
+        val original=root?.takeIf { ProgressiveRequestPolicy.mayMarkOriginal(type==C.CONTENT_TYPE_OTHER,configuration?.drmConfiguration!=null,wishes.isNotEmpty(),meter!=null) }
+        return (if(original!=null)make(wishes,original) else factory(wishes)).createMediaSource(mediaItem)
     }
     override fun getSupportedTypes(): IntArray = factory(emptyMap()).supportedTypes
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory { drm = provider; made.values.forEach { it.setDrmSessionManagerProvider(provider) }; return this }
@@ -59,7 +66,7 @@ internal class ChannelSources(private val context: Context, private val meter: N
 }
 
 /** A web video loaded over several connections. Servers that cannot jump inside a file get one ordinary connection. */
-internal class SwiftSource(private val context: Context, private val meter: NetMeter, private val foreground: ()->Boolean = {false}) : BaseDataSource(true) {
+internal class SwiftSource(private val context: Context, private val meter: NetMeter, private val trustedOriginal:Boolean=false, private val foreground: ()->Boolean = {false}) : BaseDataSource(true) {
     private val lifetime=ProgressiveLifetime()
     private val bound=java.util.Collections.synchronizedSet(mutableSetOf<StrictNetworkSource>())
     private var reader: SwiftReader? = null
@@ -75,8 +82,11 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
         transferInitializing(dataSpec)
         val settings = AppSettings(context)
         val mode = settings.networkMode
-        val customized=dataSpec.httpRequestHeaders.isNotEmpty()||dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET||dataSpec.httpBody!=null
-        val identity = if (mode == PlaybackNetworkMode.ECO || customized) null else look(dataSpec)
+        val privateAddress=dataSpec.uri.query!=null||dataSpec.uri.userInfo!=null||dataSpec.uri.fragment!=null
+        val customized=!ProgressiveRequestPolicy.permitted(trustedOriginal,dataSpec.httpRequestHeaders,privateAddress,Incognito.on)||
+            dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET||dataSpec.httpBody!=null
+        val icyRequested=dataSpec.httpRequestHeaders[ProgressiveRequestPolicy.ICY_HEADER]==ProgressiveRequestPolicy.ICY_VALUE
+        val identity = if (mode == PlaybackNetworkMode.ECO || customized) null else look(dataSpec)?.takeIf { uri==dataSpec.uri }
         val total = identity?.total
         val length = if (total == null || total - dataSpec.position < SMALL) {
             val reason=when {
@@ -139,7 +149,7 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
                     val observer:((Long,Long,Long,AdaptiveOutcome)->Unit)?=if(route!=null) { bytes,elapsed,header,outcome ->
                         routing.observe(mobile.snapshot(meter.demandKbps),route,AdaptiveRoute.MOBILE,bytes,elapsed,header,outcome)
                     } else null
-                    if (mobile != null && useMobile && mobile.fetch(java.net.URL(near.toString()), at, n, expected,observer) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
+                    if (mobile != null && useMobile && mobile.fetch(java.net.URL(near.toString()), at, n, expected,icyRequested,observer) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
                         if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
                         return@use
                     }

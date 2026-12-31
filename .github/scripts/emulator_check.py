@@ -53,7 +53,7 @@ http://10.0.2.2:9/dead.m3u8
 class Internet(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     asked = []
-    progressive_ranges = []
+    progressive_requests = []
 
     def log_message(self, *args):
         pass
@@ -67,11 +67,13 @@ class Internet(http.server.BaseHTTPRequestHandler):
         elif path == "/slow.m3u8":
             time.sleep(12)  # a busy emulator takes long to show anything
             status, body = 200, LIST.encode()
-        elif path == "/progressive.mp4":
-            status, body, extra, interval = progressive_reply(os.path.join(FOLDER,"progressive.mp4"),self.headers.get("Range"))
+        elif path in ("/progressive.mp4", "/icy.mp4"):
+            range_header=self.headers.get("Range")
+            status, body, extra, interval = progressive_reply(os.path.join(FOLDER,"progressive.mp4"),range_header)
             kind="video/mp4"
-            if interval is not None:
-                Internet.progressive_ranges.append(interval)
+            if path=="/icy.mp4":
+                extra["icy-name"]="Synthetic ordinary fallback"
+            Internet.progressive_requests.append((path,status,interval,self.headers.get("Icy-MetaData")=="1",bool(range_header and not range_header.endswith("-"))))
         elif path == "/a.png":
             status, kind = 200, "image/png"
             with open(os.path.join(FOLDER, "a.png"), "rb") as f:
@@ -98,7 +100,11 @@ class Internet(http.server.BaseHTTPRequestHandler):
         for name,value in extra.items():
             self.send_header(name,value)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionResetError,BrokenPipeError):
+            if path not in ("/progressive.mp4","/icy.mp4"):
+                raise
 
 
 def broadcast():
@@ -592,9 +598,11 @@ def progressive_rust_route():
     back()
     tap("Home", last=True)
     make_video(os.path.join(FOLDER,"progressive.mp4"))
-    before=len(Internet.progressive_ranges)
+    before=len(Internet.progressive_requests)
     shell(f"am start -W -a android.intent.action.VIEW -d {AT}/progressive.mp4 -n {PACKAGE}/.PlayerActivity")
-    wait_for("actual progressive data requests beyond probe", lambda: any(b-a+1>=32768 for a,b in Internet.progressive_ranges[before:]), 30)
+    wait_for("actual finite 206 requests beyond probe preserving Media3 Icy-MetaData negotiation",
+             lambda: any(path=="/progressive.mp4" and status==206 and interval and interval[1]-interval[0]+1>=32768 and icy and bounded
+                         for path,status,interval,icy,bounded in Internet.progressive_requests[before:]),30)
     wait_for("native shared adaptive selector safe-default decision in R8 app",
              lambda: "event=SELECTOR_SELF_CHECK purpose=PLAYBACK reason=NONE value=1" in shell("logcat -d -s AIDX-ARNE",check=False),30)
     plays("synthetic progressive video")
@@ -605,6 +613,20 @@ def progressive_rust_route():
     if re.search(r"route=(?:WIFI|MOBILE) purpose=PLAYBACK",log):
         raise CheckFailed("synthetic local HTTP unexpectedly entered alternate route")
     screenshot("shared-route-progressive")
+    back()
+    # In a finite-looking 206 response even a single ICY field means the
+    # optimizer cannot assume byte representation. Preserve ordinary playback.
+    before=len(Internet.progressive_requests)
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/icy.mp4 -n {PACKAGE}/.PlayerActivity")
+    def icy_requests():
+        return [row for row in Internet.progressive_requests[before:] if row[0]=="/icy.mp4"]
+    wait_for("ICY response probe plus ordinary playback request",
+             lambda: any(status==206 and interval==(0,1) and icy for _,status,interval,icy,_ in icy_requests()) and
+                     any(status==200 or interval and not bounded for _,status,interval,_,bounded in icy_requests()),30)
+    plays("synthetic ICY response ordinary fallback")
+    if any(interval and interval[1]-interval[0]+1>2 and bounded for _,_,interval,_,bounded in icy_requests()):
+        raise CheckFailed("ICY response entered optimized finite ranges")
+    screenshot("shared-route-icy-fallback")
     back()
 
 

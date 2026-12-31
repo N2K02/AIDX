@@ -140,7 +140,7 @@ internal class PlaybackBoost(context:Context, private val foreground:()->Boolean
     }
     /** False means caller should use ordinary transport. Once bytes are delivered,
      *  failures propagate so SwiftReader retries from its actual consumed offset. */
-    fun fetch(url:URL,at:Long,n:Int,identity:RangeIdentity,observe:((Long,Long,Long,AdaptiveOutcome)->Unit)?=null,take:(ByteArray,Int)->Boolean):Boolean{
+    fun fetch(url:URL,at:Long,n:Int,identity:RangeIdentity,icyRequested:Boolean=false,observe:((Long,Long,Long,AdaptiveOutcome)->Unit)?=null,take:(ByteArray,Int)->Boolean):Boolean{
         restriction()?.let{return fallback(it)}
         if(!url.protocol.equals("https",true)||url.userInfo!=null)return fallback(Reason.UNSUPPORTED)
         if(!busy.compareAndSet(false,true))return fallback(Reason.BUSY)
@@ -164,6 +164,7 @@ internal class PlaybackBoost(context:Context, private val foreground:()->Boolean
             connection.setRequestProperty("Range","bytes=$at-${at+n-1}")
             connection.setRequestProperty("If-Range",identity.etag)
             connection.setRequestProperty("Accept-Encoding","identity")
+            if(icyRequested)connection.setRequestProperty(ProgressiveRequestPolicy.ICY_HEADER,ProgressiveRequestPolicy.ICY_VALUE)
             if(!allowed()||cell!=network)return fallback(Reason.POLICY_CHANGED)
             started=SystemClock.elapsedRealtime();validatedNetwork=network
             val code=connection.responseCode
@@ -185,7 +186,7 @@ internal class PlaybackBoost(context:Context, private val foreground:()->Boolean
             if(delivered==n&&allowed()&&cell==network)observe?.invoke(delivered.toLong(),(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.COMPLETE)
             return true
         }catch(e:Exception){
-            if(e is RangeRejected || e is javax.net.ssl.SSLException || e.cause is javax.net.ssl.SSLException)throw RangeRejected()
+            if(e is RangeRejected || generateSequence<Throwable>(e){it.cause}.take(8).any{it is javax.net.ssl.SSLException})throw RangeRejected()
             if(started>0&&validatedNetwork!=null&&cell==validatedNetwork&&allowed() && (e is java.net.SocketException||e is java.net.SocketTimeoutException))observe?.invoke(delivered.toLong(),(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.TRANSPORT_FAILURE)
             if(delivered>0){
                 ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,Reason.RETRY)
