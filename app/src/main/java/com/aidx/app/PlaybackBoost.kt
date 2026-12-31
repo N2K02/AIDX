@@ -28,10 +28,11 @@ internal class PlaybackBoost(context:Context):Closeable {
     private var requested=false
     private var active:HttpsURLConnection?=null
     private fun eligible(n:Network?,transport:Int):Boolean {
-        val c=n?.let{cm.getNetworkCapabilities(it)}?:return false
+        val network=n?:return false
+        val c=cm.getNetworkCapabilities(network)?:return false
         return c.hasTransport(transport)&&!c.hasTransport(Caps.TRANSPORT_VPN)&&
             c.hasCapability(Caps.NET_CAPABILITY_NOT_VPN)&&c.hasCapability(Caps.NET_CAPABILITY_VALIDATED)&&
-            c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&cm.getLinkProperties(n)?.httpProxy==null&&
+            c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&cm.getLinkProperties(network)?.httpProxy==null&&
             (transport!=Caps.TRANSPORT_CELLULAR||c.hasCapability(Caps.NET_CAPABILITY_NOT_ROAMING))
     }
     private fun allowed():Boolean=try {
