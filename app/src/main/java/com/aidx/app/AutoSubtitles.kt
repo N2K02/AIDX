@@ -12,7 +12,7 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.exoplayer.MediaExtractorCompat
+import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.aidx.engine.SoundDecoder
 import com.aidx.engine.SoundFormats

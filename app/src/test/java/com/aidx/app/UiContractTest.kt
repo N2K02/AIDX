@@ -167,6 +167,18 @@ class UiContractTest {
         }
     }
 
+    @Test fun subtitlePacketsUseTheMedia3InspectorModule() {
+        val build = src("app/build.gradle.kts")
+        val mediaModules = build.lineSequence().single { it.contains("androidx.media3:media3-") }
+        assertTrue(mediaModules.contains("\"inspector\"") && mediaModules.contains(":\$media3Version"))
+        val subtitles = src("app/src/main/java/com/aidx/app/AutoSubtitles.kt")
+        assertTrue(subtitles.contains("import androidx.media3.inspector.MediaExtractorCompat"))
+        assertFalse(subtitles.contains("import androidx.media3.exoplayer.MediaExtractorCompat"))
+        val fallback = subtitles.substringAfter("private class PlayerPackets").substringBefore("internal class SoundReader")
+        assertTrue(fallback.contains("MediaExtractorCompat(DefaultExtractorsFactory(), sources)") &&
+            fallback.contains("setDataSource(uri, 0)") && fallback.contains("x.release()"))
+    }
+
     @Test fun hardwareCodecSupportReceivesTheRendererContext() {
         val renderer = src("engine/src/main/java/com/aidx/engine/AidxVideoRenderer.kt")
         val constructor = renderer.substringAfter("class AidxVideoRenderer(").substringBefore(") : DecoderVideoRenderer")

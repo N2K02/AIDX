@@ -54,7 +54,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
-    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast").forEach { implementation("androidx.media3:media3-$it:$media3Version") }
+    listOf("ui", "session", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "cast", "inspector").forEach { implementation("androidx.media3:media3-$it:$media3Version") }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.mediarouter:mediarouter:1.9.1")
     implementation("androidx.fragment:fragment:1.9.2") // Cast brings an outdated one
