@@ -835,7 +835,9 @@ class PlayerActivity : ComponentActivity() {
         pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
-        ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
+        val (normalBytes, mobileBytes) = meter.paths()
+        val networkFigures = if (normalBytes + mobileBytes == 0L) "" else "\nNetwork: ${meter.speed()} kbit/s, default ${normalBytes / 1_000_000} MB, boost mobile ${mobileBytes / 1_000_000} MB"
+        ui.stats = (if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}") + networkFigures
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())

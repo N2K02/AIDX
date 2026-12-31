@@ -17,3 +17,23 @@ internal object BoostQuota {
         return Record(today,month,d+n,m+n)
     }
 }
+
+/** One step per completed piece; do not add workers above demand or thermal headroom. */
+internal object AdaptiveWorkers {
+    fun next(current:Int,cap:Int,speed:Long,need:Long,constrained:Boolean):Int {
+        val max=cap.coerceIn(1,6)
+        val now=current.coerceIn(1,max)
+        if(constrained)return 1
+        if(need<=0||speed<=0)return (now+1).coerceAtMost(max)
+        if(speed>=need && speed-need>=need/2)return (now-1).coerceAtLeast(1)
+        if(speed<need)return (now+1).coerceAtMost(max)
+        return now
+    }
+    /** Do not send local, literal-IP or query-bearing URLs to the secondary network. */
+    fun publicHost(host:String,hasQuery:Boolean):Boolean{
+        val h=host.lowercase().trimEnd('.')
+        return !hasQuery&&h.length<=253&&h.contains('.')&&h.last().isLetter()&&
+            h.split('.').all{it.isNotEmpty()&&it.length<=63&&it.first().isLetterOrDigit()&&it.last().isLetterOrDigit()&&it.all{c->c in 'a'..'z'||c in '0'..'9'||c=='-'}}&&
+            listOf(".local",".localhost",".lan",".home",".internal",".test",".invalid",".example",".onion",".arpa").none{h.endsWith(it)}
+    }
+}

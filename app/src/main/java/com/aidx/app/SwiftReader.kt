@@ -13,13 +13,18 @@ internal class NetMeter(private val clock: () -> Long = { System.nanoTime() / 1_
     private var bytes = 0L
     /** Size of the file that is playing; 0 when unknown. */
     @Volatile var fileBytes = 0L
+    @Volatile var demandKbps = 0L
+    private var mobileBytes = 0L
+    private var defaultBytes = 0L
+    @Synchronized fun pathBytes(n:Int,mobile:Boolean) { if(n>0) { if(mobile) mobileBytes+=n else defaultBytes+=n } }
+    @Synchronized fun paths():Pair<Long,Long> = defaultBytes to mobileBytes
 
     @Synchronized fun begin() { if (active++ == 0) since = clock() }
     @Synchronized fun end() { settle(); active = (active - 1).coerceAtLeast(0) }
     @Synchronized fun got(n: Int) { bytes += n; settle() }
     /** Kilobits a second; 0 while too little was loaded to tell. */
     @Synchronized fun speed(): Long { settle(); return if (busyMs < 400 || bytes < 400_000) 0 else bytes * 8 / busyMs }
-    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; since = clock() }
+    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; demandKbps = 0; mobileBytes = 0; defaultBytes = 0; since = clock() }
 
     private fun settle() {
         val now = clock()
@@ -52,7 +57,8 @@ internal object WaitPlan {
  */
 internal class SwiftReader(
     private val from: Long, private val end: Long, private val connections: Int = 4, private val piece: Int = 2_000_000,
-    private val pauseMs: Long = 300, private val meter: NetMeter? = null, private val fetch: Fetch,
+    private val pauseMs: Long = 300, private val meter: NetMeter? = null,
+    private val adapt: ((Int) -> Int)? = null, private val fetch: Fetch,
 ) {
     /** Loads [length] bytes at [position], giving them to [take] until it returns false. Throws when it cannot. */
     fun interface Fetch { fun load(position: Long, length: Int, take: (ByteArray, Int) -> Boolean) }
@@ -82,8 +88,10 @@ internal class SwiftReader(
                 if (p != null && here > 0) {
                     System.arraycopy(p.data, p.read, out, offset, here)
                     p.read += here; passed += here
-                    if (p.read == p.size) pieces.removeFirst()
-                    if (allowed == 1 && !refused && passed >= WARM) allowed = connections
+                    if (p.read == p.size) {
+                        pieces.removeFirst()
+                        if (!refused && passed >= WARM) allowed = adapt?.invoke(allowed)?.coerceIn(1, connections) ?: connections
+                    }
                     more()
                     return here
                 }

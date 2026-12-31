@@ -61,9 +61,13 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             meter.fileBytes = total
             val near = checkNotNull(uri)
             val expected = checkNotNull(identity)
-            val mobile = if (near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it; it.start() } else null
-            reader = SwiftReader(dataSpec.position, total, connections = mode.workers, meter = meter) { at, n, take ->
-                if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected, take)) return@SwiftReader
+            val mobile = if (AdaptiveWorkers.publicHost(near.host.orEmpty(), near.query != null) && near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it; it.start() } else null
+            val power = context.getSystemService(android.os.PowerManager::class.java)
+            reader = SwiftReader(dataSpec.position, total, connections = mode.workers, meter = meter, adapt = { current ->
+                val limited = power.isPowerSaveMode || (android.os.Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
+                if (mode == PlaybackNetworkMode.TURBO && !limited) mode.workers else AdaptiveWorkers.next(current, mode.workers, meter.speed(), meter.demandKbps, limited)
+            }) { at, n, take ->
+                if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); take(b,k) }) return@SwiftReader
                 val s = WebSource.factory().createDataSource()
                 try {
                     s.setRequestProperty("If-Range", expected.etag)
@@ -71,7 +75,7 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
                     s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
                     if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected) throw RangeRejected()
                     val b = ByteArray(32_768)
-                    while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT || !take(b, k)) break }
+                    while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; meter.pathBytes(k,false); if (!take(b, k)) break }
                 } finally { runCatching { s.close() } }
             }
             total - dataSpec.position
@@ -125,7 +129,8 @@ internal class PatientLoadControl(private val meter: NetMeter) : DefaultLoadCont
         if (bytes <= 0 || parameters.timeline.isEmpty) return true
         val length = parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, Timeline.Period()).durationUs
         if (length == C.TIME_UNSET || length <= 0) return true
-        val needMs = WaitPlan.bufferMs(meter.speed(), bytes * 8000 / length, (length - parameters.playbackPositionUs) / 1000, parameters.rebuffering)
+        meter.demandKbps = bytes * 8000 / length
+        val needMs = WaitPlan.bufferMs(meter.speed(), meter.demandKbps, (length - parameters.playbackPositionUs) / 1000, parameters.rebuffering)
         return parameters.bufferedDurationUs / 1000 >= minOf(needMs, (length - parameters.playbackPositionUs) / 1000 - 500)
     }
 }
