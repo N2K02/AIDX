@@ -20,7 +20,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 internal object WebSource {
     /** Servers often send a player from http to https or back; Java follows such a hint only when told to. */
@@ -50,18 +49,22 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
-        val host = dataSpec.uri.host.orEmpty()
-        val total = if (host in simple) null else look(dataSpec)
+        val identity = look(dataSpec)
+        val total = identity?.total
         val length = if (total == null || total - dataSpec.position < SMALL) {
             val s = WebSource.factory().createDataSource().also { plain = it }
             s.open(dataSpec).also { uri = s.uri }
         } else {
             meter.fileBytes = total
             val near = checkNotNull(uri)
+            val expected = checkNotNull(identity)
             reader = SwiftReader(dataSpec.position, total, meter = meter) { at, n, take ->
                 val s = WebSource.factory().createDataSource()
                 try {
+                    s.setRequestProperty("If-Range", expected.etag)
+                    s.setRequestProperty("Accept-Encoding", "identity")
                     s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
+                    if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected) throw RangeRejected()
                     val b = ByteArray(32_768)
                     while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT || !take(b, k)) break }
                 } finally { runCatching { s.close() } }
@@ -74,13 +77,13 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
     }
 
     /** Asks for two bytes to learn the size and whether the server can jump. Failures are left to the real request. */
-    private fun look(spec: DataSpec): Long? {
+    private fun look(spec: DataSpec): RangeIdentity? {
         val s = WebSource.factory().createDataSource()
         return try {
+            s.setRequestProperty("Accept-Encoding", "identity")
             s.open(spec.buildUpon().setPosition(0).setLength(2).build())
             uri = s.uri
-            val range = s.responseHeaders.entries.firstOrNull { it.key.equals("Content-Range", true) }?.value?.firstOrNull()
-            SwiftReader.total(range).also { if (it == null) simple += spec.uri.host.orEmpty() }
+            RangeIdentity.inspect(s.responseCode, s.responseHeaders, 0, 2)
         } catch (e: IOException) { null } finally { runCatching { s.close() } }
     }
 
@@ -105,7 +108,6 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
 
     private companion object {
         const val SMALL = 4_000_000L
-        val simple: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
 }
 

@@ -128,6 +128,7 @@ internal class SwiftReader(
                 } catch (e: Exception) {
                     synchronized(lock) {
                         if (closed) return
+                        if (e is RangeRejected) { refused = true; allowed = 1; p.error = e; lock.notifyAll(); return }
                         if (running > 1) { refused = true; allowed = (allowed / 2).coerceAtLeast(1) } // perhaps it was too much at once
                         if (p.filled > before) tries = 0
                         if (++tries >= TRIES) { p.error = e as? IOException ?: IOException(e); lock.notifyAll(); return }
