@@ -58,7 +58,7 @@ internal object WaitPlan {
 internal class SwiftReader(
     private val from: Long, private val end: Long, private val connections: Int = 4, private val piece: Int = 2_000_000,
     private val pauseMs: Long = 300, private val meter: NetMeter? = null,
-    private val adapt: ((Int) -> Int)? = null, private val fetch: Fetch,
+    private val adapt: ((Int) -> Int)? = null, private val aligned: Boolean = false, private val fetch: Fetch,
 ) {
     /** Loads [length] bytes at [position], giving them to [take] until it returns false. Throws when it cannot. */
     fun interface Fetch { fun load(position: Long, length: Int, take: (ByteArray, Int) -> Boolean) }
@@ -110,7 +110,8 @@ internal class SwiftReader(
     /** Starts what is allowed; never more than two pieces per connection wait in memory. */
     private fun more() {
         while (!closed && next < end && running < allowed && pieces.size < allowed * 2) {
-            val p = Piece(next, minOf(if (next == from) FIRST.coerceAtMost(piece) else piece, (end - next).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            val requested = if(aligned) RangeLayout.length(next,end,next==from,piece) else minOf(if(next==from) FIRST.coerceAtMost(piece) else piece,(end-next).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            val p = Piece(next, requested)
             next += p.size; pieces.addLast(p); running++
             pool.execute { work(p) }
         }

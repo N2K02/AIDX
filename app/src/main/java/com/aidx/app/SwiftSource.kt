@@ -75,30 +75,32 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             val expected = checkNotNull(identity)
             val mobile = if (AdaptiveWorkers.publicHost(near.host.orEmpty(), near.query != null) && near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it; it.start() } else null
             val power = context.getSystemService(android.os.PowerManager::class.java)
-            reader = SwiftReader(dataSpec.position, total, connections = mode.workers, meter = meter, adapt = { current ->
+            reader = SwiftReader(dataSpec.position, total, connections = mode.workers, piece = OfflinePieces.PIECE, meter = meter, aligned = true, adapt = { current ->
                 val limited = power.isPowerSaveMode || (android.os.Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
                 if (mode == PlaybackNetworkMode.TURBO && !limited) mode.workers else if (meter.demandKbps <= 0 || meter.speed() <= 0) AdaptiveWorkers.next(current, mode.workers, meter.speed(), meter.demandKbps, limited) else StreamingPlanner.workers(current, mode.workers, meter.speed(), meter.demandKbps, limited)
             }) { at, n, take ->
                 val cacheable = settings.rangeCache && !Incognito.on && near.scheme.equals("https",true) && AdaptiveWorkers.publicHost(near.host.orEmpty(),near.query != null) && near.userInfo == null && n <= 2 * 1024 * 1024
                 val key = if(cacheable) PlaybackRangeCache.key(near.toString(),expected.etag,expected.total,at,n) else null
-                val cached = key?.let { PlaybackRangeCache.get(context,it,n) }
-                if(cached != null) { take(cached,cached.size); return@SwiftReader }
-                val saved = if(key != null) java.io.ByteArrayOutputStream(n) else null
-                val consume: (ByteArray,Int)->Boolean = { b,k -> saved?.write(b,0,k); take(b,k) }
-                if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
-                    if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
-                    return@SwiftReader
+                RangeFlights.use(key,1500) {
+                    val cached = key?.let { PlaybackRangeCache.get(context,it,n) }
+                    if(cached != null) { take(cached,cached.size); return@use }
+                    val saved = if(key != null) java.io.ByteArrayOutputStream(n) else null
+                    val consume: (ByteArray,Int)->Boolean = { b,k -> saved?.write(b,0,k); take(b,k) }
+                    if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
+                        if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
+                        return@use
+                    }
+                    val s = WebSource.factory().createDataSource()
+                    try {
+                        s.setRequestProperty("If-Range", expected.etag)
+                        s.setRequestProperty("Accept-Encoding", "identity")
+                        s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
+                        if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(s.responseCode,s.responseHeaders,at,n,expected)) throw RangeRejected()
+                        val b = ByteArray(32_768)
+                        while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; meter.pathBytes(k,false); if (!consume(b, k)) break }
+                        if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
+                    } finally { runCatching { s.close() } }
                 }
-                val s = WebSource.factory().createDataSource()
-                try {
-                    s.setRequestProperty("If-Range", expected.etag)
-                    s.setRequestProperty("Accept-Encoding", "identity")
-                    s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
-                    if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(s.responseCode,s.responseHeaders,at,n,expected)) throw RangeRejected()
-                    val b = ByteArray(32_768)
-                    while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; meter.pathBytes(k,false); if (!consume(b, k)) break }
-                    if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
-                } finally { runCatching { s.close() } }
             }
             total - dataSpec.position
         }

@@ -105,19 +105,29 @@ internal object OfflineVideo {
                     check()
                     val n=pieces.length(at)
                     if(pieces.read(at)==null) {
-                        if(app.noBackupFilesDir.usableSpace<n.toLong()+65536)throw IOException("Not enough space")
-                        val stream=source()
-                        val bytes=ByteArray(n)
-                        try {
-                            stream.open(request(original,at,n.toLong(),inspected.etag))
-                            if(stream.uri!=original || RangeIdentity.inspect(code(stream),stream.responseHeaders,at,n.toLong())!=inspected ||
-                                !NativeRangePolicy.valid(code(stream),stream.responseHeaders,at,n,inspected))throw RangeRejected()
-                            var got=0
-                            while(got<n){check();val k=stream.read(bytes,got,n-got);if(k<=0)throw IOException("Range ended early");got+=k}
-                            check()
-                            pieces.write(at,bytes)
-                        }catch(e:RangeRejected){pieces.discard();throw e}
-                        finally{runCatching{stream.close()}}
+                        val reusable = settings.rangeCache && !mode.strict && !Incognito.on
+                        val key = if(reusable) PlaybackRangeCache.key(address,inspected.etag,size,at,n) else null
+                        RangeFlights.use(key,-1,::check) {
+                            val cached=key?.let{PlaybackRangeCache.get(app,it,n)}
+                            if(cached!=null){
+                                check();pieces.write(at,cached)
+                            }else{
+                                if(app.noBackupFilesDir.usableSpace<n.toLong()+65536)throw IOException("Not enough space")
+                                val stream=source()
+                                val bytes=ByteArray(n)
+                                try {
+                                    stream.open(request(original,at,n.toLong(),inspected.etag))
+                                    if(stream.uri!=original || RangeIdentity.inspect(code(stream),stream.responseHeaders,at,n.toLong())!=inspected ||
+                                        !NativeRangePolicy.valid(code(stream),stream.responseHeaders,at,n,inspected))throw RangeRejected()
+                                    var got=0
+                                    while(got<n){check();val k=stream.read(bytes,got,n-got);if(k<=0)throw IOException("Range ended early");got+=k}
+                                    check()
+                                    pieces.write(at,bytes)
+                                    if(key!=null)PlaybackRangeCache.put(app,key,bytes)
+                                }catch(e:RangeRejected){pieces.discard();throw e}
+                                finally{runCatching{stream.close()}}
+                            }
+                        }
                     }
                     at+=n
                     val pc=(at*95/size).toInt()
