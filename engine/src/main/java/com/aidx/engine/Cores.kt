@@ -99,16 +99,16 @@ object Pace {
 class CostBook {
     private val models = HashMap<Int, Learner>()
     private fun fresh() = Learner(floatArrayOf(0.2f, 1.5f, 0.5f), 1f, 0.05f, 1e-4f)
-    private fun features(width: Int, height: Int, bytes: Float) = floatArrayOf(1f, width * height / 2_000_000f, bytes / 100_000f)
+    private fun features(width: Int, height: Int, bytes: Float) = floatArrayOf(1f, width.toFloat() * height / 2_000_000f, bytes / 100_000f)
 
     /** Processor time per picture, or null while this format is new. */
     @Synchronized fun expect(codec: Int, width: Int, height: Int, bytes: Float): Float? {
         val m = models[codec]?.takeIf { it.samples >= ENOUGH } ?: return null
-        if (width <= 0 || height <= 0) return null
+        if (width <= 0 || height <= 0 || !bytes.isFinite() || bytes < 0f) return null
         return (m.predict(features(width, height, bytes)) * SCALE).takeIf { it > 1f }
     }
     @Synchronized fun learn(codec: Int, width: Int, height: Int, bytes: Float, workMs: Float) {
-        if (width <= 0 || height <= 0 || workMs <= 0f) return
+        if (width <= 0 || height <= 0 || !workMs.isFinite() || workMs <= 0f || !bytes.isFinite() || bytes < 0f) return
         models.getOrPut(codec, ::fresh).learn(features(width, height, bytes), workMs / SCALE)
     }
     @Synchronized fun save(): String = models.entries.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value.save()}" }

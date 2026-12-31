@@ -65,14 +65,17 @@ class UpscaleGate(private val share: Float, private val jobs: NpuJobs = NpuJobs.
     fun step(nowMs: Long, width: Int, height: Int, frameMs: Float, wanted: Boolean, state: Int, ms: Float, tests: Int): Step {
         if (width != this.width || height != this.height) { this.width = width; this.height = height; stop(); told = false }
         this.frameMs = frameMs
-        if (!wanted || jobs.paused(width, height, frameMs, nowMs)) { stop(); return Step.NOTHING }
+        if (!wanted || width<=0 || height<=0 || !frameMs.isFinite() || frameMs<=0f ||
+            jobs.paused(width, height, frameMs, nowMs)) { stop(); return Step.NOTHING }
         if ((using || asked) && state == 3) { jobs.refuse(width, height); stop(); tell("NPU: does not take ${width}x$height"); return Step.NOTHING }
         if (using) {
+            if (!ms.isFinite() || ms<=0f) { rest(nowMs,false,"invalid timing"); return Step.NOTHING }
             if (ms > frameMs * share) { slow(nowMs, ms); return Step.NOTHING }
             if (nowMs - since > PROVEN_MS) jobs.good(width, height, frameMs)
             return Step.USE
         }
         if (asked && tests != seen) {
+            if (!ms.isFinite() || ms<=0f) { rest(nowMs,false,"invalid timing"); return Step.NOTHING }
             if (ms > frameMs * share) { slow(nowMs, ms); return Step.NOTHING }
             asked = false; using = true; since = nowMs; told = false
             tell("Brain: NPU upscales ${width}x$height to twice the size, %.0f ms".format(java.util.Locale.ROOT, ms))

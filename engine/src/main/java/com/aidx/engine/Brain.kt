@@ -29,38 +29,43 @@ data class Situation(val width: Int, val height: Int, val fps: Float, val heat: 
  * matrix and corrects both after every measurement, so it follows a phone whose behaviour drifts.
  */
 class Learner(start: FloatArray, spread: Float, private val noise: Float, private val drift: Float = 1e-5f) {
-    private val n = start.size
+    private val n = start.size.also { require(it in 1..LearnerMath.MAX && LearnerMath.valid(start,it)) }
     private val w = start.copyOf()
     private val p = FloatArray(n * n) { if (it % (n + 1) == 0) spread else 0f }
     var samples = 0; private set
 
-    fun predict(x: FloatArray): Float { var s = 0f; for (i in 0 until n) s += w[i] * x[i]; return s }
-
-    /** One standard deviation of doubt about [predict]. */
-    fun doubt(x: FloatArray): Float { val px = times(x); var s = 0f; for (i in 0 until n) s += x[i] * px[i]; return sqrt(s.coerceAtLeast(0f)) }
-
-    fun learn(x: FloatArray, y: Float) {
-        if (!y.isFinite() || x.any { !it.isFinite() }) return
-        val px = times(x)
-        var s = noise
-        for (i in 0 until n) s += x[i] * px[i]
-        val error = y - predict(x)
-        for (i in 0 until n) w[i] += px[i] / s * error
-        for (i in 0 until n) for (j in 0 until n) p[i * n + j] -= px[i] * px[j] / s
-        for (i in 0 until n) p[i * n + i] = (p[i * n + i] + drift).coerceIn(1e-6f, 10f)
-        samples++
+    fun predict(x: FloatArray): Float {
+        if (!LearnerMath.valid(x,n)) return w.first()
+        var s=0.0
+        for(i in 0 until n) s+=w[i].toDouble()*x[i]
+        return s.coerceIn(-1_000_000.0,1_000_000.0).toFloat()
     }
 
-    private fun times(x: FloatArray) = FloatArray(n) { i -> var s = 0f; for (j in 0 until n) s += p[i * n + j] * x[j]; s }
+    /** One standard deviation of doubt about [predict]. */
+    fun doubt(x: FloatArray): Float {
+        if (!LearnerMath.valid(x,n)) return 0f
+        var s=0.0
+        for(i in 0 until n) for(j in 0 until n) s+=x[i].toDouble()*p[i*n+j]*x[j]
+        return sqrt(s.coerceAtLeast(0.0)).toFloat()
+    }
+
+    fun learn(x: FloatArray, y: Float) {
+        val next = LearnerMath.update(w,p,x,y,noise,drift) ?: return
+        next.copyInto(w,0,0,n); next.copyInto(p,0,n,next.size)
+        if (samples < Int.MAX_VALUE) samples++
+    }
 
     fun save(): String = (listOf(samples.toString()) + w.map { it.toString() } + p.map { it.toString() }).joinToString(",")
 
     /** False, and unchanged, when [text] does not fit. */
     fun load(text: String): Boolean {
+        if (text.length > 4096) return false
         val f = text.split(',')
         val v = f.drop(1).map { it.toFloatOrNull() ?: return false }
         val count = f[0].toIntOrNull() ?: return false
-        if (v.size != n + n * n || v.any { !it.isFinite() } || (0 until n).any { v[n + it * n + it] < 0 }) return false
+        if (count < 0 || v.size != n + n*n ||
+            !LearnerMath.valid(v.take(n).toFloatArray(),n) ||
+            !LearnerMath.covariance(v.drop(n).toFloatArray(),n,psd=true)) return false
         for (i in 0 until n) w[i] = v[i]
         for (i in p.indices) p[i] = v[n + i]
         samples = count
@@ -75,6 +80,8 @@ class Learner(start: FloatArray, spread: Float, private val noise: Float, privat
  * two phones, or the same phone in summer and winter, end up with different choices. Nothing leaves the phone.
  */
 class Brain {
+    // Check actual native math parity once before the player's adaptive engine uses it.
+    init { LearnerNative.ensureReady() }
     data class Rules(
         val goal: Goal = Goal.BALANCED,
         val aidxPossible: Boolean = true,
@@ -100,7 +107,7 @@ class Brain {
         return floatArrayOf(always, perLoad, 0.04f, 0.35f, if (p.aidx) 0.05f else 0f)
     }
 
-    private fun features(s: Situation): FloatArray { val h = s.heat.coerceIn(0, 6) / 3f; return floatArrayOf(1f, s.load, h, s.brightness.coerceIn(0f, 1f), s.load * h) }
+    private fun features(s: Situation): FloatArray { val h = s.heat.coerceIn(0, 6) / 3f; return floatArrayOf(1f, s.load, h, s.brightness.takeIf(Float::isFinite)?.coerceIn(0f,1f) ?: 0.5f, s.load * h) }
 
     @Synchronized fun amps(plan: Plan, s: Situation): Float = power.getValue(plan).predict(features(s)).coerceAtLeast(0.02f)
     @Synchronized fun samples(plan: Plan): Int = power.getValue(plan).samples
@@ -140,7 +147,7 @@ class Brain {
     }
 
     private fun reason(p: Plan, s: Situation, rules: Rules): String {
-        val ma = "about %.0f mA".format(java.util.Locale.ROOT, amps(p, s) * 1000) + if (samples(p) == 0) " expected" else " measured"
+        val ma = "about %.0f mA".format(java.util.Locale.ROOT, amps(p, s) * 1000) + if (samples(p) == 0) " expected" else " learned estimate"
         val why = when {
             rules.needsColour && p.aidx -> "your colour settings need AIDX"
             s.heat >= 2 -> "the phone is warm"
@@ -156,6 +163,7 @@ class Brain {
 
     /** Ignores anything that does not fit, so a damaged file only means starting to learn again. */
     @Synchronized fun load(text: String) {
+        if (text.length > 65536) return
         val rows = text.split('\n')
         if (rows.first() != VERSION) return
         rows.drop(1).forEach { r ->
@@ -182,17 +190,26 @@ class PowerSampler(private val settleMs: Long = 6_000, private val lengthMs: Lon
     private var count = 0
     private var shown0 = 0L
     private var dropped0 = 0L
+    private var lastShown = 0L
+    private var lastDropped = 0L
+    private var lastMs = Long.MIN_VALUE
 
     /** [key] describes everything that must stay the same; any change starts over. Null means "not measurable now". */
     fun add(nowMs: Long, key: Any?, amps: Float?, shown: Long, dropped: Long): Sample? {
-        if (key == null || key != this.key || shown < shown0 || dropped < dropped0) { this.key = key; begin(nowMs, shown, dropped); return null }
+        val discontinuity = lastMs != Long.MIN_VALUE && (nowMs <= lastMs || nowMs-lastMs > 5000 ||
+            shown < lastShown || dropped < lastDropped)
+        lastShown=shown; lastDropped=dropped; lastMs=nowMs
+        if (key == null || key != this.key || discontinuity || shown < 0L || dropped < 0L ||
+            shown < shown0 || dropped < dropped0) { this.key = key; begin(nowMs, shown, dropped); return null }
         val age = nowMs - startMs
         if (age < settleMs) { shown0 = shown; dropped0 = dropped; return null }
-        if (amps != null && amps > 0f) { sum += amps; count++ }
+        if (amps != null && amps.isFinite() && amps in 0.02f..6f) { sum += amps; count++ }
         if (age < settleMs + lengthMs) return null
         val s = shown - shown0
         val d = dropped - dropped0
-        val r = Sample(if (count >= 5) sum / count else null, if (s + d > 0) d.toFloat() / (s + d) else 0f)
+        // Do not teach a quiet/stalled/paused session as a successful low-power plan.
+        val frames=s.toDouble()+d.toDouble()
+        val r = if (frames > 0.0) Sample(if (count >= 5) sum / count else null, (d/frames).toFloat()) else null
         begin(nowMs - settleMs, shown, dropped) // conditions are already steady
         return r
     }

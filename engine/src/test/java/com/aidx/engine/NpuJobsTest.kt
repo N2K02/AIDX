@@ -90,6 +90,17 @@ class NpuJobsTest {
         assertFalse(s.npuTook(9f, now + 50))
     }
 
+    @Test fun nonfiniteNpuTimingNeverEnablesEnhancement() {
+        val p=Phone(ms=Float.NaN)
+        p.play(10); assertEquals(0,p.used)
+        p.ms=10f; p.play(60); assertTrue(p.used>0)
+        p.ms=Float.POSITIVE_INFINITY; p.play(1); assertTrue(p.used<=1)
+        val s=StageScheduler(40f)
+        assertEquals(EnhanceStage.NPU,s.decide(0,EnhanceMode.AUTO,true,0,5))
+        s.npuTook(Float.NaN,1)
+        assertEquals(EnhanceStage.GPU,s.stage)
+    }
+
     @Test fun latePicturesEndUpscalingBeforeAnythingElse() {
         val g = ChipGuard(ChipWork.FULL).apply { enlarging = true }
         var t = 0L; var changes = 0

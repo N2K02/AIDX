@@ -84,9 +84,11 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             meter.fileBytes = total
             val near = checkNotNull(uri)
             val expected = checkNotNull(identity)
-            val mobile = if (AdaptiveWorkers.publicHost(near.host.orEmpty(), near.query != null) && near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it; it.start() } else null
+            val mobile = if (AdaptiveWorkers.publicHost(near.host.orEmpty(), near.query != null) && near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it } else null
             if(mobile==null&&settings.networkBoost)ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,
                 if(settings.askMobile)Reason.DISABLED else Reason.UNSUPPORTED)
+            val primary = PrimaryRouteMeter()
+            val routing = IntelligentRoutePolicy()
             val power = context.getSystemService(android.os.PowerManager::class.java)
             reader = SwiftReader(dataSpec.position, total, connections = mode.workers, piece = OfflinePieces.PIECE, meter = meter, aligned = true, adapt = { current ->
                 val powerSave=power.isPowerSaveMode
@@ -105,21 +107,32 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
                     if(key!=null)ArneDiagnostics.log.event(Event.CACHE_MISS,Purpose.PLAYBACK)
                     val saved = if(key != null) java.io.ByteArrayOutputStream(n) else null
                     val consume: (ByteArray,Int)->Boolean = { b,k -> saved?.write(b,0,k); take(b,k) }
-                    if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
+                    val route = mobile?.let { routing.choose(mode, meter.demandKbps, primary.sample()) }
+                    if (route?.changed == true) ArneDiagnostics.log.event(Event.ROUTE_CHOICE, Purpose.PLAYBACK,
+                        when(route.reason) {
+                            IntelligentRoutePolicy.Reason.PRIMARY_LIMITED -> Reason.PRIMARY_LIMITED
+                            IntelligentRoutePolicy.Reason.PRIMARY_ENOUGH -> Reason.PRIMARY_ENOUGH
+                            IntelligentRoutePolicy.Reason.TURBO -> Reason.MODE
+                            else -> Reason.NOT_READY
+                        }, if(route.mobile)1 else 0)
+                    if (mobile != null && route?.mobile == true && at > dataSpec.position) mobile.start()
+                    else mobile?.pauseIdle()
+                    if (mobile != null && route?.mobile == true && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
                         if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
                         return@use
                     }
                     val s = WebSource.factory().createDataSource()
                     val stats=ArneDiagnostics.log.begin(Route.DEFAULT,Purpose.PLAYBACK)
+                    primary.begin()
                     try {
                         s.setRequestProperty("If-Range", expected.etag)
                         s.setRequestProperty("Accept-Encoding", "identity")
                         s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
                         if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(s.responseCode,s.responseHeaders,at,n,expected)) throw RangeRejected()
                         val b = ByteArray(32_768)
-                        while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; stats.payload(k); meter.pathBytes(k,false); if (!consume(b, k)) break }
+                        while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; stats.payload(k); primary.read(k); meter.pathBytes(k,false); if (!consume(b, k)) break }
                         if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
-                    } finally { runCatching { s.close() };stats.close() }
+                    } finally { runCatching { s.close() }; primary.end(); stats.close() }
                 }
             }
             total - dataSpec.position

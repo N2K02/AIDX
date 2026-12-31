@@ -216,3 +216,25 @@ FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
   f.owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(f.owner, out);
   return ms;
 }
+
+
+// One small, checked batch per observed measurement, not per pixel or media byte.
+// The original decoder JNI export contract stays unchanged.
+extern "C" uint8_t aidx_learner_update(const float*, const float*, const float*, size_t,
+    float, float, float, float*);
+extern "C" JNIEXPORT jboolean JNICALL Java_com_aidx_engine_LearnerNative_stepNative(
+    JNIEnv* env, jobject, jfloatArray weights, jfloatArray covariance, jfloatArray features,
+    jfloat observed, jfloat noise, jfloat drift, jfloatArray output) {
+  if (!weights || !covariance || !features || !output) return JNI_FALSE;
+  const auto n = env->GetArrayLength(weights);
+  if (n < 1 || n > 8 || env->GetArrayLength(covariance) != n*n ||
+      env->GetArrayLength(features) != n || env->GetArrayLength(output) != n+n*n) return JNI_FALSE;
+  float w[8]{}, p[64]{}, x[8]{}, result[72]{};
+  env->GetFloatArrayRegion(weights, 0, n, w);
+  env->GetFloatArrayRegion(covariance, 0, n*n, p);
+  env->GetFloatArrayRegion(features, 0, n, x);
+  if (env->ExceptionCheck()) return JNI_FALSE;
+  if (!aidx_learner_update(w,p,x,static_cast<size_t>(n),observed,noise,drift,result)) return JNI_FALSE;
+  env->SetFloatArrayRegion(output, 0, n+n*n, result);
+  return env->ExceptionCheck() ? JNI_FALSE : JNI_TRUE;
+}

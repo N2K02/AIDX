@@ -527,6 +527,8 @@ def reliability():
     baseline["observed_start_to_playing_ms"] = round((time.monotonic() - began) * 1000)
     wait_for("video decoder used", pictures, 30)
     plays("synthetic video")
+    wait_for("actual Rust learner parity on the minified release",
+             lambda: "RUST_LEARNER_PARITY_OK" in shell("logcat -d -s AIDX-AI", check=False), 30)
     baseline["decoder_log"] = pictures()
     baseline["playing_pss_kib"] = measure_pss()
     screenshot("reliability-player")

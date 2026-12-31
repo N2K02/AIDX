@@ -53,9 +53,9 @@ val media3Version = providers.gradleProperty("media3Version").get()
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.54")
+    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
     implementation("dev.n2k02:theme:0.1.21")
-    implementation("dev.n2k02:networkcore:0.1.0-exp-2b1fbbb04362")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -84,6 +84,8 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         }
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
+            // Accept only this independently verified experiment, not arbitrary previews.
+            if (version == "0.1.0-exp-15094e780544") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -133,8 +135,8 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 // Resolve the original external AAR in isolation, not AGP's project-artifact variants.
-val networkCoreVersion = "0.1.0-exp-2b1fbbb04362"
-val networkCoreChecksum = "8d77adca54806878bdfe60224affb4992b5bffd5f324c6d4d9ece58f3f78946d"
+val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
 val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
@@ -143,7 +145,7 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
         val sha = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         check(sha == networkCoreChecksum) { "NetworkCore AAR does not match the verified experimental artifact" }
-        for (name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
                 .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
@@ -153,3 +155,24 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     }
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+// Exact experimental updater AAR provenance; stable versions retain the original floor.
+val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val version = configurations.getByName("implementation").dependencies
+            .single { it.group == "dev.n2k02" && it.name == "updater" }.version
+        if (version == "0.1.0-exp-15094e780544") {
+            val dep = dependencies.create("dev.n2k02:updater:$version@aar")
+            val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+            val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            check(digest == "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1") {
+                "Experimental updater AAR does not match the independently verified Maven artifact"
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyExperimentalUpdaterArtifact)
+}

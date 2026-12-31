@@ -12,12 +12,13 @@ class Experience {
     private class Record(var helped: Int = 0, var tried: Int = 0, var videos: Int = 0)
     private val book = HashMap<String, Record>()
 
-    @Synchronized fun newVideo() { book.values.forEach { it.videos++ } }
+    @Synchronized fun newVideo() { book.values.forEach { it.videos = (it.videos + 1).coerceAtMost(SECOND_CHANCE) } }
     @Synchronized fun worthTrying(what: String): Boolean {
         val r = book[what] ?: return true
         return (r.helped + 1f) / (r.tried + 2) >= 0.25f || r.videos >= SECOND_CHANCE
     }
     @Synchronized fun learn(what: String, helped: Boolean) {
+        if (what.isBlank() || what.length > 64 || (what !in book && book.size >= 64)) return
         val r = book.getOrPut(what, ::Record)
         if (r.tried >= 20) { r.tried /= 2; r.helped /= 2 } // recent lessons count more
         r.tried++; if (helped) r.helped++
@@ -29,9 +30,12 @@ class Experience {
     @Synchronized fun save(): String = book.entries.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value.helped},${it.value.tried},${it.value.videos}" }
     @Synchronized fun load(text: String) {
         book.clear()
-        text.split(';').forEach { row ->
+        if (text.length > 8192) return
+        text.split(';').take(64).forEach { row ->
             val n = row.substringAfter('=', "").split(',').map { it.toIntOrNull() ?: return@forEach }
-            if (n.size == 3 && n[0] in 0..n[1] && n[2] >= 0) book[row.substringBefore('=')] = Record(n[0], n[1], n[2])
+            val key = row.substringBefore('=')
+            if (key.isNotBlank() && key.length <= 64 && n.size == 3 && n[1] in 0..20 &&
+                n[0] in 0..n[1] && n[2]>=0) book[key] = Record(n[0], n[1], n[2].coerceAtMost(SECOND_CHANCE))
         }
     }
     private companion object { const val SECOND_CHANCE = 10 }
@@ -55,13 +59,26 @@ class BarWatch {
     private var waitMs = FIRST_WAIT_MS
     private var restUntil = Long.MIN_VALUE
     private var outside = 0
+    private var invalid = 0
     var crop: Crop? = null; private set
     /** The last crop ended because something appeared in the bars. */
     var broken = false; private set
 
     /** [bars] is left, top, right, bottom and 1 when known. Returns true when [crop] changed. */
     fun update(nowMs: Long, bars: FloatArray?, video: Float, screen: Float): Boolean {
-        if (bars == null || bars.size < 5 || bars[4] < 1f || video <= 0f || screen <= 0f) return false
+        if (bars == null || bars.size < 5 || !bars[4].isFinite() || bars[4] < 1f ||
+            (0..3).any { !bars[it].isFinite() || bars[it] !in 0f..0.48f } ||
+            !video.isFinite() || !screen.isFinite() || video <= 0f || screen <= 0f) {
+            // Never keep hiding picture behind an untrusted detector indefinitely.
+            // Two unknown samples restore the full frame, but are not a bad lesson.
+            if (crop != null && ++invalid >= 2) {
+                crop=null; broken=false; outside=0; invalid=0; seen.clear()
+                restUntil=nowMs+STEADY_MS; return true
+            }
+            if (crop==null) seen.clear()
+            return false
+        }
+        invalid=0
         // Equal on both sides, so the picture stays in the middle.
         val s = Sample(nowMs, minOf(bars[0], bars[2]), minOf(bars[1], bars[3]))
         val now = crop
@@ -74,7 +91,9 @@ class BarWatch {
             restUntil = nowMs + waitMs; waitMs = (waitMs * 4).coerceAtMost(LONGEST_WAIT_MS)
             return true
         }
+        if (seen.lastOrNull()?.let { nowMs <= it.atMs || nowMs - it.atMs > 5000 } == true) seen.clear()
         seen.addLast(s)
+        while (seen.size > 64) seen.removeFirst()
         while (seen.size > 1 && seen[1].atMs <= nowMs - STEADY_MS) seen.removeFirst()
         if (nowMs < restUntil || seen.size < 6 || nowMs - seen.first().atMs < STEADY_MS) return false
         val sides = seen.minOf { it.sides }
@@ -95,7 +114,7 @@ class BarWatch {
         return after / before
     }
 
-    fun reset() { seen.clear(); crop = null; waitMs = FIRST_WAIT_MS; restUntil = Long.MIN_VALUE; outside = 0 }
+    fun reset() { seen.clear(); crop = null; waitMs = FIRST_WAIT_MS; restUntil = Long.MIN_VALUE; outside = 0; invalid=0; broken=false }
 
     companion object {
         const val STEADY_MS = 8_000L
@@ -227,13 +246,27 @@ class Autopilot(private val experience: Experience = Experience()) {
 
     // ---- Sharpening and added detail pause before the phone gets hot or while pictures run late
     private fun rest(m: Moment): Boolean {
-        if (Part.EXTRAS in byHand) return false
+        // Severe Android thermal status overrides any learned preference/manual
+        // enhancement trial, even if the optional forecast is unavailable.
+        if (m.heat >= 4) {
+            if (!resting || trial!=null) {
+                trial=null; resting=true; why="the phone is very hot"; calmSince=null
+                note(m.nowMs,"Picture extras paused for severe heat",Outcome.DONE)
+            }
+            return true
+        }
+        if (Part.EXTRAS in byHand) { resting=false; why=""; return false }
         val late = lateness()
-        val room = m.headroom ?: 0f
+        val forecast = m.headroom?.takeIf { it.isFinite() && it >= 0f }?.coerceAtMost(2f)
+        val room = forecast ?: 0f
         trial?.let { t ->
             if (m.nowMs < t.judgeAtMs) return true
             trial = null
             // Heat: it is enough that the rise stopped. Late pictures: at least half of them must be gone.
+            if(t.key==HEAT && forecast==null) {
+                outcome(t.note,Outcome.DONE)
+                return resting
+            }
             val helped = if (t.key == HEAT) room < t.before + 0.01f else late <= t.before / 2
             experience.learn(t.key, helped)
             outcome(t.note, if (helped) Outcome.HELPED else Outcome.UNDONE)
@@ -263,8 +296,10 @@ class Autopilot(private val experience: Experience = Experience()) {
     }
 
     private fun count(m: Moment) {
-        counts.lastOrNull()?.let { if (m.shown < it.shown || m.dropped < it.dropped || m.nowMs - it.atMs > 5_000) counts.clear() }
+        counts.lastOrNull()?.let { if (m.shown < it.shown || m.dropped < it.dropped ||
+            m.nowMs <= it.atMs || m.nowMs - it.atMs > 5_000) counts.clear() }
         counts.addLast(Count(m.nowMs, m.shown, m.dropped))
+        while(counts.size > 64) counts.removeFirst()
         while (counts.size > 2 && counts[1].atMs <= m.nowMs - WINDOW_MS) counts.removeFirst()
     }
     /** Share of pictures dropped lately; 0 while too little is known. */

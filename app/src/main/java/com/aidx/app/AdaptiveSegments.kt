@@ -48,6 +48,7 @@ internal object AdaptiveSegmentCache {
 
 internal object SegmentWindowPolicy {
     const val MAX_BYTES=24L*1024*1024
+    fun backgroundDataAllowed(status:Int):Boolean = status==ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
     fun durationMs(mode:PlaybackNetworkMode):Long = when(mode){
         PlaybackNetworkMode.INTELLIGENT->12_000
         PlaybackNetworkMode.TURBO->20_000
@@ -94,7 +95,9 @@ internal class AdaptiveSegments(context:Context) {
             n==null||c==null||!c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||
                 c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)||
                 !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)||cm.isActiveNetworkMetered||cm.defaultProxy!=null||
-                cm.getLinkProperties(n)?.httpProxy!=null||cm.allNetworks.any{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true}->Reason.NETWORK_POLICY
+                cm.getLinkProperties(n)?.httpProxy!=null||
+                !SegmentWindowPolicy.backgroundDataAllowed(cm.restrictBackgroundStatus)||
+                cm.allNetworks.any{cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true}->Reason.NETWORK_POLICY
             else -> null
         }
         if(reason!=null)ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,reason)

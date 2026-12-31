@@ -69,6 +69,23 @@ class AutopilotTest {
         assertTrue("the next video starts fresh", a.run(100, 112) { moment(it, film) }.crop != null)
     }
 
+    @Test fun uncertainBarMeasurementsRestoreFullFrameWithoutBadLesson() {
+        val e=Experience(); val a=Autopilot(e)
+        assertTrue(a.run(0,10) { moment(it,film) }.crop != null)
+        assertTrue(a.step(moment(11,floatArrayOf(0f,Float.NaN,0f,0.128f,1f))).crop != null)
+        assertEquals(null,a.step(moment(12,floatArrayOf(0f,-1f,0f,0.128f,1f))).crop)
+        assertTrue(e.lessons().isEmpty())
+    }
+    @Test fun severeHeatAlwaysPausesExtrasAndUnknownForecastDoesNotPoisonLearning() {
+        val e=Experience(); val a=Autopilot(e)
+        a.byHand(Autopilot.Part.EXTRAS,0)
+        assertTrue(a.step(moment(1,headroom=Float.NaN).copy(heat=4)).rest)
+        assertFalse(a.step(moment(2,headroom=null).copy(heat=1)).rest)
+        val b=Autopilot()
+        b.step(moment(0,headroom=Float.NaN))
+        assertTrue(b.step(moment(1,headroom=.95f)).rest)
+    }
+
     // ---- Extras
     @Test fun extrasPauseBeforeThePhoneIsHotAndReturn() {
         val e = Experience(); val a = Autopilot(e)

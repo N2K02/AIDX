@@ -35,7 +35,8 @@ internal class PlaybackBoost(context:Context):Closeable {
         return c.hasTransport(transport)&&!c.hasTransport(Caps.TRANSPORT_VPN)&&
             c.hasCapability(Caps.NET_CAPABILITY_NOT_VPN)&&c.hasCapability(Caps.NET_CAPABILITY_VALIDATED)&&
             c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&cm.getLinkProperties(network)?.httpProxy==null&&
-            (transport!=Caps.TRANSPORT_CELLULAR||c.hasCapability(Caps.NET_CAPABILITY_NOT_ROAMING))
+            (transport!=Caps.TRANSPORT_CELLULAR||c.hasCapability(Caps.NET_CAPABILITY_NOT_ROAMING)) &&
+            (transport!=Caps.TRANSPORT_WIFI||c.hasCapability(Caps.NET_CAPABILITY_NOT_METERED))
     }
     private fun restriction():Reason?=try {
         when {
@@ -68,7 +69,7 @@ internal class PlaybackBoost(context:Context):Closeable {
     }
     private val callback=object:ConnectivityManager.NetworkCallback(){
         override fun onCapabilitiesChanged(n:Network,c:Caps){
-            if(!closed&&allowed()&&eligible(n,Caps.TRANSPORT_CELLULAR))synchronized(lock){if(!closed)cell=n}
+            if(!closed&&allowed()&&eligible(n,Caps.TRANSPORT_CELLULAR))synchronized(lock){if(!closed&&requested)cell=n}
             else revoke(n)
         }
         override fun onLost(n:Network){revoke(n)}
@@ -83,6 +84,17 @@ internal class PlaybackBoost(context:Context):Closeable {
                     .addCapability(Caps.NET_CAPABILITY_INTERNET).addCapability(Caps.NET_CAPABILITY_NOT_VPN).build(),callback,5000)
                 requested=true
             }catch(_:RuntimeException){}
+        }
+    }
+    /** Release the secondary request when Intelligent mode no longer needs it.
+     * A live piece is not interrupted merely for an efficiency decision. */
+    fun pauseIdle() {
+        synchronized(lock) {
+            if (closed || busy.get() || !requested) return
+            runCatching { cm.unregisterNetworkCallback(callback) }
+            requested = false
+            cell?.let(NetworkTransportPool::forget)
+            cell = null
         }
     }
     private fun reserve(n:Long):Boolean=synchronized(quotaLock){
