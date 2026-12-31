@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import urllib.request
 
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
 from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
+from playback_probe import current_sessions, check_continuity, link_field
 
 PACKAGE = "com.aidx.app"
 BIG = "https://iptv-org.github.io/iptv/index.m3u"
@@ -106,13 +108,21 @@ def session():
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
+def playback_states():
+    # Ask for the current session's actual transitions, not just the single last
+    # state. Android may report a resolved live-HLS buffer at exactly the old
+    # three-second snapshot. Genuine pauses, stops and long stalls still fail.
+    return current_sessions(shell("logcat -d -s MediaSessionService", check=False))
+
+
 def plays(what, timeout=40):
     time.sleep(1.5)  # so that the channel before it no longer counts
-    wait_for(f"{what} plays", lambda: session()[0] == 3, timeout)
+    first = wait_for(f"{what} plays", lambda: next((e for e in playback_states()[-1:] if e.state == 3), None), timeout)
     a = pictures()
     time.sleep(3)
-    if session()[0] != 3:
-        raise CheckFailed(f"{what} stopped again")
+    def continuous():
+        return check_continuity(first, playback_states())
+    wait_for(f"{what} continues playing", continuous, 5, every=0.25)
     print("       video decoder:", a)
 
 
@@ -140,15 +150,28 @@ def to_top():
 
 
 def open_link(url):
-    tap("Link")
-    for _ in range(3):
-        shell(f"input text '{url}'")
+    # Do not send keystrokes to whichever window happens to be in front. A
+    # freshly booted emulator can lose the first hit while an inset changes.
+    for attempt in range(3):
+        if not link_field(tree()):
+            tap("Link")
+        try:
+            field = wait_for("the Open link text field", lambda: link_field(tree()), 8, every=0.25)
+        except CheckFailed:
+            if "Link" not in texts() or attempt == 2:
+                raise
+            print("       Link tap did not open the dialog; retrying the visible Link button")
+            continue
+        shell(f"input tap {field[0]} {field[1]}")
+        wait_for("the link field has focus", lambda: link_field(tree(), focused_only=True), 12, every=0.25)
+        shell(f"input text {shlex.quote(url)}")
         time.sleep(1)
-        typed = [t for t in texts() if t.startswith("http") or url.endswith(t[-8:])]
-        if url in typed:
+        typed = link_field(tree())
+        if typed and typed[2] == url:
             return tap("Play")
-        print("       a busy emulator lost letters:", typed)
-        shell("input keycombination 113 29; input keyevent 67")  # select all, delete
+        print("       a busy emulator lost letters:", typed[2] if typed else "dialog closed")
+        if typed:
+            shell("input keycombination 113 29; input keyevent 67")  # select all, delete
     raise CheckFailed("the address could not be typed")
 
 
