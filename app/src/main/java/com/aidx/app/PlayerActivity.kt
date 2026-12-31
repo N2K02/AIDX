@@ -119,7 +119,7 @@ class PlayerActivity : ComponentActivity() {
     private var scenes: SceneFinder? = null
     private lateinit var online: OnlineSubtitles
     /** The video comes from the private folder: no trace in lists, no screenshots, closed when left. */
-    private var hidden = false
+    @Volatile private var hidden = false
     private var soundTold = false
     private var recallEnds: Runnable? = null
     private var textWasOff = false
@@ -143,7 +143,7 @@ class PlayerActivity : ComponentActivity() {
     private var ambient: Ambient? = null
     private var onNetworkAllowed: (() -> Unit)? = null
     /** Between onStart and onStop. The lifecycle state changes only after onStart, too late for start(). */
-    private var visible = false
+    @Volatile private var visible = false
     private val memory = TrackMemory()
     private val brain = Brain()
     private val mix = Mix()
@@ -470,7 +470,7 @@ class PlayerActivity : ComponentActivity() {
         decoder = ""
         val segments=AdaptiveSegments(this).also{segmentPrefetch=it}
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
-            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() },segments))
+            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() },segments) { visible && !hidden && !Incognito.on })
             .setLoadControl(PatientLoadControl(meter,this))
             .setSeekBackIncrementMs(ui.skipSeconds * 1000L).setSeekForwardIncrementMs(ui.skipSeconds * 1000L).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -864,8 +864,8 @@ class PlayerActivity : ComponentActivity() {
         pilot.reserved = if (speech?.active==true) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
-        val (normalBytes, mobileBytes) = meter.paths()
-        val networkFigures = if (normalBytes + mobileBytes == 0L) "" else "\nNetwork: ${meter.speed()} kbit/s, default ${normalBytes / 1_000_000} MB, boost mobile ${mobileBytes / 1_000_000} MB"
+        val (normalBytes, wifiBytes, mobileBytes) = meter.routeBytes()
+        val networkFigures = if (normalBytes + wifiBytes + mobileBytes == 0L) "" else "\nNetwork: ${meter.speed()} kbit/s, default ${normalBytes / 1_000_000} MB, bound Wi-Fi ${wifiBytes / 1_000_000} MB, boost mobile ${mobileBytes / 1_000_000} MB"
         ui.stats = (if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}") + networkFigures
         if (ticks % 40 == 0) ArneDiagnostics.log.flush()
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")

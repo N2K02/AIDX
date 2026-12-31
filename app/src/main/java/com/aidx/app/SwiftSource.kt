@@ -23,6 +23,10 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.io.IOException
 import dev.n2k02.networkcore.StreamingPlanner
+import dev.n2k02.networkcore.AdaptiveRoute
+import dev.n2k02.networkcore.AdaptiveReason
+import dev.n2k02.networkcore.AdaptiveOutcome
+import android.os.SystemClock
 
 internal object WebSource {
     /** Servers often send a player from http to https or back; Java follows such a hint only when told to. */
@@ -30,12 +34,12 @@ internal object WebSource {
 }
 
 /** Every channel gets the requests its server asks for, also for the pieces of its stream. */
-internal class ChannelSources(private val context: Context, private val meter: NetMeter?, private val segments: AdaptiveSegments? = null) : MediaSource.Factory {
+internal class ChannelSources(private val context: Context, private val meter: NetMeter?, private val segments: AdaptiveSegments? = null, private val foreground: ()->Boolean = {false}) : MediaSource.Factory {
     private val made = HashMap<Map<String, String>, DefaultMediaSourceFactory>()
     private var drm: DrmSessionManagerProvider? = null
     private var errors: LoadErrorHandlingPolicy? = null
     private fun factory(wishes: Map<String, String>) = made.getOrPut(wishes) {
-        DefaultMediaSourceFactory(RoutingDataSource.Factory(context, meter, wishes)).apply { drm?.let(::setDrmSessionManagerProvider); errors?.let(::setLoadErrorHandlingPolicy) }
+        DefaultMediaSourceFactory(RoutingDataSource.Factory(context, meter, wishes, foreground)).apply { drm?.let(::setDrmSessionManagerProvider); errors?.let(::setLoadErrorHandlingPolicy) }
     }
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val wishes=WebAddress.wishes(mediaItem.mediaId)
@@ -55,7 +59,9 @@ internal class ChannelSources(private val context: Context, private val meter: N
 }
 
 /** A web video loaded over several connections. Servers that cannot jump inside a file get one ordinary connection. */
-internal class SwiftSource(private val context: Context, private val meter: NetMeter) : BaseDataSource(true) {
+internal class SwiftSource(private val context: Context, private val meter: NetMeter, private val foreground: ()->Boolean = {false}) : BaseDataSource(true) {
+    private val lifetime=ProgressiveLifetime()
+    private val bound=java.util.Collections.synchronizedSet(mutableSetOf<StrictNetworkSource>())
     private var reader: SwiftReader? = null
     private var boost: PlaybackBoost? = null
     private var plain: DataSource? = null
@@ -64,15 +70,18 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
     private var plainStats:ArneTelemetry.Attempt?=null
 
     override fun open(dataSpec: DataSpec): Long {
+        val token=lifetime.begin()
+        fun alive()=lifetime.active(token)
         transferInitializing(dataSpec)
         val settings = AppSettings(context)
         val mode = settings.networkMode
-        val identity = if (mode == PlaybackNetworkMode.ECO || dataSpec.httpRequestHeaders.isNotEmpty() || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET) null else look(dataSpec)
+        val customized=dataSpec.httpRequestHeaders.isNotEmpty()||dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET||dataSpec.httpBody!=null
+        val identity = if (mode == PlaybackNetworkMode.ECO || customized) null else look(dataSpec)
         val total = identity?.total
         val length = if (total == null || total - dataSpec.position < SMALL) {
             val reason=when {
                 mode==PlaybackNetworkMode.ECO -> Reason.MODE
-                dataSpec.httpRequestHeaders.isNotEmpty() || dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET -> Reason.UNSUPPORTED
+                customized -> Reason.UNSUPPORTED
                 total==null -> Reason.RANGE_REJECTED
                 else -> Reason.INELIGIBLE
             }
@@ -84,11 +93,14 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             meter.fileBytes = total
             val near = checkNotNull(uri)
             val expected = checkNotNull(identity)
-            val mobile = if (AdaptiveWorkers.publicHost(near.host.orEmpty(), near.query != null) && near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it } else null
+            // Do not move redirected, private-address syntax, credentialed or query media to alternate routes.
+            // The platform owns DNS/TLS; publicHost is lexical, not connected-IP validation.
+            val mobile = if (SharedProgressiveRoutes.sourceEligible(near==dataSpec.uri,near.scheme,near.host,near.query!=null,near.userInfo!=null,near.fragment!=null,customized) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context) { alive() && foreground() }.also { boost = it } else null
             if(mobile==null&&settings.networkBoost)ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,
                 if(settings.askMobile)Reason.DISABLED else Reason.UNSUPPORTED)
-            val primary = PrimaryRouteMeter()
-            val routing = IntelligentRoutePolicy()
+            val routing = SharedProgressiveRoutes()
+            val nativeReady=routing.verifyDefaultNative()
+            ArneDiagnostics.log.event(Event.SELECTOR_SELF_CHECK,Purpose.PLAYBACK,if(nativeReady)Reason.NONE else Reason.UNSUPPORTED,if(nativeReady)1 else 0)
             val power = context.getSystemService(android.os.PowerManager::class.java)
             reader = SwiftReader(dataSpec.position, total, connections = mode.workers, piece = OfflinePieces.PIECE, meter = meter, aligned = true, adapt = { current ->
                 val powerSave=power.isPowerSaveMode
@@ -102,37 +114,67 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
                 val cacheable = settings.rangeCache && !Incognito.on && near.scheme.equals("https",true) && AdaptiveWorkers.publicHost(near.host.orEmpty(),near.query != null) && near.userInfo == null && n <= 2 * 1024 * 1024
                 val key = if(cacheable) PlaybackRangeCache.key(near.toString(),expected.etag,expected.total,at,n) else null
                 RangeFlights.use(key,1500) {
+                    if(!alive())throw IOException("Playback closed")
                     val cached = key?.let { PlaybackRangeCache.get(context,it,n) }
                     if(cached != null) { ArneDiagnostics.log.event(Event.CACHE_HIT,Purpose.PLAYBACK,value=cached.size.toLong()); take(cached,cached.size); return@use }
                     if(key!=null)ArneDiagnostics.log.event(Event.CACHE_MISS,Purpose.PLAYBACK)
                     val saved = if(key != null) java.io.ByteArrayOutputStream(n) else null
                     val consume: (ByteArray,Int)->Boolean = { b,k -> saved?.write(b,0,k); take(b,k) }
-                    val route = mobile?.let { routing.choose(mode, meter.demandKbps, primary.sample()) }
-                    if (route?.changed == true) ArneDiagnostics.log.event(Event.ROUTE_CHOICE, Purpose.PLAYBACK,
-                        when(route.reason) {
-                            IntelligentRoutePolicy.Reason.PRIMARY_LIMITED -> Reason.PRIMARY_LIMITED
-                            IntelligentRoutePolicy.Reason.PRIMARY_ENOUGH -> Reason.PRIMARY_ENOUGH
-                            IntelligentRoutePolicy.Reason.TURBO -> Reason.MODE
-                            else -> Reason.NOT_READY
-                        }, if(route.mobile)1 else 0)
-                    if (mobile != null && route?.mobile == true && at > dataSpec.position) mobile.start()
-                    else mobile?.pauseIdle()
-                    if (mobile != null && route?.mobile == true && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
+                    if(!alive())throw IOException("Playback closed")
+                    if(settings.networkMode.strict)throw IOException("Network policy changed; reopen media")
+                    val intelligent=nativeReady&&mode==PlaybackNetworkMode.INTELLIGENT&&settings.networkMode==mode
+                    val route=mobile?.let { if(intelligent) routing.choose(it.snapshot(meter.demandKbps),n,at>dataSpec.position) else null }
+                    val turbo=mode==PlaybackNetworkMode.TURBO&&settings.networkMode==mode&&at>dataSpec.position
+                    val useMobile=route?.tryMobile==true||turbo
+                    val reason=when(route?.reason) {
+                        AdaptiveReason.MEASURED_BENEFIT -> Reason.PRIMARY_LIMITED
+                        AdaptiveReason.WIFI_ADEQUATE -> Reason.PRIMARY_ENOUGH
+                        AdaptiveReason.QUOTA -> Reason.QUOTA
+                        AdaptiveReason.POLICY -> Reason.NETWORK_POLICY
+                        AdaptiveReason.TRANSPORT_FAILURES -> Reason.IO
+                        else -> Reason.NOT_READY
+                    }
+                    if(route!=null)ArneDiagnostics.log.event(Event.ROUTE_CHOICE,Purpose.PLAYBACK,reason,if(useMobile)1 else 0)
+                    if(useMobile)mobile?.start() else if(route?.keepSecondary!=true)mobile?.pauseIdle()
+                    val observer:((Long,Long,Long,AdaptiveOutcome)->Unit)?=if(route!=null) { bytes,elapsed,header,outcome ->
+                        routing.observe(mobile.snapshot(meter.demandKbps),route,AdaptiveRoute.MOBILE,bytes,elapsed,header,outcome)
+                    } else null
+                    if (mobile != null && useMobile && mobile.fetch(java.net.URL(near.toString()), at, n, expected,observer) { b,k -> meter.pathBytes(k,true); consume(b,k) }) {
                         if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
                         return@use
                     }
-                    val s = WebSource.factory().createDataSource()
-                    val stats=ArneDiagnostics.log.begin(Route.DEFAULT,Purpose.PLAYBACK)
-                    primary.begin()
+                    // Same already-needed range. When no explicit Wi-Fi remains eligible, the old
+                    // ordinary path owns routing. Trust/representation failures never downgrade.
+                    val wifi=mobile!=null && route?.route in setOf(AdaptiveRoute.WIFI,AdaptiveRoute.MOBILE) && mobile.wifiStillEligible(route?.generation)
+                    val boundSource=if(wifi) StrictNetworkSource(context,PlaybackNetworkMode.WIFI_ONLY,mapOf("If-Range" to expected.etag),Purpose.PLAYBACK,adaptiveExactRange=true) {
+                        alive()&&mobile?.wifiStillEligible(route?.generation)==true
+                    } else null
+                    val ordinary=if(boundSource==null)WebSource.factory().createDataSource() else null
+                    val s:DataSource=boundSource?:checkNotNull(ordinary)
+                    val stats=if(boundSource==null)ArneDiagnostics.log.begin(Route.DEFAULT,Purpose.PLAYBACK) else null
+                    val started=SystemClock.elapsedRealtime()
+                    var header=0L;var bytes=0L
+                    if(boundSource!=null)bound.add(boundSource)
                     try {
-                        s.setRequestProperty("If-Range", expected.etag)
-                        s.setRequestProperty("Accept-Encoding", "identity")
+                        ordinary?.setRequestProperty("If-Range", expected.etag)
+                        ordinary?.setRequestProperty("Accept-Encoding", "identity")
+                        if(!alive()||settings.networkMode.strict)throw IOException("Network policy changed; reopen media")
                         s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
-                        if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(s.responseCode,s.responseHeaders,at,n,expected)) throw RangeRejected()
+                        header=(SystemClock.elapsedRealtime()-started).coerceAtLeast(0)
+                        val code=boundSource?.responseCode?:checkNotNull(ordinary).responseCode
+                        if (s.uri != near || RangeIdentity.inspect(code, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(code,s.responseHeaders,at,n,expected)) throw RangeRejected()
                         val b = ByteArray(32_768)
-                        while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; stats.payload(k); primary.read(k); meter.pathBytes(k,false); if (!consume(b, k)) break }
+                        while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; stats?.payload(k); bytes+=k; meter.pathBytes(k,false,boundSource!=null); if (!consume(b, k)) break }
+                        if(boundSource!=null&&route!=null&&bytes==n.toLong()&&alive())routing.observe(mobile.snapshot(meter.demandKbps),route,AdaptiveRoute.WIFI,bytes,(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.COMPLETE)
                         if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
-                    } finally { runCatching { s.close() }; primary.end(); stats.close() }
+                    } catch(e:IOException) {
+                        // Security/range rejection must not be retried on an alternate route.
+                        if(boundSource!=null && generateSequence<Throwable>(e){it.cause}.take(8).any{it is javax.net.ssl.SSLException})throw RangeRejected()
+                        if(boundSource!=null&&route!=null&&alive()&&(e is java.net.SocketException||e is java.net.SocketTimeoutException))routing.observe(mobile.snapshot(meter.demandKbps),route,AdaptiveRoute.WIFI,bytes,(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.TRANSPORT_FAILURE)
+                        throw e
+                    } finally {
+                        runCatching { s.close() }; if(boundSource!=null)bound.remove(boundSource); stats?.close()
+                    }
                 }
             }
             total - dataSpec.position
@@ -166,6 +208,8 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
     override fun getUri(): Uri? = uri
     override fun getResponseHeaders(): Map<String, List<String>> = plain?.responseHeaders ?: emptyMap()
     override fun close() {
+        lifetime.end()
+        synchronized(bound){bound.toList()}.forEach { runCatching { it.close() } }
         boost?.close(); boost = null
         reader?.close(); reader = null
         try { plain?.close() } finally {

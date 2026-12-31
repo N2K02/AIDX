@@ -15,9 +15,11 @@ import java.net.URL
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
+import dev.n2k02.networkcore.AdaptiveOutcome
+import android.os.SystemClock
 
 /** Experimental platform bridge. Never binds the process or overrides VPN/proxy. */
-internal class PlaybackBoost(context:Context):Closeable {
+internal class PlaybackBoost(context:Context, private val foreground:()->Boolean = {false}):Closeable {
     private val app=context.applicationContext
     private val settings=AppSettings(app)
     private val cm=app.getSystemService(ConnectivityManager::class.java)
@@ -28,24 +30,26 @@ internal class PlaybackBoost(context:Context):Closeable {
     @Volatile private var closed=false
     @Volatile private var cell:Network?=null
     private var requested=false
+    private var releaseWhenIdle=false
     private var active:HttpsURLConnection?=null
     private fun eligible(n:Network?,transport:Int):Boolean {
         val network=n?:return false
         val c=cm.getNetworkCapabilities(network)?:return false
         return c.hasTransport(transport)&&!c.hasTransport(Caps.TRANSPORT_VPN)&&
             c.hasCapability(Caps.NET_CAPABILITY_NOT_VPN)&&c.hasCapability(Caps.NET_CAPABILITY_VALIDATED)&&
-            c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&cm.getLinkProperties(network)?.httpProxy==null&&
+            c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&(cm.getLinkProperties(network)?.let{it.httpProxy==null}==true)&&
             (transport!=Caps.TRANSPORT_CELLULAR||c.hasCapability(Caps.NET_CAPABILITY_NOT_ROAMING)) &&
             (transport!=Caps.TRANSPORT_WIFI||c.hasCapability(Caps.NET_CAPABILITY_NOT_METERED))
     }
     private fun restriction():Reason?=try {
         when {
             closed -> Reason.CANCELLED
+            !foreground() -> Reason.DISABLED
             Build.VERSION.SDK_INT<29 -> Reason.UNSUPPORTED
             !settings.networkBoost || settings.askMobile -> Reason.DISABLED
             Incognito.on -> Reason.PRIVATE
             !settings.networkMode.permitsBoost -> Reason.MODE
-            !eligible(cm.activeNetwork,Caps.TRANSPORT_WIFI)||cm.defaultProxy!=null||
+            !eligible(cm.activeNetwork,Caps.TRANSPORT_WIFI)||cm.isActiveNetworkMetered||cm.defaultProxy!=null||
                 cm.allNetworks.any{cm.getNetworkCapabilities(it)?.hasTransport(Caps.TRANSPORT_VPN)==true}||
                 cm.restrictBackgroundStatus!=ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> Reason.NETWORK_POLICY
             pm.isPowerSaveMode -> Reason.POWER_SAVE
@@ -57,6 +61,27 @@ internal class PlaybackBoost(context:Context):Closeable {
         val reason=restriction()
         if(reason!=null)ArneDiagnostics.log.event(Event.BLOCK,Purpose.PLAYBACK,reason)
         return reason==null
+    }
+    /** Only an already known uniquely eligible non-roaming cell can be warmed.
+     * Unknown cell/roaming status is fail-closed; the actual callback must revalidate. */
+    private fun knownCell():Network? = cm.allNetworks.filter { eligible(it,Caps.TRANSPORT_CELLULAR) }.singleOrNull()
+    fun snapshot(targetKbps:Long):SharedProgressiveRoutes.Snapshot = try {
+        val wifi=cm.activeNetwork
+        val ok=restriction()==null && settings.networkMode==PlaybackNetworkMode.INTELLIGENT && wifi!=null && eligible(wifi,Caps.TRANSPORT_WIFI)
+        val known=if(ok) knownCell() else null
+        SharedProgressiveRoutes.Snapshot(wifi?.networkHandle,ok,known!=null&&cell==known,known!=null,
+            foreground(),settings.networkBoost&&!settings.askMobile&&!Incognito.on,remaining(),targetKbps,known?.networkHandle)
+    } catch(_:RuntimeException) { SharedProgressiveRoutes.Snapshot(null,false,false,false,false,false,0,0) }
+    fun wifiStillEligible(generation:Long?):Boolean = try {
+        generation!=null&&restriction()==null&&settings.networkMode==PlaybackNetworkMode.INTELLIGENT&&cm.activeNetwork?.networkHandle==generation
+    } catch(_:RuntimeException) { false }
+    private fun remaining():Long=synchronized(quotaLock){
+        try {
+            val today=LocalDate.now().toString()
+            val day=prefs.getString("day",today)?:return@synchronized 0L
+            val month=prefs.getString("month",day.take(7))?:return@synchronized 0L
+            BoostQuota.remaining(BoostQuota.Record(day,month,prefs.getLong("daily",0),prefs.getLong("monthly",0)),today)
+        } catch(_:RuntimeException){0L}
     }
     private fun fallback(reason:Reason):Boolean {
         ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,reason)
@@ -77,8 +102,11 @@ internal class PlaybackBoost(context:Context):Closeable {
     }
     fun start(){
         if(!allowed())return
+        if(settings.networkMode==PlaybackNetworkMode.INTELLIGENT && runCatching { knownCell() }.getOrNull()==null)return
         synchronized(lock){
-            if(closed||requested)return
+            if(closed)return
+            releaseWhenIdle=false
+            if(requested)return
             try{
                 cm.requestNetwork(NetworkRequest.Builder().addTransportType(Caps.TRANSPORT_CELLULAR)
                     .addCapability(Caps.NET_CAPABILITY_INTERNET).addCapability(Caps.NET_CAPABILITY_NOT_VPN).build(),callback,5000)
@@ -90,7 +118,9 @@ internal class PlaybackBoost(context:Context):Closeable {
      * A live piece is not interrupted merely for an efficiency decision. */
     fun pauseIdle() {
         synchronized(lock) {
-            if (closed || busy.get() || !requested) return
+            if (closed || !requested) return
+            if(busy.get()) { releaseWhenIdle=true; return }
+            releaseWhenIdle=false
             runCatching { cm.unregisterNetworkCallback(callback) }
             requested = false
             cell?.let(NetworkTransportPool::forget)
@@ -110,15 +140,19 @@ internal class PlaybackBoost(context:Context):Closeable {
     }
     /** False means caller should use ordinary transport. Once bytes are delivered,
      *  failures propagate so SwiftReader retries from its actual consumed offset. */
-    fun fetch(url:URL,at:Long,n:Int,identity:RangeIdentity,take:(ByteArray,Int)->Boolean):Boolean{
+    fun fetch(url:URL,at:Long,n:Int,identity:RangeIdentity,observe:((Long,Long,Long,AdaptiveOutcome)->Unit)?=null,take:(ByteArray,Int)->Boolean):Boolean{
         restriction()?.let{return fallback(it)}
         if(!url.protocol.equals("https",true)||url.userInfo!=null)return fallback(Reason.UNSUPPORTED)
         if(!busy.compareAndSet(false,true))return fallback(Reason.BUSY)
         var delivered=0
+        var started=0L
+        var header=0L
+        var validatedNetwork:Network?=null
         var c:HttpsURLConnection?=null
         var stats:ArneTelemetry.Attempt?=null
         try{
             val network=cell?.takeIf{eligible(it,Caps.TRANSPORT_CELLULAR)}?:return fallback(Reason.UNAVAILABLE)
+            if(settings.networkMode==PlaybackNetworkMode.INTELLIGENT&&knownCell()!=network)return fallback(Reason.POLICY_CHANGED)
             if(!reserve(n.toLong()))return fallback(Reason.QUOTA)
             if(!allowed()||cell!=network)return fallback(Reason.POLICY_CHANGED)
             stats=ArneDiagnostics.log.begin(Route.MOBILE,Purpose.PLAYBACK)
@@ -131,9 +165,11 @@ internal class PlaybackBoost(context:Context):Closeable {
             connection.setRequestProperty("If-Range",identity.etag)
             connection.setRequestProperty("Accept-Encoding","identity")
             if(!allowed()||cell!=network)return fallback(Reason.POLICY_CHANGED)
+            started=SystemClock.elapsedRealtime();validatedNetwork=network
             val code=connection.responseCode
+            header=(SystemClock.elapsedRealtime()-started).coerceAtLeast(0)
             val headers=connection.headerFields.entries.filter{it.key!=null}.associate{it.key!! to it.value}
-            if(RangeIdentity.inspect(code,headers,at,n.toLong())!=identity || !NativeRangePolicy.valid(code,headers,at,n,identity))return fallback(Reason.RANGE_REJECTED)
+            if(RangeIdentity.inspect(code,headers,at,n.toLong())!=identity || !NativeRangePolicy.valid(code,headers,at,n,identity))throw RangeRejected()
             connection.inputStream.use{input->
                 val b=ByteArray(32768)
                 while(delivered<n){
@@ -143,11 +179,14 @@ internal class PlaybackBoost(context:Context):Closeable {
                     stats?.payload(k)
                     if(!allowed()||cell!=network)throw IOException("Mobile boost policy changed")
                     delivered+=k
-                    if(!take(b,k))return true
+                    if(!take(b,k))break
                 }
             }
+            if(delivered==n&&allowed()&&cell==network)observe?.invoke(delivered.toLong(),(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.COMPLETE)
             return true
         }catch(e:Exception){
+            if(e is RangeRejected || e is javax.net.ssl.SSLException || e.cause is javax.net.ssl.SSLException)throw RangeRejected()
+            if(started>0&&validatedNetwork!=null&&cell==validatedNetwork&&allowed() && (e is java.net.SocketException||e is java.net.SocketTimeoutException))observe?.invoke(delivered.toLong(),(SystemClock.elapsedRealtime()-started).coerceAtLeast(0),header,AdaptiveOutcome.TRANSPORT_FAILURE)
             if(delivered>0){
                 ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,Reason.RETRY)
                 throw IOException("Mobile range interrupted",e)
@@ -156,6 +195,7 @@ internal class PlaybackBoost(context:Context):Closeable {
         }finally{
             synchronized(lock){if(active===c)active=null}
             runCatching{c?.disconnect()};stats?.close();busy.set(false)
+            if(synchronized(lock){releaseWhenIdle}||restriction()!=null)pauseIdle()
         }
     }
     override fun close(){

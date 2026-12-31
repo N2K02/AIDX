@@ -56,6 +56,7 @@ jobs:
           python3 .github/scripts/test_reliability_contract.py
           python3 .github/scripts/test_performance_contract.py
           python3 .github/scripts/test_playback_probe.py
+          python3 .github/scripts/test_progressive_fixture.py
       # AIDX 1.0 is the signed, unchanged baseline from main 80cf97c39981a71e9a076a551d6f688321694bba.
       - name: Fetch the exact signed stable AIDX 1.0 reference
         if: matrix.part == 'performance'

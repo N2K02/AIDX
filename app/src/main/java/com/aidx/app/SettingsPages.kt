@@ -329,7 +329,7 @@ internal fun StreamingPage(settings: AppSettings) {
         mode = PlaybackNetworkMode.entries[it]; settings.networkMode = mode
     }
     Text("Wi-Fi only and Mobile only restrict HTTP(S) media requests to the selected network. No automatic fallback to another network. Reopen playback after changing mode.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-    Toggle("Wi-Fi + mobile boost", "Supported HTTPS videos in Intelligent or Turbo mode; extra reserved payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
+    Toggle("Wi-Fi + mobile boost", "Supported HTTPS ranged videos while the player is visible. Intelligent uses measured routes; Turbo can request more aggressively. Extra mobile payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, data/power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
     Toggle("Reusable video ranges", "Stores up to 128 MiB of validated public HTTPS video ranges. Disabled in incognito and strict transport modes.", cache) { cache = it; settings.rangeCache = it }
     Toggle("Parallel HLS/DASH prefetch (experimental)", "Prefetches clear, fixed-rendition on-demand streams over validated unmetered Wi-Fi; uses a separate 64 MiB cache. No live, DRM or private playback.", prefetch) { prefetch = it; settings.segmentPrefetch = it }
     val context = LocalContext.current

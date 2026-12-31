@@ -20,8 +20,8 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'implementation\("dev\.n2k02:updater:([^"]+)"\)', build)
         self.assertEqual(1, len(versions))
-        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-15094e780544'))
-        if versions[0] == '0.1.0-exp-15094e780544':
+        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-a75ac468a5bf'))
+        if versions[0] == '0.1.0-exp-a75ac468a5bf':
             self.assertIn('f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1', build)
             self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
         self.assertIn('listOf(0, 1, 54)', build)

@@ -19,7 +19,7 @@ import java.net.URL
 /** Fail-closed HTTP(S) source. Android owns network-scoped connections and TLS trust. */
 internal class StrictNetworkSource(context: Context, private val mode: PlaybackNetworkMode,
     private val wishes: Map<String,String>, private val purpose: Purpose=Purpose.PLAYBACK,
-    private val prefetchAllowed: (() -> Boolean)? = null) : BaseDataSource(true) {
+    private val adaptiveExactRange:Boolean=false, private val prefetchAllowed: (() -> Boolean)? = null) : BaseDataSource(true) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val settings = AppSettings(context)
     private var network: Network? = null
@@ -78,6 +78,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
                 val code = c.responseCode
                 responseCode = code
                 check()
+                if(adaptiveExactRange&&code!=206)throw RangeRejected()
                 if (code in listOf(301,302,303,307,308)) {
                     val next = URL(url,c.getHeaderField("Location") ?: throw IOException("Missing redirect"))
                     if (hop == 5 || next.host != url.host || next.port != url.port || next.protocol != url.protocol)
@@ -85,15 +86,15 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
                     c.disconnect(); connection = null; stats?.close();stats=null; url = next
                 } else {
                     if (code !in listOf(200,206) || (spec.position > 0 && code != 206)) throw IOException("HTTP range refused: $code")
-                    if (c.contentEncoding?.equals("identity",true) == false) throw IOException("Encoded range refused")
+                    if (c.contentEncoding?.equals("identity",true) == false) throw if(adaptiveExactRange)RangeRejected() else IOException("Encoded range refused")
                     val length = c.getHeaderField("Content-Length")?.toLongOrNull() ?: C.LENGTH_UNSET.toLong()
                     if (code == 206) {
                         val m = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+|\\*)").matchEntire(c.getHeaderField("Content-Range").orEmpty())
-                            ?: throw IOException("Invalid Content-Range")
-                        val first = m.groupValues[1].toLongOrNull() ?: throw IOException("Invalid start")
-                        val last = m.groupValues[2].toLongOrNull() ?: throw IOException("Invalid end")
+                            ?: throw if(adaptiveExactRange)RangeRejected() else IOException("Invalid Content-Range")
+                        val first = m.groupValues[1].toLongOrNull() ?: throw if(adaptiveExactRange)RangeRejected() else IOException("Invalid start")
+                        val last = m.groupValues[2].toLongOrNull() ?: throw if(adaptiveExactRange)RangeRejected() else IOException("Invalid end")
                         if (first != spec.position || last < first || last == Long.MAX_VALUE ||
-                            (length >= 0 && length != last-first+1)) throw IOException("Wrong range")
+                            (length >= 0 && length != last-first+1)) throw if(adaptiveExactRange)RangeRejected() else IOException("Wrong range")
                         val count = last-first+1
                         remaining = if(spec.length == C.LENGTH_UNSET.toLong()) count else minOf(spec.length,count)
                     } else {

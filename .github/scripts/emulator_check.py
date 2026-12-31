@@ -20,6 +20,7 @@ import urllib.request
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
 from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
 from playback_probe import current_sessions, check_continuity, link_field, named_toggle
+from progressive_fixture import make_video, reply as progressive_reply
 
 PACKAGE = "com.aidx.app"
 BIG = "https://iptv-org.github.io/iptv/index.m3u"
@@ -52,6 +53,7 @@ http://10.0.2.2:9/dead.m3u8
 class Internet(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     asked = []
+    progressive_ranges = []
 
     def log_message(self, *args):
         pass
@@ -65,6 +67,11 @@ class Internet(http.server.BaseHTTPRequestHandler):
         elif path == "/slow.m3u8":
             time.sleep(12)  # a busy emulator takes long to show anything
             status, body = 200, LIST.encode()
+        elif path == "/progressive.mp4":
+            status, body, extra, interval = progressive_reply(os.path.join(FOLDER,"progressive.mp4"),self.headers.get("Range"))
+            kind="video/mp4"
+            if interval is not None:
+                Internet.progressive_ranges.append(interval)
         elif path == "/a.png":
             status, kind = 200, "image/png"
             with open(os.path.join(FOLDER, "a.png"), "rb") as f:
@@ -88,6 +95,8 @@ class Internet(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
+        for name,value in extra.items():
+            self.send_header(name,value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -567,8 +576,40 @@ def reliability():
         raise CheckFailed("Quit left playback alive after a deliberate reopen")
 
 
+def progressive_rust_route():
+    """Real minified app UI and ordinary progressive HTTP range path, native ARNE self-check."""
+    tap("Settings", last=True)
+    for _ in range(5):
+        if any("Streaming & downloads" in label for label in texts()):
+            break
+        shell("input swipe 540 1750 540 650 300")
+        time.sleep(0.8)
+    tap("Streaming & downloads", exact=False)
+    see("Playback network")
+    see("Wi-Fi + mobile boost")
+    see("while the player is visible")
+    screenshot("shared-route-policy")
+    back()
+    tap("Home", last=True)
+    make_video(os.path.join(FOLDER,"progressive.mp4"))
+    before=len(Internet.progressive_ranges)
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/progressive.mp4 -n {PACKAGE}/.PlayerActivity")
+    wait_for("actual progressive data requests beyond probe", lambda: any(b-a+1>=32768 for a,b in Internet.progressive_ranges[before:]), 30)
+    wait_for("native shared adaptive selector safe-default decision in R8 app",
+             lambda: "event=SELECTOR_SELF_CHECK purpose=PLAYBACK reason=NONE value=1" in shell("logcat -d -s AIDX-ARNE",check=False),30)
+    plays("synthetic progressive video")
+    # Loopback HTTP must stay ordinary DEFAULT; it is not proof of real Wi-Fi/cellular traffic.
+    log=shell("logcat -d -s AIDX-ARNE",check=False)
+    if "event=sample route=DEFAULT purpose=PLAYBACK" not in log:
+        raise CheckFailed("ordinary progressive route not reported")
+    if re.search(r"route=(?:WIFI|MOBILE) purpose=PLAYBACK",log):
+        raise CheckFailed("synthetic local HTTP unexpectedly entered alternate route")
+    screenshot("shared-route-progressive")
+    back()
+
+
 PARTS = {
-    "reliability": [start, shared_updates_page, reliability],
+    "reliability": [start, shared_updates_page, reliability, progressive_rust_route],
     "player": [start, loading_and_errors, channels, pause_for_long],
     "choices": [start, loading_and_errors, rotation_lock, choices_stay, from_other_apps, from_a_file, leave_while_it_loads],
     "public": [start, public_list, search_and_groups, same_link_again, big_list],

@@ -127,9 +127,9 @@ internal class SmbDataSource(context: Context) : BaseDataSource(true) {
 }
 
 /** Sends smb addresses to [SmbDataSource], web files to [SwiftSource] when a [meter] is given, and everything else to Media3's standard source. */
-internal class RoutingDataSource(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap()) : DataSource {
+internal class RoutingDataSource(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap(), private val foreground: ()->Boolean = {false}) : DataSource {
     /** No [meter] for adaptive streams: they come in small pieces and measure the network themselves. */
-    class Factory(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap()) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext, meter, wishes) }
+    class Factory(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap(), private val foreground: ()->Boolean = {false}) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext, meter, wishes, foreground) }
 
     private val listeners = ArrayList<TransferListener>()
     private var active: DataSource? = null
@@ -144,7 +144,7 @@ internal class RoutingDataSource(private val context: Context, private val meter
         val web = dataSpec.uri.scheme?.lowercase() in listOf("http", "https")
         val source: DataSource = if (web && mode.strict) StrictNetworkSource(context, mode, own)
             else if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context)
-            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(context, meter)
+            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(context, meter, foreground)
             else DefaultDataSource.Factory(context, WebSource.factory(own)).createDataSource()
         listeners.forEach(source::addTransferListener)
         active = source

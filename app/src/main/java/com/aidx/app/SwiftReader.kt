@@ -18,15 +18,17 @@ internal class NetMeter(private val clock: () -> Long = { System.nanoTime() / 1_
     @Volatile var demandKbps = 0L
     private var mobileBytes = 0L
     private var defaultBytes = 0L
-    @Synchronized fun pathBytes(n:Int,mobile:Boolean) { if(n>0) { if(mobile) mobileBytes+=n else defaultBytes+=n } }
+    private var wifiBytes = 0L
+    @Synchronized fun pathBytes(n:Int,mobile:Boolean,wifi:Boolean=false) { if(n>0) { if(mobile) mobileBytes+=n else if(wifi)wifiBytes+=n else defaultBytes+=n } }
     @Synchronized fun paths():Pair<Long,Long> = defaultBytes to mobileBytes
+    @Synchronized fun routeBytes():Triple<Long,Long,Long> = Triple(defaultBytes,wifiBytes,mobileBytes)
 
     @Synchronized fun begin() { if (active++ == 0) since = clock() }
     @Synchronized fun end() { settle(); active = (active - 1).coerceAtLeast(0) }
     @Synchronized fun got(n: Int) { bytes += n; settle() }
     /** Kilobits a second; 0 while too little was loaded to tell. */
     @Synchronized fun speed(): Long { settle(); return if (busyMs < 400 || bytes < 400_000) 0 else bytes * 8 / busyMs }
-    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; demandKbps = 0; mobileBytes = 0; defaultBytes = 0; since = clock() }
+    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; demandKbps = 0; mobileBytes = 0; defaultBytes = 0; wifiBytes = 0; since = clock() }
 
     private fun settle() {
         val now = clock()

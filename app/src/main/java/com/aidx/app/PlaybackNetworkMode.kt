@@ -11,6 +11,13 @@ internal object BoostQuota {
     const val DAILY = 1_000_000_000L
     const val MONTHLY = 5_000_000_000L
     data class Record(val day:String,val month:String,val daily:Long,val monthly:Long)
+    fun remaining(old:Record,today:String):Long {
+        if(old.daily<0||old.monthly<0||today<old.day||old.month!=old.day.take(7))return 0
+        val d=if(today==old.day)old.daily else 0
+        val m=if(today.take(7)==old.month)old.monthly else 0
+        if(d>DAILY||m>MONTHLY)return 0
+        return minOf(DAILY-d,MONTHLY-m)
+    }
     fun reserve(old:Record,today:String,n:Long):Record? {
         if(n<=0||old.daily<0||old.monthly<0||today<old.day||old.month!=old.day.take(7))return null
         val month=today.take(7)
