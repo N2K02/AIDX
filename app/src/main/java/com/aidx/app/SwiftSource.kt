@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.io.IOException
+import dev.n2k02.networkcore.StreamingPlanner
 
 internal object WebSource {
     /** Servers often send a player from http to https or back; Java follows such a hint only when told to. */
@@ -65,7 +66,7 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             val power = context.getSystemService(android.os.PowerManager::class.java)
             reader = SwiftReader(dataSpec.position, total, connections = mode.workers, meter = meter, adapt = { current ->
                 val limited = power.isPowerSaveMode || (android.os.Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
-                if (mode == PlaybackNetworkMode.TURBO && !limited) mode.workers else AdaptiveWorkers.next(current, mode.workers, meter.speed(), meter.demandKbps, limited)
+                if (mode == PlaybackNetworkMode.TURBO && !limited) mode.workers else if (meter.demandKbps <= 0 || meter.speed() <= 0) AdaptiveWorkers.next(current, mode.workers, meter.speed(), meter.demandKbps, limited) else StreamingPlanner.workers(current, mode.workers, meter.speed(), meter.demandKbps, limited)
             }) { at, n, take ->
                 val cacheable = settings.rangeCache && !Incognito.on && near.scheme.equals("https",true) && AdaptiveWorkers.publicHost(near.host.orEmpty(),near.query != null) && near.userInfo == null && n <= 2 * 1024 * 1024
                 val key = if(cacheable) PlaybackRangeCache.key(near.toString(),expected.etag,expected.total,at,n) else null
@@ -82,7 +83,7 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
                     s.setRequestProperty("If-Range", expected.etag)
                     s.setRequestProperty("Accept-Encoding", "identity")
                     s.open(dataSpec.buildUpon().setUri(near).setPosition(at).setLength(n.toLong()).build())
-                    if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected) throw RangeRejected()
+                    if (s.uri != near || RangeIdentity.inspect(s.responseCode, s.responseHeaders, at, n.toLong()) != expected || !NativeRangePolicy.valid(s.responseCode,s.responseHeaders,at,n,expected)) throw RangeRejected()
                     val b = ByteArray(32_768)
                     while (true) { val k = s.read(b, 0, b.size); if (k == C.RESULT_END_OF_INPUT) break; meter.pathBytes(k,false); if (!consume(b, k)) break }
                     if(key != null && saved != null && saved.size() == n) PlaybackRangeCache.put(context,key,saved.toByteArray())
@@ -102,7 +103,7 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
             s.setRequestProperty("Accept-Encoding", "identity")
             s.open(spec.buildUpon().setPosition(0).setLength(2).build())
             uri = s.uri
-            RangeIdentity.inspect(s.responseCode, s.responseHeaders, 0, 2)
+            RangeIdentity.inspect(s.responseCode, s.responseHeaders, 0, 2)?.takeIf { NativeRangePolicy.valid(s.responseCode,s.responseHeaders,0,2,it) }
         } catch (e: IOException) { null } finally { runCatching { s.close() } }
     }
 
@@ -132,7 +133,20 @@ internal class SwiftSource(private val context: Context, private val meter: NetM
 }
 
 /** Waits once and long enough when the connection is slower than the video. */
-internal class PatientLoadControl(private val meter: NetMeter) : DefaultLoadControl() {
+internal class PatientLoadControl(private val meter: NetMeter, private val context: Context? = null) : DefaultLoadControl() {
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        if (!super.shouldContinueLoading(parameters)) return false
+        val app = context ?: return true
+        if (parameters.timeline.isEmpty) return true
+        val period = parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, Timeline.Period())
+        val window = parameters.timeline.getWindow(period.windowIndex, Timeline.Window())
+        val config = window.mediaItem.localConfiguration ?: return true
+        val type = androidx.media3.common.util.Util.inferContentType(config.uri)
+        if (window.isLive() || config.drmConfiguration != null || type !in listOf(C.CONTENT_TYPE_HLS,C.CONTENT_TYPE_DASH)) return true
+        val pm = app.getSystemService(android.os.PowerManager::class.java)
+        val constrained = pm.isPowerSaveMode || (android.os.Build.VERSION.SDK_INT >= 29 && pm.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
+        return parameters.bufferedDurationUs < AdaptivePrefetch.limitMs(AppSettings(app).networkMode,constrained) * 1000
+    }
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         if (!super.shouldStartPlayback(parameters)) return false
         val bytes = meter.fileBytes

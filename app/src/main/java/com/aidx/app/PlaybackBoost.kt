@@ -44,6 +44,7 @@ internal class PlaybackBoost(context:Context):Closeable {
             !pm.isPowerSaveMode&&pm.currentThermalStatus<PowerManager.THERMAL_STATUS_MODERATE
     }catch(_:RuntimeException){false}
     private fun revoke(n:Network){
+        NetworkTransportPool.forget(n)
         val c=synchronized(lock){if(cell!=n)return;cell=null;active}
         runCatching{c?.disconnect()}
     }
@@ -87,7 +88,7 @@ internal class PlaybackBoost(context:Context):Closeable {
             val network=cell?.takeIf{eligible(it,Caps.TRANSPORT_CELLULAR)}?:return false
             if(!reserve(n.toLong()))return false
             if(!allowed()||cell!=network)return false
-            val connection=network.openConnection(url) as? HttpsURLConnection?:return false
+            val connection=NetworkTransportPool.shared(network).openConnection(url) as? HttpsURLConnection?:return false
             c=connection
             synchronized(lock){if(closed||cell!=network)return false;active=connection}
             connection.instanceFollowRedirects=false
@@ -98,7 +99,7 @@ internal class PlaybackBoost(context:Context):Closeable {
             if(!allowed()||cell!=network)return false
             val code=connection.responseCode
             val headers=connection.headerFields.entries.filter{it.key!=null}.associate{it.key!! to it.value}
-            if(RangeIdentity.inspect(code,headers,at,n.toLong())!=identity)return false
+            if(RangeIdentity.inspect(code,headers,at,n.toLong())!=identity || !NativeRangePolicy.valid(code,headers,at,n,identity))return false
             connection.inputStream.use{input->
                 val b=ByteArray(32768)
                 while(delivered<n){

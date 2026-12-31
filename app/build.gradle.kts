@@ -53,6 +53,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("dev.n2k02:updater:0.1.54")
     implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-2b1fbbb04362")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -128,3 +129,21 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
     dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
+
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        for (name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
+            val artifact = configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.single {
+                it.moduleVersion.id.group == "dev.n2k02" && it.name == "networkcore"
+            }
+            check(artifact.moduleVersion.id.version == "0.1.0-exp-2b1fbbb04362")
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            check(sha == "8d77adca54806878bdfe60224affb4992b5bffd5f324c6d4d9ece58f3f78946d") {
+                "NetworkCore AAR does not match the verified experimental artifact"
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }

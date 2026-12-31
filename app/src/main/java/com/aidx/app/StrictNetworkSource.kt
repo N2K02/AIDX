@@ -53,7 +53,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
             repeat(6) { hop ->
                 check()
                 if (url.protocol !in listOf("https","http") || url.userInfo != null) throw IOException("Unsupported media address")
-                val c = network!!.openConnection(url) as? HttpURLConnection ?: throw IOException("Not HTTP")
+                val c = NetworkTransportPool.shared(network!!).openConnection(url) as? HttpURLConnection ?: throw IOException("Not HTTP")
                 connection = c
                 c.instanceFollowRedirects = false
                 c.connectTimeout = 10_000; c.readTimeout = 10_000; c.useCaches = false

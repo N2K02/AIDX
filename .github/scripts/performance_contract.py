@@ -74,8 +74,16 @@ def compare_apks(stable, candidate):
                     "assets/Rust-COPYRIGHT.txt"}
         if not required.issubset(archive.namelist()):
             raise AssertionError("candidate is missing Rust binary license notices")
-    if set(a["libraries"]) != set(b["libraries"]):
-        raise AssertionError("native feature or ABI set differs; Rust must stay statically linked")
+    # A new owner-requested shared network feature has its own pinned JNI AAR.
+    # All existing decoder/codec libraries must remain exactly the same set.
+    network_libs = {f"lib/{abi}/libn2k02_network_jni.so" for abi in ("arm64-v8a", "x86_64")}
+    extra = set(b["libraries"]) - set(a["libraries"])
+    if set(a["libraries"]) - set(b["libraries"]) or extra not in (set(), network_libs):
+        raise AssertionError("native feature or ABI set differs; only the verified NetworkCore pair may be added")
+    network_raw = sum(b["libraries"][name]["uncompressed"] for name in extra)
+    network_zip = sum(b["libraries"][name]["compressed"] for name in extra)
+    if network_raw > 2 * 1024 * 1024 or network_zip > 1024 * 1024:
+        raise AssertionError("new NetworkCore native payload exceeds its separate size budget")
     if any(e["load_min_alignment"] < 16384 for e in b["libraries"].values()):
         raise AssertionError("candidate contains a native library without 16 KiB ELF alignment")
     deltas = {key: b[key] - a[key] for key in (
@@ -85,9 +93,12 @@ def compare_apks(stable, candidate):
         for name in a["libraries"] if name.endswith("/libaidx.so")}
     # Retain every ABI/codec and reject meaningful APK bloat. Small alignment,
     # version and signature overhead can change independently of native code.
-    if deltas["native_uncompressed_bytes"] > 64 * 1024:
+    deltas["new_networkcore_uncompressed_bytes"] = network_raw
+    deltas["new_networkcore_compressed_bytes"] = network_zip
+    if deltas["native_uncompressed_bytes"] - network_raw > 64 * 1024:
         raise AssertionError(f"native payload grew by {deltas['native_uncompressed_bytes']} bytes")
-    if deltas["apk_bytes"] > max(64 * 1024, a["apk_bytes"] // 100):
+    # Preserve the existing APK growth allowance excluding the separately bounded feature.
+    if deltas["apk_bytes"] - network_zip > max(64 * 1024, a["apk_bytes"] // 100) + (64 * 1024 if extra else 0):
         raise AssertionError(f"APK grew by {deltas['apk_bytes']} bytes")
     return {"stable": a, "candidate": b, "delta_bytes_candidate_minus_stable": deltas}
 

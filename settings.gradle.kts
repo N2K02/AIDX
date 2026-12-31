@@ -14,7 +14,7 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         if (!packagesToken.isNullOrBlank()) {
-            listOf("n2k02theme" to "theme", "n2k02updater" to "updater").forEach { (repo, artifact) ->
+            listOf("n2k02theme" to "theme", "n2k02updater" to "updater", "n2k02NetworkCore" to "networkcore").forEach { (repo, artifact) ->
                 maven {
                     name = "N2K02_$artifact"
                     url = uri("https://maven.pkg.github.com/N2K02/$repo")

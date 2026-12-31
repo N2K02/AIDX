@@ -469,7 +469,7 @@ class PlayerActivity : ComponentActivity() {
         decoder = ""
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
             .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() }))
-            .setLoadControl(PatientLoadControl(meter))
+            .setLoadControl(PatientLoadControl(meter,this))
             .setSeekBackIncrementMs(ui.skipSeconds * 1000L).setSeekForwardIncrementMs(ui.skipSeconds * 1000L).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         p.setHandleAudioBecomingNoisy(true)

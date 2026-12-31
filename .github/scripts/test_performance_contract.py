@@ -19,11 +19,14 @@ def elf(align, machine=183):
     return data
 
 
-def apk(path, alignment=16384, extra=False, wrong_machine=False, licenses=True):
+def apk(path, alignment=16384, extra=False, wrong_machine=False, licenses=True, network=False):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as f:
         for abi in ("arm64-v8a", "x86_64"):
             machine = 183 if abi == "arm64-v8a" or wrong_machine else 62
             f.writestr(f"lib/{abi}/libaidx.so", elf(alignment, machine))
+        if network:
+            for abi in ("arm64-v8a", "x86_64"):
+                f.writestr(f"lib/{abi}/libn2k02_network_jni.so", elf(alignment, 183 if abi == "arm64-v8a" else 62))
         if extra:
             f.writestr("lib/x86_64/librust.so", elf(16384, 62))
         if licenses:
@@ -39,6 +42,8 @@ class PerformanceTest(unittest.TestCase):
             apk(trial)
             self.assertEqual(240, apk_metrics(base)["native_uncompressed_bytes"])
             self.assertEqual(0, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["apk_bytes"])
+            apk(trial, network=True)
+            self.assertEqual(240, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["new_networkcore_uncompressed_bytes"])
             apk(trial, alignment=4096)
             with self.assertRaisesRegex(AssertionError, "16 KiB"):
                 compare_apks(base, trial)
