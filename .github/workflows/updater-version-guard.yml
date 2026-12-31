@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   updater-version:
-    name: Require n2k02updater 0.1.19+
+    name: Require n2k02updater 0.1.54+
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -38,7 +38,7 @@ jobs:
           for version in versions:
               if not re.fullmatch(r"\d+(?:\.\d+){2,}", version):
                   raise SystemExit(f"::error::Updater version '{version}' must be a pinned numeric release")
-              if tuple(map(int, version.split("."))) < (0, 1, 19):
-                  raise SystemExit(f"::error::Outdated n2k02updater {version}: minimum is 0.1.19")
-          print("Updater dependency passes minimum 0.1.19, with Android build gate wired.")
+              if tuple(map(int, version.split("."))) < (0, 1, 54):
+                  raise SystemExit(f"::error::Outdated n2k02updater {version}: minimum is 0.1.54")
+          print("Updater dependency passes minimum 0.1.54, with Android build gate wired.")
           PY

@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import emulator_check as check
 from emulator import CheckFailed
-from playback_probe import SessionState, current_sessions, check_continuity, link_field
+from playback_probe import SessionState, current_sessions, check_continuity, link_field, named_toggle
 
 
 class PlaybackProbeTest(unittest.TestCase):
@@ -47,6 +47,16 @@ class PlaybackProbeTest(unittest.TestCase):
         self.assertEqual((50, 50, "https://example.invalid"), link_field(dialog, focused_only=True))
         dialog[1].set("enabled", "false")
         self.assertIsNone(link_field(dialog))
+
+    def test_named_toggle_supports_merged_and_child_semantics(self):
+        for label in ('text="Experimental updates&#10;Include signed preview builds."', 'content-desc="Experimental updates, Include signed preview builds."'):
+            root = ET.fromstring(f'<hierarchy><node {label} checkable="true" enabled="true" checked="true" bounds="[10,20][90,80]"/></hierarchy>')
+            self.assertEqual((50, 50, True), named_toggle(root, "Experimental updates"))
+        child = ET.fromstring('<hierarchy><node checkable="true" enabled="true" checked="false" bounds="[10,20][90,80]"><node text="Experimental updates"/></node></hierarchy>')
+        self.assertEqual((50, 50, False), named_toggle(child, "Experimental updates"))
+        self.assertIsNone(named_toggle(child, "Different updates"))
+        child[0].set("enabled", "false")
+        self.assertIsNone(named_toggle(child, "Experimental updates"))
 
     def test_open_link_retries_missed_tap_and_types_only_into_focused_field(self):
         state = {"taps": 0, "dialog": False, "focused": False, "text": ""}

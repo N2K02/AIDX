@@ -17,8 +17,11 @@ class PublicReleaseContract(unittest.TestCase):
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
-        self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        self.assertEqual(['0.1.54'], versions)
+        self.assertIn('listOf(0, 1, 54)', build)
+        guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
+        self.assertIn('(0, 1, 54)', guard)
+        self.assertIn('verifyComposeMaterial3RuntimeAbi', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))

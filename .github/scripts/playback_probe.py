@@ -62,3 +62,17 @@ def link_field(root, focused_only=False):
         if len(box) == 4 and box[0] < box[2] and box[1] < box[3]:
             return ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, n.get("text", ""))
     return None
+
+
+def named_toggle(root, label):
+    """Locate a checkable control with its own merged or child accessibility label."""
+    for node in root.iter("node"):
+        if node.get("checkable") != "true" or node.get("enabled") != "true":
+            continue
+        names = [n.get(key, "") for n in node.iter("node") for key in ("text", "content-desc")]
+        if not any(label in name.splitlines() or name.startswith(label + ",") for name in names):
+            continue
+        box = [int(v) for v in re.findall(r"-?\d+", node.get("bounds", ""))]
+        if len(box) == 4 and box[0] < box[2] and box[1] < box[3]:
+            return ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, node.get("checked") == "true")
+    return None

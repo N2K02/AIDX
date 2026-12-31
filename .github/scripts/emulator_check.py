@@ -19,7 +19,7 @@ import urllib.request
 
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
 from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
-from playback_probe import current_sessions, check_continuity, link_field
+from playback_probe import current_sessions, check_continuity, link_field, named_toggle
 
 PACKAGE = "com.aidx.app"
 BIG = "https://iptv-org.github.io/iptv/index.m3u"
@@ -425,6 +425,49 @@ def from_a_file():
     screenshot("file")
 
 
+def shared_updates_page():
+    """Real shrunk About & updates page exposes installed build and channel controls."""
+    tap("Settings", last=True)
+    for _ in range(5):
+        if any("About & updates" in label for label in texts()):
+            break
+        shell("input swipe 540 1750 540 650 300")
+        time.sleep(0.8)
+    tap("About & updates", exact=False)
+    see("Installed")
+    seen = shell(f"dumpsys package {PACKAGE} | grep 'versionCode=' | head -1")
+    version = re.search(r"versionCode=(\d+)", seen)
+    if not version:
+        raise CheckFailed("installed versionCode unavailable")
+    see(f"(build {version.group(1)})")
+    def channel():
+        return named_toggle(tree(), "Experimental updates")
+    def is_enabled(expected):
+        current = channel()
+        return current is not None and current[2] == expected
+    for _ in range(4):
+        if channel():
+            break
+        shell("input swipe 540 1700 540 800 300")
+        time.sleep(0.8)
+    x, y, initial = wait_for("experimental channel switch rendered", channel, 20)
+    try:
+        shell(f"input tap {x} {y}")
+        wait_for("experimental channel changed", lambda: is_enabled(not initial), 20)
+        screenshot("shared-updater")
+    finally:
+        current = wait_for("channel switch still present", channel, 20)
+        if current[2] != initial:
+            shell(f"input tap {current[0]} {current[1]}")
+            wait_for("original experimental channel restored", lambda: is_enabled(initial), 20)
+    # Network freshness is deliberately not assumed: publication/check may be
+    # pending or unavailable, and real downloads and signing are covered by the
+    # library's synthetic transfer tests. Never install an unrelated public APK.
+    back()
+    tap("Home", last=True)
+    see("Link")
+
+
 def reliability():
     """Rendered layout, measured synthetic playback and explicit Quit while music is playing"""
     baseline = {
@@ -523,7 +566,7 @@ def reliability():
 
 
 PARTS = {
-    "reliability": [start, reliability],
+    "reliability": [start, shared_updates_page, reliability],
     "player": [start, loading_and_errors, channels, pause_for_long],
     "choices": [start, loading_and_errors, rotation_lock, choices_stay, from_other_apps, from_a_file, leave_while_it_loads],
     "public": [start, public_list, search_and_groups, same_link_again, big_list],
