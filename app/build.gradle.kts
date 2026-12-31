@@ -132,19 +132,23 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
 
+// Resolve the original external AAR in isolation, not AGP's project-artifact variants.
+val networkCoreVersion = "0.1.0-exp-2b1fbbb04362"
+val networkCoreChecksum = "8d77adca54806878bdfe60224affb4992b5bffd5f324c6d4d9ece58f3f78946d"
 val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val sha = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "NetworkCore AAR does not match the verified experimental artifact" }
         for (name in listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")) {
-            val artifact = configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.single {
-                it.moduleVersion.id.group == "dev.n2k02" && it.name == "networkcore"
-            }
-            check(artifact.moduleVersion.id.version == "0.1.0-exp-2b1fbbb04362")
-            val sha = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
-                .joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(sha == "8d77adca54806878bdfe60224affb4992b5bffd5f324c6d4d9ece58f3f78946d") {
-                "NetworkCore AAR does not match the verified experimental artifact"
-            }
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified NetworkCore version: $versions" }
         }
     }
 }
