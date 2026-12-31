@@ -238,3 +238,17 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_aidx_engine_LearnerNative_stepNat
   env->SetFloatArrayRegion(output, 0, n+n*n, result);
   return env->ExceptionCheck() ? JNI_FALSE : JNI_TRUE;
 }
+
+
+extern "C" int32_t aidx_speech_cut(const float*, size_t);
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_LearnerNative_speechCutNative(
+    JNIEnv* env, jobject, jfloatArray pcm, jint count) {
+  if (!pcm || count < 0 || count > 24*16000 || count > env->GetArrayLength(pcm)) return -1;
+  if (count == 0) return 0;
+  // Bounded sliding scan, no JNI calls or blocking while the array is pinned.
+  auto* samples = static_cast<float*>(env->GetPrimitiveArrayCritical(pcm, nullptr));
+  if (!samples) return -1;
+  jint result = aidx_speech_cut(samples, static_cast<size_t>(count));
+  env->ReleasePrimitiveArrayCritical(pcm, samples, JNI_ABORT);
+  return result;
+}

@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), no_std)]
 
 mod learner;
+mod speech_cut;
 
 #[cfg(not(test))]
 #[panic_handler]

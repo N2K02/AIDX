@@ -18,6 +18,7 @@ import com.aidx.engine.SoundDecoder
 import com.aidx.engine.SoundFormats
 import com.aidx.engine.SpeechEngine
 import com.aidx.engine.SpeechRules
+import com.aidx.engine.SpeechPauseGate
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -243,15 +244,25 @@ internal class SoundMixer(private val out: FloatArray, private val startUs: Long
     private var parts = 0
 
     fun add(data: ByteBuffer, offset: Int, size: Int, channels: Int, rate: Int, float: Boolean, timeUs: Long) {
+        if(channels !in 1..32||rate !in 1..384000||offset<0||size<0||
+            offset>data.limit()-size)return
+        val delta=runCatching{Math.subtractExact(timeUs,startUs)}.getOrNull()?:return
+        // Avoid overflowing decoded timestamps. Far-ahead slots fill only the
+        // bounded output; far-behind slots are skipped.
+        if(delta < -1_000_000_000_000L)return
+        val base=(delta.toDouble()*16_000/1_000_000).toLong()
         val b = data.duplicate().order(java.nio.ByteOrder.nativeOrder())
         val step = channels * if (float) 4 else 2
         for (i in 0 until size / step) {
-            val slot = ((timeUs - startUs) * 16_000 / 1_000_000 + i * 16_000L / rate).toInt()
+            val slot = base + i*16_000L/rate
             if (slot < 0) continue
             while (slot > count && !full) flush()
             if (full) return
             var v = 0f
-            for (c in 0 until channels) v += if (float) b.getFloat(offset + i * step + c * 4) else b.getShort(offset + i * step + c * 2) / 32768f
+            for (c in 0 until channels) {
+                val sample=if(float)b.getFloat(offset+i*step+c*4) else b.getShort(offset+i*step+c*2)/32768f
+                if(sample.isFinite())v+=sample.coerceIn(-1f,1f)
+            }
             sum += v / channels
             parts++
         }
@@ -270,69 +281,119 @@ internal class AutoSubtitles(context: Context, private val sources: DataSource.F
     @Volatile var track = SpokenTrack(); private set
     @Volatile var positionMs = 0L
     @Volatile var durationMs = 0L
+    private val pause=SpeechPauseGate()
     @Volatile var thermal = 0
+        set(value) {
+            field=value
+            synchronized(this) {
+                if(pause.restrict(value))engine?.cancel()
+            }
+        }
     /** AIDX's decoder needs most of the processor right now. While the video chip decodes, there is plenty of room. */
     @Volatile var busy = false
     @Volatile var status = ""; private set
     @Volatile private var stopped = false
     @Volatile private var engine: SpeechEngine? = null
-    private var worker: Thread? = null
+    @Volatile private var worker: Thread? = null
+    val active: Boolean get()=worker?.isAlive==true&&!stopped&&SpeechRules.mayListen(thermal,Incognito.on)
 
     fun start(model: File, translate: Boolean) {
-        if (worker != null) return
+        if (worker != null || stopped || Incognito.on) return
         val saved = File(cache.path + if (translate) ".en" else "")
-        runCatching { if (saved.isFile) track = SpokenTrack.load(saved.readText()) }
-        worker = Thread({ runCatching { listen(model, translate, saved) }.onFailure { if (!stopped) { status = "Automatic subtitles stopped"; AppLog.add("speech", "stopped: ${it.message}") } } }, "AIDX speech").apply {
+        runCatching { if (saved.isFile && saved.length()<=MAX_CACHE && !Incognito.on) track = SpokenTrack.load(saved.readText()) }
+        worker = Thread({ runCatching { listen(model, translate, saved) }.onFailure { if (!stopped) { status = "Automatic subtitles stopped"; if (!Incognito.on) AppLog.add("speech", "automatic recognition stopped") } } }, "AIDX speech").apply {
             priority = Thread.MIN_PRIORITY + 1 // playback always comes first
             start()
         }
     }
 
     private fun listen(model: File, translate: Boolean, saved: File) {
+        while(!stopped && !Incognito.on && !SpeechRules.mayListen(thermal,false)) {
+            status="Paused while the phone cools"; Thread.sleep(500)
+        }
+        if(stopped||Incognito.on)return
         status = "Preparing…"
-        val e = SpeechEngine.open(model) ?: run { status = "This phone cannot run the speech model"; return }
-        synchronized(this) { engine = e }
-        var language = "auto"
+        var current: SpeechEngine? = SpeechEngine.open(model) ?: run { status="This phone cannot run the speech model";return }
+        synchronized(this){engine=current}
+        var language="auto"
         try {
-            SoundReader(sources, Uri.parse(uri)).use { sound ->
-                if (!sound.hasSound) { status = "This video has no sound"; return }
-                val pcm = FloatArray(16_000 * BLOCK_SEC)
-                while (!stopped) {
-                    val total = durationMs
-                    val from = track.nextGap(positionMs)
-                    if (total > 0 && from >= total - 1000) {
-                        // The rest is done: go back for anything skipped before the current position.
-                        if (track.complete(total)) { status = ""; break }
-                        val early = track.nextGap(0)
-                        if (early >= total - 1000) { status = ""; break }
-                        status = "Listening to earlier scenes"
-                        if (!block(e, sound, pcm, early, total, language, translate, saved)?.also { language = it }.let { it != null }) break
-                        continue
+            while(!stopped&&!Incognito.on&&!SpeechRules.mayListen(thermal,false)) {
+                status="Paused while the phone cools";Thread.sleep(500)
+            }
+            if(stopped||Incognito.on)return
+            SoundReader(sources,Uri.parse(uri)).use { sound ->
+                if(!sound.hasSound){status="This video has no sound";return}
+                val pcm=FloatArray(16_000*BLOCK_SEC)
+                while(!stopped&&!Incognito.on){
+                    // Cancellation of a native inference is terminal for that context.
+                    // Only this worker closes it; reuse normal results while cool.
+                    if(pause.takeRestart()) synchronized(this) {
+                        engine=null;current?.close();current=null
                     }
-                    if (from - positionMs > AHEAD_MS || thermal >= 3) { status = if (thermal >= 3) "Paused while the phone cools" else ""; Thread.sleep(500); continue }
-                    status = if (from - positionMs < 2000) "Listening…" else ""
-                    language = block(e, sound, pcm, from, total, language, translate, saved) ?: break
+                    if(!SpeechRules.mayListen(thermal,false)){
+                        status="Paused while the phone cools";Thread.sleep(500);continue
+                    }
+                    if(current==null){
+                        current=SpeechEngine.open(model) ?: break
+                        synchronized(this){engine=current}
+                    }
+                    val e=current ?: break
+                    val total=durationMs
+                    val from=track.nextGap(positionMs)
+                    val start=if(total>0&&from>=total-1000){
+                        if(track.complete(total)){status="";break}
+                        val early=track.nextGap(0)
+                        if(early>=total-1000){status="";break}
+                        status="Listening to earlier scenes";early
+                    }else{
+                        if(from-positionMs>AHEAD_MS){status="";Thread.sleep(500);continue}
+                        status=if(from-positionMs<2000)"Listening…" else "";from
+                    }
+                    val next=block(e,sound,pcm,start,total,language,translate,saved)
+                    if(next==null){
+                        if(pause.restartRequested()&&!stopped&&!Incognito.on)continue
+                        break
+                    }
+                    language=next
                 }
             }
-        } finally {
-            synchronized(this) { engine = null; e.close() }
+        }finally{
+            synchronized(this){engine=null;current?.close()}
         }
     }
 
     /** Returns the language, or null when stopped. */
     private fun block(e: SpeechEngine, sound: SoundReader, pcm: FloatArray, from: Long, total: Long, language: String, translate: Boolean, saved: File): String? {
-        val got = sound.read(from, pcm) { stopped }
-        if (stopped) return null
+        if(stopped||Incognito.on||from !in 0..SpeechRules.MAX_POSITION_MS-24_000)return null
+        if(!SpeechRules.mayListen(thermal,false))return language
+        val got = sound.read(from, pcm) { stopped || Incognito.on || !SpeechRules.mayListen(thermal,false) }
+        if (stopped || Incognito.on) return null
+        if(!SpeechRules.mayListen(thermal,false))return language
         val end = track.gapEnd(from, if (total > 0) total else Long.MAX_VALUE)
         if (got < 1600) { track.add(from..maxOf(from, minOf(end, if (total > 0) total else from + 1000)), emptyList()); return language }
         val finished = got < pcm.size
         val use = if (finished) got else SpeechRules.cut(pcm, got)
         val t = android.os.SystemClock.elapsedRealtime()
-        val r = e.transcribe(pcm, use, from, threads(), language, translate) ?: return null
+        synchronized(this) {
+            if(stopped||Incognito.on)return null
+            if(!pause.begin(thermal,false))return language
+        }
+        val r=try {e.transcribe(pcm,use,from,threads(),language,translate)}
+              finally {synchronized(this){pause.end()}}
+        if(r==null||stopped||Incognito.on||pause.restartRequested())return null
         val until = if (finished && total > 0) maxOf(total, from + use / 16) else from + use / 16
         track.add(from until until, r.lines)
-        AppLog.add("speech", "${use / 16000} s heard in ${(android.os.SystemClock.elapsedRealtime() - t) / 1000} s, ${r.lines.size} lines, ${r.language}")
-        runCatching { saved.writeText(track.save()) }
+        AppLog.add("speech", "${use / 16000} s heard in ${(android.os.SystemClock.elapsedRealtime() - t) / 1000} s, ${r.lines.size} lines")
+        runCatching {
+            val text=track.save()
+            if(!Incognito.on && !stopped && text.length<=MAX_CACHE) {
+                val tmp=File.createTempFile("spoken-", ".tmp", saved.parentFile)
+                try {
+                    java.io.FileOutputStream(tmp).use { it.write(text.toByteArray(Charsets.UTF_8));it.fd.sync() }
+                    if(!Incognito.on&&!stopped&&tmp.length()<=MAX_CACHE)tmp.renameTo(saved)
+                } finally {tmp.delete()}
+            }
+        }
         // Trust the detected language once a block contained real speech; detecting again costs time.
         return if (language == "auto" && r.lines.size >= 3) r.language else language
     }
@@ -342,5 +403,5 @@ internal class AutoSubtitles(context: Context, private val sources: DataSource.F
     /** Returns at once; the native engine closes itself when its current step ends. */
     fun stop() { stopped = true; synchronized(this) { engine?.cancel() }; worker?.interrupt(); worker = null; status = "" }
 
-    private companion object { const val BLOCK_SEC = 24; const val AHEAD_MS = 180_000L }
+    private companion object { const val BLOCK_SEC = 24; const val AHEAD_MS = 180_000L; const val MAX_CACHE=2*1024*1024L }
 }

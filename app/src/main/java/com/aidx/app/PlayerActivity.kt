@@ -861,7 +861,7 @@ class PlayerActivity : ComponentActivity() {
         ui.chip = if (ui.aidx) null else EngineStats.chip
         ui.judging = EngineStats.upscaleMs > 0f || EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
         speech?.busy = ui.aidx && EngineStats.threads >= 5
-        pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
+        pilot.reserved = if (speech?.active==true) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
         val (normalBytes, mobileBytes) = meter.paths()
@@ -1108,6 +1108,11 @@ class PlayerActivity : ComponentActivity() {
 
     // ---- Automatic subtitles
     private fun showSpoken(at: Long, now: Long) {
+        if(Incognito.on) {
+            speech?.stop();speech=null;ui.spoken="";ui.found=emptyList()
+            ui.speechNote=if(ui.speechOn)"Automatic subtitles paused in private playback" else ""
+            return
+        }
         val s = speech
         s?.positionMs = at
         s?.durationMs = lengthMs
@@ -1122,8 +1127,10 @@ class PlayerActivity : ComponentActivity() {
         speech = null
         ui.found = emptyList()
         val v = queue.getOrNull(index) ?: return
-        if (!ui.speechOn || !models.ready(ui.model)) return
-        speech = AutoSubtitles(this, RoutingDataSource.Factory(this), v.uri).also { it.positionMs = positionMs; it.start(models.file(ui.model), ui.translate) }
+        if (Incognito.on || !ui.speechOn || !models.ready(ui.model)) return
+        speech = AutoSubtitles(this, RoutingDataSource.Factory(this), v.uri).also {
+            it.positionMs=positionMs;it.thermal=tuning.thermal;it.start(models.file(ui.model),ui.translate)
+        }
     }
 
     // ---- Picture in picture

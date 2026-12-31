@@ -20,9 +20,13 @@ internal class BatteryPlanner {
      */
     fun update(nowMs: Long, charging: Boolean, chargeUah: Int, drainUa: Int, remainingMs: Long): Boolean {
         if (charging) { average = 0f; samples = 0; hoursLeft = null; return change(Step.FULL, nowMs, urgent = true) }
-        if (chargeUah <= 0 || drainUa <= 0) return false // this phone does not report it
+        if (chargeUah <= 0 || drainUa <= 0) {
+            // Stale current cannot justify an optimistic remaining runtime estimate.
+            average=0f;samples=0;hoursLeft=null;return false
+        }
         average = if (average == 0f) drainUa.toFloat() else average * 0.9f + drainUa * 0.1f
-        if (++samples < ENOUGH) return false // starting a video costs more than playing it
+        samples=(samples+1).coerceAtMost(ENOUGH)
+        if (samples < ENOUGH) return false // starting a video costs more than playing it
         val hours = chargeUah * USABLE / average
         hoursLeft = hours
         val need = remainingMs / 3_600_000f
@@ -58,7 +62,7 @@ internal object FinishPlanner {
         if (remainingMs <= 0) return Plan(1f, 1f, true)
         if (availableMs <= 0) return Plan(MAX_DIALOGUE, MAX_GAP, false)
         if (availableMs >= remainingMs) return Plan(1f, 1f, true)
-        if (dialogueShare == null) {
+        if (dialogueShare == null || !dialogueShare.isFinite()) {
             val s = remainingMs.toFloat() / availableMs
             return Plan(s.coerceAtMost(MAX_DIALOGUE), s.coerceAtMost(MAX_DIALOGUE), s <= MAX_DIALOGUE)
         }
@@ -86,8 +90,10 @@ internal class SpokenTrack {
     private val heard = ArrayList<LongRange>() // parts already listened to, merged and sorted
 
     @Synchronized fun add(range: LongRange, more: List<SpokenLine>) {
+        if(range.isEmpty()||range.first<0||range.last>MAX_POSITION)return
         lines.removeAll { it.startMs in range }
-        lines.addAll(more)
+        lines.addAll(more.filter { it.startMs in range && it.endMs>it.startMs &&
+            it.endMs<=range.last+1 && it.text.length<=4096 }.take(50_000-lines.size.coerceAtMost(50_000)))
         lines.sortBy { it.startMs }
         heard += range
         heard.sortBy { it.first }
@@ -132,18 +138,32 @@ internal class SpokenTrack {
 
     companion object {
         const val PAD_MS = 400L
+        private const val MAX_POSITION = 30L*24*60*60*1000
         fun load(text: String): SpokenTrack = SpokenTrack().apply {
-            val rows = text.split('\n')
+            if(text.length>2*1024*1024)return@apply
+            val rows = text.lineSequence().take(50_001).toList()
             val spoken = rows.drop(1).mapNotNull { r ->
                 val f = r.split('\t', limit = 3)
                 val a = f[0].toLongOrNull(); val b = f.getOrNull(1)?.toLongOrNull()
-                if (f.size == 3 && a != null && b != null) SpokenLine(a, b, f[2]) else null
+                if (f.size == 3 && a != null && b != null && a in 0..MAX_POSITION && b>a &&
+                    b<=MAX_POSITION+1 && f[2].length<=4096) SpokenLine(a,b,f[2]) else null
             }
-            rows[0].split(',').forEach { r ->
-                val a = r.substringBefore('-').toLongOrNull(); val b = r.substringAfter('-', "").toLongOrNull()
-                if (a != null && b != null && a <= b) add(a..b, emptyList())
+            val loaded=rows.firstOrNull().orEmpty().split(',',limit=4097).take(4096).mapNotNull { r ->
+                val a=r.substringBefore('-').toLongOrNull();val b=r.substringAfter('-', "").toLongOrNull()
+                if(a!=null&&b!=null&&a in 0..MAX_POSITION&&b in a..MAX_POSITION)a..b else null
+            }.sortedBy { it.first }
+            for (range in loaded) {
+                val last=heard.lastOrNull()
+                if(last!=null&&range.first<=last.last+1)heard[heard.lastIndex]=last.first..maxOf(last.last,range.last)
+                else heard+=range
             }
-            lines.addAll(spoken)
+            var rangeIndex=0
+            for(line in spoken.sortedBy { it.startMs }) {
+                while(rangeIndex<heard.size&&heard[rangeIndex].last<line.startMs)rangeIndex++
+                if(rangeIndex==heard.size)break
+                val range=heard[rangeIndex]
+                if(line.startMs in range&&line.endMs<=range.last+1)lines+=line
+            }
             lines.sortBy { it.startMs }
         }
     }

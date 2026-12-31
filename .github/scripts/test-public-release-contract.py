@@ -18,8 +18,12 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
-        self.assertEqual(['0.1.54'], versions)
+        versions = re.findall(r'implementation\("dev\.n2k02:updater:([^"]+)"\)', build)
+        self.assertEqual(1, len(versions))
+        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-15094e780544'))
+        if versions[0] == '0.1.0-exp-15094e780544':
+            self.assertIn('f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1', build)
+            self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
         self.assertIn('listOf(0, 1, 54)', build)
         guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
         self.assertIn('(0, 1, 54)', guard)
