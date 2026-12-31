@@ -5,16 +5,26 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 
-/** Explicit, bounded progressive-video export. The complete file is staged before writing
- * the user-selected document. No live capture, credentials, DRM bypass or stored URL. */
+/** User-selected offline export, independent of playback. One bounded private
+ * resume slot, strong ETag and exact validated ranges; ordinary single-stream
+ * fallback when the server cannot provide a stable representation. */
 internal object OfflineVideo {
-    const val MAX_BYTES = 1024L * 1024 * 1024
+    const val MAX_BYTES = OfflinePieces.MAX
+    private val slot = Mutex()
+    private fun root(context:Context)=File(context.noBackupFilesDir,"arne-offline-resume-v1")
+    fun discard(context:Context):Boolean {
+        if(!slot.tryLock())return false
+        try{return root(context).deleteRecursively()}finally{slot.unlock()}
+    }
     fun supported(address:String):Boolean = runCatching {
         val uri=java.net.URI(address)
         uri.scheme.equals("https",true) && uri.userInfo==null &&
@@ -24,45 +34,106 @@ internal object OfflineVideo {
 
     suspend fun save(context:Context,address:String,destination:Uri,progress:suspend (Int)->Unit) {
         require(supported(address) && !Incognito.on)
+        if(!slot.tryLock())throw IOException("Another offline export is active")
         val job=currentCoroutineContext()
         val app=context.applicationContext
         val settings=AppSettings(app)
         val cm=app.getSystemService(ConnectivityManager::class.java)
+        val mode=settings.networkMode
         fun check() {
             job.ensureActive()
-            if(Incognito.on || (settings.askMobile && cm.isActiveNetworkMetered))
+            if(Incognito.on || settings.networkMode!=mode || (settings.askMobile && cm.isActiveNetworkMetered))
                 throw IOException("Network or privacy policy blocks export")
         }
-        check()
-        val temp=File.createTempFile("offline-",".part",app.cacheDir)
-        val source=RoutingDataSource.Factory(app,NetMeter()).createDataSource()
+        fun source():DataSource = if(mode.strict) StrictNetworkSource(app,mode,emptyMap())
+            else DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(false).createDataSource()
+        fun code(s:DataSource):Int = when(s) {
+            is DefaultHttpDataSource -> s.responseCode
+            is StrictNetworkSource -> s.responseCode
+            else -> -1
+        }
+        fun request(uri:Uri,at:Long,n:Long,tag:String?=null):DataSpec =
+            DataSpec.Builder().setUri(uri).setPosition(at).setLength(n)
+                .setHttpRequestHeaders(if(tag==null)mapOf("Accept-Encoding" to "identity") else mapOf("Accept-Encoding" to "identity","If-Range" to tag)).build()
         try {
-            val size=source.open(DataSpec(Uri.parse(address)))
-            if(size !in 1..MAX_BYTES || size > app.cacheDir.usableSpace)
-                throw IOException("Only known-size videos up to 1 GiB with available space can be exported")
-            var done=0L
-            var last=-1
-            temp.outputStream().use { out ->
-                val b=ByteArray(65536)
-                while(done<size) {
-                    check()
-                    val n=source.read(b,0,minOf(b.size.toLong(),size-done).toInt())
-                    if(n==C.RESULT_END_OF_INPUT||n<=0)throw IOException("Video ended early")
-                    out.write(b,0,n);done+=n
-                    val percent=(done*95/size).toInt()
-                    if(percent!=last){last=percent;progress(percent)}
-                }
-            }
-            if(temp.length()!=size)throw IOException("Incomplete file")
-            source.close()
             check()
-            app.contentResolver.openOutputStream(destination,"wt")?.use { out ->
-                temp.inputStream().use { input ->
-                    val b=ByteArray(65536)
-                    while(true){check();val n=input.read(b);if(n<0)break;out.write(b,0,n)}
+            val original=Uri.parse(address)
+            val probe=source()
+            val inspected=try {
+                probe.open(request(original,0,2))
+                val actual=probe.uri ?: original
+                if(actual!=original || !supported(actual.toString()))null
+                else RangeIdentity.inspect(code(probe),probe.responseHeaders,0,2)
+                    ?.takeIf{NativeRangePolicy.valid(code(probe),probe.responseHeaders,0,2,it)}
+            }catch(_:IOException){null}finally{runCatching{probe.close()}}
+            if(inspected==null) {
+                // No trusted range identity: do not reuse earlier bytes.
+                root(app).deleteRecursively()
+                val temp=File.createTempFile("offline-",".part",app.cacheDir)
+                val stream=source()
+                try {
+                    check()
+                    val size=stream.open(request(original,0,C.LENGTH_UNSET.toLong()))
+                    if(size !in 1..MAX_BYTES || size>app.cacheDir.usableSpace || stream.uri?.scheme!="https")
+                        throw IOException("Only known-size HTTPS videos up to 1 GiB can be exported")
+                    var done=0L;var last=-1
+                    temp.outputStream().use { out ->
+                        val b=ByteArray(65536)
+                        while(done<size){
+                            check();val n=stream.read(b,0,minOf(b.size.toLong(),size-done).toInt())
+                            if(n<=0)throw IOException("Video ended early")
+                            out.write(b,0,n);done+=n
+                            val pc=(done*95/size).toInt()
+                            if(pc!=last){last=pc;progress(pc)}
+                        }
+                    }
+                    stream.close();check()
+                    app.contentResolver.openOutputStream(destination,"wt")?.use { out ->
+                        temp.inputStream().use { input ->
+                            val b=ByteArray(65536)
+                            while(true){check();val n=input.read(b);if(n<0)break;out.write(b,0,n)}
+                        }
+                    }?:throw IOException("Cannot write destination")
+                }finally{runCatching{stream.close()};temp.delete()}
+            }else{
+                val size=inspected.total
+                if(size !in 1..MAX_BYTES)throw IOException("Offline file exceeds 1 GiB")
+                val pieces=OfflinePieces(root(app),OfflinePieces.identity(address,inspected.etag,size),size)
+                var at=0L
+                var last=-1
+                while(at<size) {
+                    check()
+                    val n=pieces.length(at)
+                    if(pieces.read(at)==null) {
+                        if(app.noBackupFilesDir.usableSpace<n.toLong()+65536)throw IOException("Not enough space")
+                        val stream=source()
+                        val bytes=ByteArray(n)
+                        try {
+                            stream.open(request(original,at,n.toLong(),inspected.etag))
+                            if(stream.uri!=original || RangeIdentity.inspect(code(stream),stream.responseHeaders,at,n.toLong())!=inspected ||
+                                !NativeRangePolicy.valid(code(stream),stream.responseHeaders,at,n,inspected))throw RangeRejected()
+                            var got=0
+                            while(got<n){check();val k=stream.read(bytes,got,n-got);if(k<=0)throw IOException("Range ended early");got+=k}
+                            check()
+                            pieces.write(at,bytes)
+                        }catch(e:RangeRejected){pieces.discard();throw e}
+                        finally{runCatching{stream.close()}}
+                    }
+                    at+=n
+                    val pc=(at*95/size).toInt()
+                    if(pc!=last){last=pc;progress(pc)}
                 }
-            } ?: throw IOException("Cannot write destination")
+                check()
+                app.contentResolver.openOutputStream(destination,"wt")?.use { out ->
+                    var pos=0L
+                    while(pos<size){check();val bytes=pieces.read(pos)?:throw IOException("Saved range damaged; retry export");out.write(bytes);pos+=bytes.size}
+                }?:throw IOException("Cannot write destination")
+                pieces.discard()
+            }
             progress(100)
-        } finally { runCatching{source.close()};temp.delete() }
+        }finally{
+            if(Incognito.on)root(app).deleteRecursively()
+            slot.unlock()
+        }
     }
 }

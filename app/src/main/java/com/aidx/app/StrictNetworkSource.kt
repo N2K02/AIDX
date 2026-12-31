@@ -25,6 +25,8 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
     private var address: Uri? = null
     private var remaining = C.LENGTH_UNSET.toLong()
     private var opened = false
+    internal var responseCode = -1
+        private set
     private val transport get() = if (mode == PlaybackNetworkMode.WIFI_ONLY) Caps.TRANSPORT_WIFI else Caps.TRANSPORT_CELLULAR
     private fun permitted(n: Network): Boolean = try {
         val c = cm.getNetworkCapabilities(n)
@@ -66,6 +68,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
                     c.setRequestProperty("Range","bytes=${spec.position}-$end")
                 }
                 val code = c.responseCode
+                responseCode = code
                 check()
                 if (code in listOf(301,302,303,307,308)) {
                     val next = URL(url,c.getHeaderField("Location") ?: throw IOException("Missing redirect"))
@@ -115,7 +118,7 @@ internal class StrictNetworkSource(context: Context, private val mode: PlaybackN
         ?.filter { it.key != null }?.associate { it.key!! to it.value } ?: emptyMap()
     override fun close() {
         runCatching { input?.close() }; input = null
-        connection?.disconnect(); connection = null; network = null; address = null
+        connection?.disconnect(); connection = null; network = null; address = null; responseCode = -1
         if (opened) { opened = false; transferEnded() }
     }
 }

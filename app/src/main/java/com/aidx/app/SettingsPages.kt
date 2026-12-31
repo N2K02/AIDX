@@ -333,4 +333,9 @@ internal fun StreamingPage(settings: AppSettings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     OutlinedButton(onClick = { scope.launch { withContext(Dispatchers.IO) { PlaybackRangeCache.clear(context) } } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Clear video cache") }
+    Text("Interrupted offline saves can resume when you save the same unchanged video again. One private partial file set, up to 1 GiB.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { scope.launch {
+        val cleared = withContext(Dispatchers.IO) { OfflineVideo.discard(context) }
+        Toast.makeText(context, if(cleared) "Partial download cleared" else "Stop the active download first", Toast.LENGTH_SHORT).show()
+    } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Discard partial download") }
 }

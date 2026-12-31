@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -138,7 +140,7 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
                 it.moduleVersion.id.group == "dev.n2k02" && it.name == "networkcore"
             }
             check(artifact.moduleVersion.id.version == "0.1.0-exp-2b1fbbb04362")
-            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
+            val sha = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             check(sha == "8d77adca54806878bdfe60224affb4992b5bffd5f324c6d4d9ece58f3f78946d") {
                 "NetworkCore AAR does not match the verified experimental artifact"
