@@ -56,6 +56,10 @@ internal class AppSettings(context: Context) {
         get() = parseEnum(prefs.getString("shade", null), Shade.SYSTEM)
         set(v) = prefs.edit().putString("shade", v.name).apply()
     var askMobile by flag("askMobile", false)
+    var networkBoost by flag("networkBoost", false)
+    var networkMode: PlaybackNetworkMode
+        get() = parseEnum(prefs.getString("networkMode", null), PlaybackNetworkMode.INTELLIGENT)
+        set(v) = prefs.edit().putString("networkMode", v.name).apply()
     var keepSpeed by flag("keepSpeed", false)
     var speed by number("speed", 1f, 0.25f..4f)
     var swipeSeek by flag("swipeSeek", true)

@@ -41,15 +41,18 @@ internal class ChannelSources(private val context: Context, private val meter: N
 }
 
 /** A web video loaded over several connections. Servers that cannot jump inside a file get one ordinary connection. */
-internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
+internal class SwiftSource(private val context: Context, private val meter: NetMeter) : BaseDataSource(true) {
     private var reader: SwiftReader? = null
+    private var boost: PlaybackBoost? = null
     private var plain: DataSource? = null
     private var uri: Uri? = null
     private var opened = false
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
-        val identity = look(dataSpec)
+        val settings = AppSettings(context)
+        val mode = settings.networkMode
+        val identity = if (mode == PlaybackNetworkMode.ECO || dataSpec.httpRequestHeaders.isNotEmpty() || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET) null else look(dataSpec)
         val total = identity?.total
         val length = if (total == null || total - dataSpec.position < SMALL) {
             val s = WebSource.factory().createDataSource().also { plain = it }
@@ -58,7 +61,9 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
             meter.fileBytes = total
             val near = checkNotNull(uri)
             val expected = checkNotNull(identity)
-            reader = SwiftReader(dataSpec.position, total, meter = meter) { at, n, take ->
+            val mobile = if (near.scheme.equals("https", true) && settings.networkBoost && !settings.askMobile && !Incognito.on) PlaybackBoost(context).also { boost = it; it.start() } else null
+            reader = SwiftReader(dataSpec.position, total, connections = mode.workers, meter = meter) { at, n, take ->
+                if (mobile != null && at > dataSpec.position && mobile.fetch(java.net.URL(near.toString()), at, n, expected, take)) return@SwiftReader
                 val s = WebSource.factory().createDataSource()
                 try {
                     s.setRequestProperty("If-Range", expected.etag)
@@ -99,6 +104,7 @@ internal class SwiftSource(private val meter: NetMeter) : BaseDataSource(true) {
     override fun getUri(): Uri? = uri
     override fun getResponseHeaders(): Map<String, List<String>> = plain?.responseHeaders ?: emptyMap()
     override fun close() {
+        boost?.close(); boost = null
         reader?.close(); reader = null
         try { plain?.close() } finally {
             plain = null; uri = null

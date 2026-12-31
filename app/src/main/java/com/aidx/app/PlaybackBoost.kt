@@ -1,0 +1,127 @@
+package com.aidx.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities as Caps
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.PowerManager
+import java.io.Closeable
+import java.io.IOException
+import java.net.URL
+import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.HttpsURLConnection
+
+/** Experimental platform bridge. Never binds the process or overrides VPN/proxy. */
+internal class PlaybackBoost(context:Context):Closeable {
+    private val app=context.applicationContext
+    private val settings=AppSettings(app)
+    private val cm=app.getSystemService(ConnectivityManager::class.java)
+    private val pm=app.getSystemService(PowerManager::class.java)
+    private val prefs=app.getSharedPreferences("aidx_playback_boost_quota",Context.MODE_PRIVATE)
+    private val lock=Any()
+    private val busy=AtomicBoolean()
+    @Volatile private var closed=false
+    @Volatile private var cell:Network?=null
+    private var requested=false
+    private var active:HttpsURLConnection?=null
+    private fun eligible(n:Network?,transport:Int):Boolean {
+        val c=n?.let{cm.getNetworkCapabilities(it)}?:return false
+        return c.hasTransport(transport)&&!c.hasTransport(Caps.TRANSPORT_VPN)&&
+            c.hasCapability(Caps.NET_CAPABILITY_NOT_VPN)&&c.hasCapability(Caps.NET_CAPABILITY_VALIDATED)&&
+            c.hasCapability(Caps.NET_CAPABILITY_INTERNET)&&cm.getLinkProperties(n)?.httpProxy==null&&
+            (transport!=Caps.TRANSPORT_CELLULAR||c.hasCapability(Caps.NET_CAPABILITY_NOT_ROAMING))
+    }
+    private fun allowed():Boolean=try {
+        !closed&&Build.VERSION.SDK_INT>=29&&settings.networkBoost&&!settings.askMobile&&
+            !Incognito.on&&settings.networkMode!=PlaybackNetworkMode.ECO&&
+            eligible(cm.activeNetwork,Caps.TRANSPORT_WIFI)&&cm.defaultProxy==null&&
+            cm.allNetworks.none{cm.getNetworkCapabilities(it)?.hasTransport(Caps.TRANSPORT_VPN)==true}&&
+            cm.restrictBackgroundStatus==ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED&&
+            !pm.isPowerSaveMode&&pm.currentThermalStatus<PowerManager.THERMAL_STATUS_MODERATE
+    }catch(_:RuntimeException){false}
+    private fun revoke(n:Network){
+        val c=synchronized(lock){if(cell!=n)return;cell=null;active}
+        runCatching{c?.disconnect()}
+    }
+    private val callback=object:ConnectivityManager.NetworkCallback(){
+        override fun onCapabilitiesChanged(n:Network,c:Caps){
+            if(!closed&&allowed()&&eligible(n,Caps.TRANSPORT_CELLULAR))synchronized(lock){if(!closed)cell=n}
+            else revoke(n)
+        }
+        override fun onLost(n:Network){revoke(n)}
+        override fun onUnavailable(){synchronized(lock){requested=false}}
+    }
+    fun start(){
+        if(!allowed())return
+        synchronized(lock){
+            if(closed||requested)return
+            try{
+                cm.requestNetwork(NetworkRequest.Builder().addTransportType(Caps.TRANSPORT_CELLULAR)
+                    .addCapability(Caps.NET_CAPABILITY_INTERNET).addCapability(Caps.NET_CAPABILITY_NOT_VPN).build(),callback,5000)
+                requested=true
+            }catch(_:RuntimeException){}
+        }
+    }
+    private fun reserve(n:Long):Boolean=synchronized(quotaLock){
+        try{
+            val today=LocalDate.now().toString()
+            val day=prefs.getString("day",today)?:return@synchronized false
+            val month=prefs.getString("month",day.take(7))?:return@synchronized false
+            val next=BoostQuota.reserve(BoostQuota.Record(day,month,prefs.getLong("daily",0),prefs.getLong("monthly",0)),today,n)
+                ?:return@synchronized false
+            prefs.edit().putString("day",next.day).putString("month",next.month)
+                .putLong("daily",next.daily).putLong("monthly",next.monthly).commit()
+        }catch(_:RuntimeException){false}
+    }
+    /** False means caller should use ordinary transport. Once bytes are delivered,
+     *  failures propagate so SwiftReader retries from its actual consumed offset. */
+    fun fetch(url:URL,at:Long,n:Int,identity:RangeIdentity,take:(ByteArray,Int)->Boolean):Boolean{
+        if(!allowed()||!url.protocol.equals("https",true)||url.userInfo!=null||!busy.compareAndSet(false,true))return false
+        var delivered=0
+        var c:HttpsURLConnection?=null
+        try{
+            val network=cell?.takeIf{eligible(it,Caps.TRANSPORT_CELLULAR)}?:return false
+            if(!reserve(n.toLong()))return false
+            if(!allowed()||cell!=network)return false
+            val connection=network.openConnection(url) as? HttpsURLConnection?:return false
+            c=connection
+            synchronized(lock){if(closed||cell!=network)return false;active=connection}
+            connection.instanceFollowRedirects=false
+            connection.connectTimeout=5000;connection.readTimeout=5000;connection.useCaches=false
+            connection.setRequestProperty("Range","bytes=$at-${at+n-1}")
+            connection.setRequestProperty("If-Range",identity.etag)
+            connection.setRequestProperty("Accept-Encoding","identity")
+            if(!allowed()||cell!=network)return false
+            val code=connection.responseCode
+            val headers=connection.headerFields.entries.filter{it.key!=null}.associate{it.key!! to it.value}
+            if(RangeIdentity.inspect(code,headers,at,n.toLong())!=identity)return false
+            connection.inputStream.use{input->
+                val b=ByteArray(32768)
+                while(delivered<n){
+                    if(!allowed()||cell!=network||!eligible(network,Caps.TRANSPORT_CELLULAR))throw IOException("Mobile boost policy changed")
+                    val k=input.read(b,0,minOf(b.size,n-delivered))
+                    if(k<=0)throw IOException("Mobile range ended early")
+                    if(!allowed()||cell!=network)throw IOException("Mobile boost policy changed")
+                    delivered+=k
+                    if(!take(b,k))return true
+                }
+            }
+            return true
+        }catch(e:Exception){
+            if(delivered>0)throw IOException("Mobile range interrupted",e)
+            return false
+        }finally{
+            synchronized(lock){if(active===c)active=null}
+            runCatching{c?.disconnect()};busy.set(false)
+        }
+    }
+    override fun close(){
+        val c=synchronized(lock){closed=true;cell=null;active.also{active=null}}
+        runCatching{c?.disconnect()}
+        synchronized(lock){if(requested)runCatching{cm.unregisterNetworkCallback(callback)};requested=false}
+    }
+    companion object{private val quotaLock=Any()}
+}

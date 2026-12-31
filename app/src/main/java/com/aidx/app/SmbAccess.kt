@@ -138,7 +138,7 @@ internal class RoutingDataSource(private val context: Context, private val meter
         val own = wishes.ifEmpty { WebAddress.wishes(asked) }
         val dataSpec = if (WebAddress.plain(asked) == asked) spec else spec.withUri(Uri.parse(WebAddress.plain(asked)))
         val source: DataSource = if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context)
-            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(meter)
+            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(context, meter)
             else DefaultDataSource.Factory(context, WebSource.factory(own)).createDataSource()
         listeners.forEach(source::addTransferListener)
         active = source
