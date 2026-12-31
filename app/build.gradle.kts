@@ -49,8 +49,8 @@ val media3Version = providers.gradleProperty("media3Version").get()
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.49")
-    implementation("dev.n2k02:theme:0.1.20")
+    implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:theme:0.1.21")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -95,10 +95,20 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // resolved component, not the declared dependency (the BOM can override it).
 val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3RuntimeAbi") {
     group = "verification"
-    description = "Verify the Material3 ABI in debug and release compile/runtime classpaths"
+    description = "Verify the shared library pins and Material3 ABI in debug and release compile/runtime classpaths"
     doLast {
+        val shared = configurations.getByName("implementation").dependencies
+            .filter { it.group == "dev.n2k02" && it.name in listOf("theme", "updater") }
+        check(shared.map { it.name }.sorted() == listOf("theme", "updater")) { "Require exactly one shared theme and updater pin" }
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { name ->
             val components = configurations.getByName(name).incoming.resolutionResult.allComponents.mapNotNull { it.moduleVersion }
+            shared.forEach { dependency ->
+                val selected = components.filter { it.group == dependency.group && it.name == dependency.name }.map { it.version }.distinct()
+                check(selected == listOf(dependency.version)) {
+                    "$name resolves ${dependency.name} to $selected; expected pinned ${dependency.version}"
+                }
+                logger.lifecycle("$name: ${dependency.name} resolved ${selected.single()}")
+            }
             val versions = components.filter { it.group == "androidx.compose.material3" && it.name == "material3" }.map { it.version }.distinct()
             check(versions == listOf(material3Version)) {
                 "$name resolves Material3 to $versions; AIDX requires $material3Version for the shared theme ABI"
