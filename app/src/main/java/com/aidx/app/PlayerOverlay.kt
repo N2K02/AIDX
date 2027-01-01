@@ -317,9 +317,14 @@ private fun Spoken(ui: PlayerUi, modifier: Modifier, size: Float) {
 }
 
 @Composable
-private fun Tool(icon: ImageVector, name: String, on: Boolean = false, click: () -> Unit) = IconButton(
+private fun Tool(icon: ImageVector, name: String, on: Boolean = false, backplate: Boolean = false, click: () -> Unit) = IconButton(
     onClick = click,
-    colors = IconButtonDefaults.iconButtonColors(contentColor = if (on) MaterialTheme.colorScheme.primaryContainer else Color.White),
+    // Transport tools can overlap bright video. Keep only the small control
+    // backplate translucent black; the rest of the picture remains untouched.
+    colors = IconButtonDefaults.iconButtonColors(
+        containerColor = if (backplate) Color.Black.copy(alpha = 0.62f) else Color.Transparent,
+        contentColor = if (on) MaterialTheme.colorScheme.primaryContainer else Color.White,
+    ),
 ) { Icon(icon, name) }
 
 @Composable
@@ -355,14 +360,14 @@ private fun Chip(name: String, on: Boolean, colour: Color) {
 private fun Transport(ui: PlayerUi, actions: PlayerActions) {
     val haptics = LocalHapticFeedback.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipPrevious, "Previous video") { ui.touch(); actions.previous() }
-        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Replay5; 10 -> Icons.Rounded.Replay10; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.FastRewind }, "Back ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(false) }
+        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipPrevious, "Previous video", backplate = true) { ui.touch(); actions.previous() }
+        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Replay5; 10 -> Icons.Rounded.Replay10; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.FastRewind }, "Back ${ui.skipSeconds} seconds", backplate = true) { ui.touch(); actions.skip(false) }
         // Round while paused, squarer while playing.
         val corner by animateIntAsState(if (ui.playing) 30 else 50, spring(Spring.DampingRatioMediumBouncy), label = "corner")
         val width by animateDpAsState(if (ui.playing) 92.dp else 80.dp, spring(Spring.DampingRatioMediumBouncy), label = "width")
         Surface(
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); ui.touch(); actions.playPause() },
-            shape = RoundedCornerShape(corner), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = RoundedCornerShape(corner), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.size(width, 80.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -370,8 +375,8 @@ private fun Transport(ui: PlayerUi, actions: PlayerActions) {
                 else Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", Modifier.size(44.dp))
             }
         }
-        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Forward5; 10 -> Icons.Rounded.Forward10; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.FastForward }, "Forward ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(true) }
-        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipNext, "Next video") { ui.touch(); actions.next() }
+        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Forward5; 10 -> Icons.Rounded.Forward10; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.FastForward }, "Forward ${ui.skipSeconds} seconds", backplate = true) { ui.touch(); actions.skip(true) }
+        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipNext, "Next video", backplate = true) { ui.touch(); actions.next() }
     }
 }
 

@@ -73,3 +73,34 @@ def status_bar_contrast(raw, dark):
     return (background <= .11 if dark else background >= .37) and marks >= max(25, width * height // 80000)
 
 
+
+def bright_media_control_contrast(raw, bounds):
+    """Small white transport glyph must have a dark local backplate over video."""
+    import struct
+    w,h,fmt=struct.unpack_from("<III",raw)
+    header=len(raw)-w*h*4
+    if not (100<=w<=4096 and 100<=h<=4096 and fmt in (1,2,5) and header in (12,16)):
+        raise ValueError("unexpected raw screenshot layout")
+    x1,y1,x2,y2=bounds
+    if not (0<=x1<x2<=w and 0<=y1<y2<=h): raise ValueError("invalid control bounds")
+    # Inner half excludes rounded backplate boundary and any neighboring control.
+    x1,x2=x1+(x2-x1)//4,x2-(x2-x1)//4
+    y1,y2=y1+(y2-y1)//4,y2-(y2-y1)//4
+    def ch(v):
+        v/=255
+        return v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4
+    lut=tuple(ch(i) for i in range(256))
+    levels=[]
+    for y in range(y1,y2):
+        for x in range(x1,x2):
+            at=header+(y*w+x)*4
+            r,g,b=raw[at:at+3]
+            if fmt==5: r,b=b,r
+            levels.append(.2126*lut[r]+.7152*lut[g]+.0722*lut[b])
+    levels.sort()
+    if not levels: return False
+    background=levels[len(levels)//5]
+    # At least one fifth of the actual icon's center must provide dark fill;
+    # a few compression/anti-alias pixels alone do not satisfy the gate.
+    ink=sum(v>=.75 and (v+.05)/(background+.05)>=4.5 for v in levels)
+    return background<=.18 and ink>=max(16,len(levels)//100)

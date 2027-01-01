@@ -1,6 +1,6 @@
 import unittest
 
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast, bright_media_control_contrast
 
 
 class ReliabilityContractTest(unittest.TestCase):
@@ -47,6 +47,22 @@ class ReliabilityContractTest(unittest.TestCase):
         self.assertFalse(status_bar_contrast(pixels(235, 255), False))
         with self.assertRaises(ValueError):
             status_bar_contrast(b"invalid", True)
+
+
+
+class MediaControlContrastTest(unittest.TestCase):
+    def test_bright_art_requires_dark_local_backplate(self):
+        import struct
+        w,h=300,500
+        def fixture(bg):
+            rgba=bytearray(bytes((*bg,255))*(w*h))
+            for y in range(230,260):
+                for x in range(142,151):
+                    at=(y*w+x)*4
+                    rgba[at:at+4]=bytes((255,255,255,255))
+            return struct.pack("<IIII",w,h,1,0)+rgba
+        assert bright_media_control_contrast(fixture((0,90,0)),(110,200,190,280))
+        assert not bright_media_control_contrast(fixture((0,255,0)),(110,200,190,280))
 
 
 if __name__ == "__main__":

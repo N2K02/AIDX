@@ -56,7 +56,7 @@ val themeChecksum = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b387
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
     implementation("androidx.compose.material3:material3:$material3Version")
@@ -88,7 +88,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
             // Accept only this independently verified experiment, not arbitrary previews.
-            if (version == "0.1.0-exp-f5b2db900457") return@forEach
+            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -165,12 +165,12 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     doLast {
         val version = configurations.getByName("implementation").dependencies
             .single { it.group == "dev.n2k02" && it.name == "updater" }.version
-        if (version == "0.1.0-exp-f5b2db900457") {
+        if (version == "0.1.0-exp-11a68d0c2f74") {
             val dep = dependencies.create("dev.n2k02:updater:$version@aar")
             val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
             val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(digest == "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4") {
+            check(digest == "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698") {
                 "Experimental updater AAR does not match the independently verified Maven artifact"
             }
             ZipFile(original).use { aar ->

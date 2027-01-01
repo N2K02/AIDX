@@ -1,8 +1,11 @@
 ## Experimental
-- Improved: Controls and selections follow Android's system accent while dark app surfaces stay neutral.
-- Fixed: System bar icons remain readable when the system theme changes, including the media player.
-- Improved: Continue watching widget uses the current Android light, dark and accent colors.
-- Improved: The shared update page displays concise release changes.
+
+- Changed: Update status cards use neutral backgrounds instead of colored fills.
+- Improved: Compact status icons identify available, completed and failed updates.
+- Improved: Update error details and current-version messages use readable neutral surfaces.
+- Improved: The main Play and Pause control uses the Android primary accent.
+- Fixed: Playback controls stay legible over bright video without dimming the picture.
+- Fixed: Selected channel titles and details use readable text on a neutral raised card.
 
 ## Stable
 - Improved: Automatic network selection and supported media streaming recovery.

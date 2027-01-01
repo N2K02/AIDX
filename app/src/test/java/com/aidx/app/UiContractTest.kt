@@ -45,6 +45,18 @@ class UiContractTest {
         assertTrue(menu.contains("N2K02UpdateBadge(updaterState)"))
     }
 
+    @Test fun primaryMediaTransportAndSelectedCardsUseMeaningfulAccessibleRoles() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        val transport = player.substringAfter("private fun Transport(").substringBefore("private fun BottomArea")
+        assertTrue(transport.contains("color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary"))
+        assertTrue(transport.contains("backplate = true"))
+        assertTrue(player.contains("if (backplate) Color.Black.copy(alpha = 0.62f) else Color.Transparent"))
+        val channel = src("app/src/main/java/com/aidx/app/HomePage.kt")
+            .substringAfter("private fun ChannelCard(").substringBefore("private fun Logo(")
+        assertTrue(channel.contains("if (picked) scheme.surfaceContainerHigh"))
+        assertTrue(channel.contains("if (picked) BorderStroke(1.5.dp, scheme.primary)"))
+        assertTrue(channel.contains("color = titleInk"))
+    }
     @Test fun systemThemeCannotBeOverriddenByOldBackup() {
         val theme = src("app/src/main/java/com/aidx/app/Theme.kt")
         val prefs = src("app/src/main/java/com/aidx/app/AppSettings.kt")

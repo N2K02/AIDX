@@ -361,11 +361,20 @@ private fun ChannelCard(v: LibraryVideo, row: Boolean, favourite: Boolean, picke
     val site = remember(v.uri) { ChannelRules.page(v.uri) }
     val note = if (site != null) "$site page" else if (silent) "Did not play last time" else ""
     val star = @Composable { tint: Color -> IconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) Color(0xFFFFB300) else tint) } }
-    Surface(shape = RoundedCornerShape(20.dp), color = if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onClick)) {
+    val scheme = MaterialTheme.colorScheme
+    val titleInk = if (picked) scheme.primary else scheme.onSurface
+    // Match mRadio's neutral selected-card pattern; only selected outline/title
+    // use the system accent, so supporting text remains on a neutral surface.
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (picked) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
+        border = if (picked) BorderStroke(1.5.dp, scheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onClick),
+    ) {
         if (row) Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Logo(v, site != null, Modifier.size(72.dp, 44.dp).clip(RoundedCornerShape(14.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(v.title, color = titleInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             star(MaterialTheme.colorScheme.onSurfaceVariant)
@@ -375,7 +384,7 @@ private fun ChannelCard(v: LibraryVideo, row: Boolean, favourite: Boolean, picke
                 Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape).background(Color(0x66000000)), contentAlignment = Alignment.Center) { star(Color.White) }
             }
             Column(Modifier.padding(12.dp)) {
-                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(v.title, color = titleInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }

@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast, bright_media_control_contrast
 from playback_probe import current_sessions, check_continuity, link_field, named_toggle
 from progressive_fixture import make_video, reply as progressive_reply
 
@@ -345,6 +345,27 @@ def loading_and_errors():
     tap("Close")
 
 
+def check_transport_contrast():
+    for _ in range(4):
+        visible=list(tree().iter("node"))
+        controls=[]
+        for direction in ("Back ", "Forward "):
+            node=next((n for n in visible if n.get("content-desc","").startswith(direction)
+                       and n.get("content-desc","").endswith("seconds")),None)
+            if node is not None:
+                controls.append(tuple(map(int,re.findall(r"\d+",node.get("bounds")))))
+        if len(controls)==2:
+            raw=adb("exec-out","screencap",binary=True)
+            if all(bright_media_control_contrast(raw,bounds) for bounds in controls):
+                screenshot("live-transport-contrast")
+                return
+        # Existing safe video tap reveals transient controls, without changing play state.
+        shell("input tap 540 1500")
+        time.sleep(0.3)
+    screenshot("live-transport-contrast-failure")
+    raise CheckFailed("White secondary transport icons need accessible dark backplates on bright synthetic video")
+
+
 def channels():
     """Channels: live, off air, HLS without saying so, closed, a web page, YouTube"""
     wait_for("the logo was asked for", lambda: "/a.png" in Internet.asked, 15)
@@ -353,6 +374,7 @@ def channels():
     tap("Live One")
     plays("Live One")
     screenshot("live")
+    check_transport_contrast()
     shell("cmd media_session dispatch next")
     see("Off air", 20)
     screenshot("offair")
@@ -503,6 +525,7 @@ def shared_updates_page():
 
 
 from neutral_palette import assert_neutral_dark, verify_palette_fixture
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
 
 def check_status_bar(dark):
     wait_for("visible clock contrast in system " + ("dark" if dark else "light"),
@@ -615,6 +638,17 @@ def reliability():
         check_status_bar(True)
         verify_palette_fixture()
         assert_neutral_dark(adb("exec-out", "screencap", binary=True))
+        verify_update_hero_fixture()
+        scroll_settings("About & updates")
+        tap("About & updates", exact=False)
+        see("Installed")
+        wait_for("update status hero painted", lambda: any(n.get("text") in (
+            "Check for updates", "Checking for updates", "You're up to date",
+            "New update available", "Update needs attention") for n in tree().iter("node")), 20)
+        time.sleep(2)
+        assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), list(tree().iter("node")))
+        screenshot("shared-updater-dark-large")
+        back()
         tap("Playback", exact=False)
         frame("Playback", "reliability-playback-dark-large")
         shell("cmd uimode night no")
