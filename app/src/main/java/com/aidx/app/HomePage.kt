@@ -97,10 +97,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
-    var wide by rememberSaveable { mutableStateOf(false) }
+    var videoList by rememberSaveable { mutableStateOf(false) }
+    var musicList by rememberSaveable { mutableStateOf(true) }
+    var playlistList by rememberSaveable { mutableStateOf(true) }
+    val wide = libraryUsesList(playlist != null, music, videoList, musicList, playlistList)
+    fun toggleLayout() { when { playlist != null -> playlistList = !playlistList; music -> musicList = !musicList; else -> videoList = !videoList } }
     var recentExpanded by rememberSaveable { mutableStateOf(false) }
     var seriesExpanded by rememberSaveable { mutableStateOf(false) }
-    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
     var playlistsExpanded by remember { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
@@ -129,9 +133,9 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     }
     val rows = remember(shown, group, groups) { if (groups.isEmpty()) emptyList() else ChannelRules.rows(shown, titles = group == null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
-    val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { music = it; folder = null; if (!it) say("Android needs your permission to list music") }
+    val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { music = true; playlist = null; group = null; folder = null; picked = emptySet(); query = "" } else say("Android needs your permission to list music") }
     /** Keeps the entries of a playlist file under its name and shows them. */
-    fun show(name: String) { listNames = lists.names(); refresh++; query = ""; picked = emptySet(); if (playlist != name) group = null; playlist = name }
+    fun show(name: String) { listNames = lists.names(); refresh++; query = ""; picked = emptySet(); if (playlist != name) group = null; music = false; playlist = name }
     fun take(from: String, again: () -> Unit, stream: () -> Unit, look: () -> Opened) {
         loading?.second?.cancel()
         loading = from to scope.launch {
@@ -215,42 +219,6 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 }
             }
         }
-        item(key = "library_modes", span = full) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeSectionTitle("Library")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    item {
-                        FilterChip(selected = !music && playlist == null, onClick = {
-                            if (music || playlist != null) { music = false; playlist = null; group = null; folder = null; picked = emptySet(); query = "" }
-                        }, label = { Text("Videos") }, leadingIcon = { Icon(Icons.Rounded.Movie, null) })
-                    }
-                    item {
-                        FilterChip(selected = music && playlist == null, onClick = {
-                            if (!music || playlist != null) {
-                                playlist = null; group = null; folder = null; picked = emptySet(); query = ""
-                                if (musicLibrary.allowed()) music = true else askMusic.launch(MusicLibrary.permission)
-                            }
-                        }, label = { Text("Music") }, leadingIcon = { Icon(Icons.Rounded.MusicNote, null) })
-                    }
-                    item {
-                        Box {
-                            FilterChip(selected = playlist != null, onClick = { playlistsExpanded = true },
-                                label = { Text(playlist ?: "Playlists", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 136.dp)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
-                                trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) })
-                            DropdownMenu(expanded = playlistsExpanded, onDismissRequest = { playlistsExpanded = false }) {
-                                if (listNames.isEmpty()) DropdownMenuItem(text = { Text("No playlists yet") }, onClick = {}, enabled = false)
-                                listNames.forEach { n ->
-                                    DropdownMenuItem(text = { Text(n) }, onClick = {
-                                        playlistsExpanded = false; music = false; show(n)
-                                    }, leadingIcon = { Icon(if (playlist == n) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.PlaylistPlay, null) })
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if (videosFirst && (recent.size > 1 || series.isNotEmpty())) item(key = "shelves", span = full) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.3f
@@ -279,6 +247,48 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 }
             }
         }
+        if (videosFirst && series.isNotEmpty() && seriesExpanded) item(key = "series", span = full) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
+                    val now = SeriesRules.next(s, watched, recent)
+                    VideoCard(context, (now ?: s.episodes.first().second).uri, s.show, null, s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size, null, Modifier.width(168.dp).animateItem(), detail = now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched") { openSeries = s.episodes.first().second.uri }
+                }
+            }
+        }
+        item(key = "library_modes", span = full) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeSectionTitle("Library")
+                val count = if (playlist != null) entries?.takeIf { it.first == playlist }?.second?.size else if (music) songs?.size else all?.size
+                if (count != null && (allowed || music || playlist != null)) Text(libraryCount(count, if (playlist != null) "entry" else if (music) "song" else "video"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box {
+                    val selected = if (playlist != null) 2 else if (music) 1 else 0
+                    val labels = listOf("Videos", "Music", "Playlists")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        labels.forEachIndexed { index, label ->
+                            SegmentedButton(selected = selected == index, onClick = {
+                                when (index) {
+                                    0 -> if (music || playlist != null) { music = false; playlist = null; group = null; folder = null; picked = emptySet(); query = "" }
+                                    1 -> if (!music || playlist != null) {
+                                        if (musicLibrary.allowed()) { music = true; playlist = null; group = null; folder = null; picked = emptySet(); query = "" }
+                                        else askMusic.launch(MusicLibrary.permission)
+                                    }
+                                    else -> playlistsExpanded = true
+                                }
+                            }, shape = SegmentedButtonDefaults.itemShape(index, labels.size), icon = {}) {
+                                Text(label, maxLines = 1)
+                            }
+                        }
+                    }
+                    DropdownMenu(expanded = playlistsExpanded, onDismissRequest = { playlistsExpanded = false }) {
+                        if (listNames.isEmpty()) DropdownMenuItem(text = { Text("No playlists yet") }, onClick = {}, enabled = false)
+                        listNames.forEach { n ->
+                            DropdownMenuItem(text = { Text(n) }, onClick = { playlistsExpanded = false; show(n) },
+                                leadingIcon = { Icon(if (playlist == n) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.PlaylistPlay, null) })
+                        }
+                    }
+                }
+            }
+        }
         // A list from the web needs no access to the phone's videos.
         if (!allowed && !music && playlist == null) {
             item(key = "allow", span = full) {
@@ -292,18 +302,9 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             }
             return@LazyVerticalGrid
         }
-        if (videosFirst && series.isNotEmpty() && seriesExpanded) item(key = "series", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
-                    val now = SeriesRules.next(s, watched, recent)
-                    VideoCard(context, (now ?: s.episodes.first().second).uri, s.show, null, s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size, null, Modifier.width(168.dp).animateItem(), detail = now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched") { openSeries = s.episodes.first().second.uri }
-                }
-            }
-        }
         item(key = "search", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (playlist == null) Text(if (music) "${videos.size} songs" else "${videos.size} videos", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else HomeSectionTitle(checkNotNull(playlist))
+                if (playlist != null) HomeSectionTitle(checkNotNull(playlist))
                 N2K02DashboardSearchField(query, { query = it },
                     label = "Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}",
                     clearAccessibilityLabel = "Clear search")
@@ -314,7 +315,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             Card(shape = RoundedCornerShape(22.dp)) {
                 Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Rounded.Close, "Stop selecting") }
-                    Text("${chosen.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text("${chosen.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     IconButton(onClick = { picked = shown.mapTo(HashSet()) { it.uri } }) { Icon(Icons.Rounded.SelectAll, "Select all") }
                     IconButton(enabled = chosen.isNotEmpty(), onClick = { picked = emptySet(); play(chosen, chosen[0].uri, false) }) { Icon(Icons.Rounded.PlayArrow, "Play selected") }
                     IconButton(enabled = chosen.isNotEmpty(), onClick = { adding = chosen }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add selected to playlist") }
@@ -328,9 +329,19 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         item(key = "library_controls", span = full) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (playlist == null) {
-                    val active = listOfNotNull(sort.label, "Favourites".takeIf { onlyFavourites }, folder).joinToString(" · ")
-                    Box(Modifier.weight(1f)) {
-                        HomeDisclosure("Filters", filtersExpanded, { filtersExpanded = !filtersExpanded }, active)
+                    LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        item {
+                            Box {
+                                AssistChip(onClick = { sortExpanded = true }, label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.SwapVert, "Sort") }, trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) })
+                                DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
+                                    LibrarySort.entries.forEach { choice ->
+                                        DropdownMenuItem(text = { Text(choice.label) }, onClick = { sort = choice; sortExpanded = false },
+                                            leadingIcon = { if (choice == sort) Icon(Icons.Rounded.Check, null) })
+                                    }
+                                }
+                            }
+                        }
+                        item { FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") }, leadingIcon = { Icon(Icons.Rounded.Star, null) }) }
                     }
                 } else {
                     val open = checkNotNull(playlist)
@@ -349,39 +360,40 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                         }
                     }
                 }
-                FilledTonalIconButton(onClick = { wide = !wide }) {
-                    Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show large")
+                FilledTonalIconButton(onClick = { toggleLayout() }) {
+                    Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
                 }
             }
         }
-        if (playlist == null && filtersExpanded) item(key = "filters", span = full) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (playlist == null && folders.isNotEmpty()) item(key = "folders", span = full) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (music) "Albums" else "Folders", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { AssistChip(onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] }, label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.SwapVert, "Sort by") }) }
-                    item { FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") }, leadingIcon = { Icon(Icons.Rounded.Star, null) }) }
-                }
-                if (folders.isNotEmpty()) {
-                    Text(if (music) "Albums" else "Folders", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All") }) }
-                        items(folders, key = { "folder $it" }) { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
-                    }
+                    item { FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All") }) }
+                    items(folders, key = { "folder $it" }) { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
                 }
             }
         }
         if (playlist != null && groups.isNotEmpty()) item(key = "groups", span = full) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Groups", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { FilterChip(selected = group == null, onClick = { group = null }, label = { Text("All") }) }
                 items(groups, key = { it.first }) { (g, n) -> FilterChip(selected = group == g, onClick = { group = if (group == g) null else g }, label = { Text("$g  $n") }) }
             }
         }
+            }
         if (if (playlist != null) entries?.first != playlist else if (music) songs == null else all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (shown.isEmpty()) item(key = "empty", span = full) {
-            Text(if (playlist?.let(lists::source).orEmpty().isNotEmpty() && query.isEmpty() && entries?.second.isNullOrEmpty()) "Tap Refresh to load this list." else if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(if (music) Icons.Rounded.MusicNote else Icons.Rounded.VideoLibrary, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (playlist?.let(lists::source).orEmpty().isNotEmpty() && query.isEmpty() && entries?.second.isNullOrEmpty()) "Tap Refresh to load this list." else if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (query.isNotBlank() || onlyFavourites || folder != null || group != null) TextButton(onClick = { query = ""; onlyFavourites = false; folder = null; group = null }) { Text("Clear filters") }
+            }
         }
-        if (playlist != null && groups.isNotEmpty()) {
+        if (playlist != null) {
             // Channels stand under the name of their group, as cards or as rows.
-            items(rows, key = { it.key }, span = { GridItemSpan(if (it.video == null) maxLineSpan else 1) }, contentType = { it.video == null }) { row ->
+            items(if (groups.isEmpty()) ChannelRules.rows(shown, titles = false) else rows, key = { it.key }, span = { GridItemSpan(if (it.video == null) maxLineSpan else 1) }, contentType = { it.video == null }) { row ->
                 val v = row.video
                 if (v == null) Text(row.group.ifEmpty { "Other" }, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 else ChannelCard(v, wide, v.uri in favourites, v.uri in picked, v.uri in silent,
@@ -390,7 +402,11 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 ) { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else if (ChannelRules.page(v.uri) != null) webPage = v else playVideo(v.uri, shown) }
             }
         } else items(shown, key = { it.uri }) { v ->
-            VideoCard(
+            if (wide) MediaListRow(context, v, music, v.uri in favourites, v.uri in picked, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
+                onFavourite = { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
+                onHold = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else held = recent.firstOrNull { it.uri == v.uri }?.copy(title = v.title) ?: RecentVideo(v.uri, v.title) },
+                onClick = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else playVideo(v.uri, shown) })
+            else VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
                 modifier = Modifier.animateItem().then(if (v.uri in picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier),
@@ -540,6 +556,30 @@ private fun HomeShelf(icon: ImageVector, label: String, count: Int, expanded: Bo
 @Composable
 private fun HomeSectionTitle(label: String) {
     Text(label, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+}
+
+internal fun libraryUsesList(playlist: Boolean, music: Boolean, videoList: Boolean, musicList: Boolean, playlistList: Boolean): Boolean =
+    when { playlist -> playlistList; music -> musicList; else -> videoList }
+
+internal fun libraryCount(count: Int, singular: String): String =
+    "$count " + if (count == 1) singular else if (singular == "entry") "entries" else singular + "s"
+
+@Composable
+private fun MediaListRow(context: Context, v: LibraryVideo, music: Boolean, favourite: Boolean, picked: Boolean, progress: Float,
+    onFavourite: () -> Unit, onHold: () -> Unit, onClick: () -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (picked) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = onClick, onLongClick = onHold, onLongClickLabel = "Options")) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(if (music) 56.dp else 96.dp, 56.dp).clip(RoundedCornerShape(12.dp))) { Picture(context, v.uri, v.title, 192) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(listOf(v.folder, LibraryRules.detail(v)).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (progress > 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+            IconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
 }
 
 @Composable

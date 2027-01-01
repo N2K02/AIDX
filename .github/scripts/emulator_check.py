@@ -278,7 +278,7 @@ def choices_stay():
     launch(PACKAGE, ".MainActivity")
     tap("Playlists")
     tap("tv")
-    tap("Show large")
+    tap("Show as grid")
     tap("Live One")
     plays("Live One after a restart")
     x, y, on = picture()
@@ -372,7 +372,7 @@ def channels():
     """Channels: live, off air, HLS without saying so, closed, a web page, YouTube"""
     wait_for("the logo was asked for", lambda: "/a.png" in Internet.asked, 15)
     screenshot("cards")
-    tap("Show large")
+    tap("Show as grid")
     tap("Live One")
     plays("Live One")
     screenshot("live")
