@@ -1,6 +1,6 @@
 import unittest
 
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast
 
 
 class ReliabilityContractTest(unittest.TestCase):
@@ -28,6 +28,23 @@ class ReliabilityContractTest(unittest.TestCase):
                     points[:-1] + [("Quit", 800, 1700)]):
             with self.assertRaises(AssertionError):
                 check_shell_layout(bad, 1080, 2200, "Home")
+
+    def test_status_bar_actual_foreground_and_background(self):
+        import struct
+        def pixels(bg, fg):
+            width, height = 200, 500
+            data = bytearray([bg, bg, bg, 255] * width * height)
+            for y in range(5, 12):
+                for x in range(10, 25):
+                    at = 4 * (y * width + x)
+                    data[at:at+3] = bytes([fg] * 3)
+            return struct.pack("<III", width, height, 1) + b"\0"*4 + data
+        self.assertTrue(status_bar_contrast(pixels(20, 240), True))
+        self.assertTrue(status_bar_contrast(pixels(235, 10), False))
+        self.assertFalse(status_bar_contrast(pixels(20, 0), True))
+        self.assertFalse(status_bar_contrast(pixels(235, 255), False))
+        with self.assertRaises(ValueError):
+            status_bar_contrast(b"invalid", True)
 
 
 if __name__ == "__main__":

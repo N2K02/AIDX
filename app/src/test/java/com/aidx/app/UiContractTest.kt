@@ -38,7 +38,32 @@ class UiContractTest {
 
     @Test fun updatesComeLastAfterADivider() {
         val menu = main.substringAfter("Screen.SETTINGS -> {").substringBefore("Screen.PLAYBACK -> PlaybackPage")
-        assertTrue(menu.indexOf("HorizontalDivider(") in 0 until menu.indexOf("\"About & updates\""))
+        assertTrue(menu.indexOf("N2K02SettingsDivider()") in 0 until menu.indexOf("\"About & updates\""))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"Player\")"))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"Library & access\")"))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"App\")"))
+        assertTrue(menu.contains("N2K02UpdateBadge(updaterState)"))
+    }
+
+    @Test fun systemThemeCannotBeOverriddenByOldBackup() {
+        val theme = src("app/src/main/java/com/aidx/app/Theme.kt")
+        val prefs = src("app/src/main/java/com/aidx/app/AppSettings.kt")
+        val pages = src("app/src/main/java/com/aidx/app/SettingsPages.kt")
+        assertTrue(theme.contains("N2K02Theme(darkTheme = isSystemInDarkTheme())"))
+        assertTrue(theme.contains("N2K02DashboardTheme(content = content)"))
+        assertTrue(main.contains("val dark = isSystemInDarkTheme()"))
+        assertTrue(main.contains("isAppearanceLightStatusBars = !dark"))
+        assertTrue(main.contains("isAppearanceLightNavigationBars = !dark"))
+        assertFalse(main.contains("Shade.") || prefs.contains("var shade") || pages.contains("onShade"))
+        assertFalse(pages.contains("Choice(\"Look\""))
+        assertTrue(main.contains("Backup & permissions"))
+        for (value in listOf("SYSTEM", "LIGHT", "DARK", "unknown")) {
+            val legacy = BackupText.read("AIDX backup 1\naidx_settings\tshade\ts\t$value\naidx_settings\tautoNext\tb\tfalse\n", setOf("aidx_settings"))!!
+            val restorable = legacy.getValue("aidx_settings").filterKeys { Backup.transferable("aidx_settings", it) }
+            assertEquals(mapOf("autoNext" to false), restorable)
+        }
+        assertTrue(Backup.transferable("aidx_bookmarks", "shade"))
+        assertFalse(Backup.transferable("aidx_settings", "remote"))
     }
 
     @Test fun pictureInPictureIsWired() {

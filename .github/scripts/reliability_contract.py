@@ -40,3 +40,21 @@ def check_shell_layout(points, width, height, title):
     home, settings, quit = (point(label, False) for label in ("Home", "Settings", "Quit"))
     if not home[0] < settings[0] < quit[0] or max(home[1], settings[1], quit[1]) - min(home[1], settings[1], quit[1]) > height * 0.035:
         raise AssertionError("bottom navigation must align Home, Settings, Quit")
+
+
+def status_bar_contrast(raw, dark):
+    """Raw Android screencap pixels: real upper-left status clock, not player content."""
+    import struct
+    if len(raw) < 12:
+        raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
+        raise ValueError("unexpected raw screenshot layout")
+    # Status-bar height on the emulator scales with density; this upper-left
+    # crop excludes the navigation/mini-player and nearly all app app-bar text.
+    levels = sorted(sum(raw[header + (y * width + x) * 4:header + (y * width + x) * 4 + 3]) // 3
+                    for y in range(height // 25) for x in range(width // 5))
+    background = levels[len(levels) // 2]
+    marks = sum(value >= 195 for value in levels) if dark else sum(value <= 65 for value in levels)
+    return (background <= 90 if dark else background >= 165) and marks >= max(25, width * height // 80000)

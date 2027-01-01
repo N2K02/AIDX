@@ -12,13 +12,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,13 +38,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.n2k02.updater.N2K02UpdateScreen
 import dev.n2k02.updater.hasPendingUpdate
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val recent = mutableStateOf(emptyList<RecentVideo>())
-    private val shade = mutableStateOf(Shade.SYSTEM)
     /** The icon's menu asked for a link. */
     private val shortcutLink = mutableStateOf(false)
     /** A list that came from another app and is to be shown. */
@@ -57,12 +57,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LiveUpdater.init(this)
-        shade.value = AppSettings(this).shade
         enableEdgeToEdge()
         setContent {
-            val dark = when (shade.value) { Shade.SYSTEM -> isSystemInDarkTheme(); Shade.LIGHT -> false; Shade.DARK -> true }
+            val dark = isSystemInDarkTheme()
             SideEffect { WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
-            AidxTheme(shade.value) { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, { shade.value = it }, shortcutLink, shownList) }
+            AidxTheme { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, shortcutLink, shownList) }
         }
         if (savedInstanceState == null) shortcut(intent)
     }
@@ -123,14 +122,14 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     LIBRARY("Library & history", Icons.Rounded.VideoLibrary),
     PARENTAL("Parental control", Icons.Rounded.ChildCare),
     REMOTE("Remote control", Icons.Rounded.SettingsRemote),
-    APP("Look, backup & permissions", Icons.Rounded.Palette),
+    APP("Backup & permissions", Icons.Rounded.Save),
     FORMATS("Formats", Icons.Rounded.VideoFile),
     UPDATES("About & updates", Icons.Rounded.Info),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Shade) -> Unit, shortcutLink: MutableState<Boolean>, shownList: MutableState<String?>) {
+private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink: MutableState<Boolean>, shownList: MutableState<String?>) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val settings = remember(context) { AppSettings(context) }
@@ -225,29 +224,39 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
         }
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (screen) {
                 Screen.HOME, Screen.NETWORK, Screen.PRIVATE -> Unit
                 Screen.SETTINGS -> {
-                    SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
-                    SettingsLink(Screen.PLAYBACK, "Leaving the app, next video, screen, mobile data") { page = it }
-                    SettingsLink(Screen.STREAMING, "Network modes, boost and video cache") { page = it }
-                    SettingsLink(Screen.CONTROLS, "Swipes, taps, how far to skip") { page = it }
-                    SettingsLink(Screen.LANGUAGE, "Preferred languages, subtitle files") { page = it }
-                    SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
-                    SettingsLink(Screen.PARENTAL, "A PIN for settings, links and deleting") { page = it }
-                    SettingsLink(Screen.REMOTE, "Control AIDX from a browser on your Wi-Fi") { page = it }
-                    SettingsLink(Screen.APP, "Light or dark, save and restore everything") { page = it }
-                    SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
-                    HorizontalDivider(Modifier.padding(top = 8.dp))
-                    ListItem(
-                        headlineContent = { Text("About & updates") },
-                        supportingContent = { Text(if (updaterState.hasPendingUpdate()) "Update available" else "Version and update checks") },
-                        leadingContent = { Icon(Icons.Rounded.Info, null) },
-                        trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) },
-                        modifier = Modifier.clickable { page = Screen.UPDATES },
-                    )
+                    N2K02SettingsGroup("Player") {
+                        SettingsLink(Screen.BRAIN, "Decides which processor does what, by itself") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.PLAYBACK, "Leaving the app, next video, screen, mobile data") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.STREAMING, "Network modes, boost and video cache") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.CONTROLS, "Swipes, taps, how far to skip") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.LANGUAGE, "Preferred languages, subtitle files") { page = it }
+                    }
+                    N2K02SettingsGroup("Library & access") {
+                        SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.PARENTAL, "A PIN for settings, links and deleting") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.REMOTE, "Control AIDX from a browser on your Wi-Fi") { page = it }
+                    }
+                    N2K02SettingsGroup("App") {
+                        SettingsLink(Screen.APP, "Save and restore everything, app permissions") { page = it }
+                        N2K02SettingsDivider()
+                        SettingsLink(Screen.FORMATS, "What AIDX decodes itself") { page = it }
+                        N2K02SettingsDivider()
+                        N2K02SettingsRow(title = "About & updates", icon = Icons.Rounded.Info,
+                            subtitle = if (updaterState.hasPendingUpdate()) "Update available" else "Version and update checks",
+                            onClick = { page = Screen.UPDATES },
+                            trailing = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) })
+                    }
                 }
                 Screen.PLAYBACK -> PlaybackPage(settings)
                 Screen.STREAMING -> StreamingPage(settings)
@@ -256,14 +265,14 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                 Screen.LIBRARY -> LibraryPage(settings, recent, reload)
                 Screen.PARENTAL -> ParentalPage()
                 Screen.REMOTE -> RemotePage(settings)
-                Screen.APP -> AppPage(settings, onShade, reload)
+                Screen.APP -> AppPage(reload)
                 Screen.BRAIN -> BrainPage(settings)
-                Screen.FORMATS -> Coverage.entries.forEach {
-                    ListItem(
-                        headlineContent = { Text(it.format) },
-                        supportingContent = { Text(it.detail) },
-                        trailingContent = { if (it.own) Text("AIDX", color = MaterialTheme.colorScheme.primary) },
-                    )
+                Screen.FORMATS -> N2K02SettingsGroup {
+                    Coverage.entries.forEachIndexed { index, entry ->
+                        if (index > 0) N2K02SettingsDivider()
+                        N2K02SettingsRow(title = entry.format, subtitle = entry.detail,
+                            trailing = { if (entry.own) Text("AIDX", color = MaterialTheme.colorScheme.primary) })
+                    }
                 }
                 Screen.UPDATES -> {
                     LaunchedEffect(Unit) {
@@ -288,12 +297,8 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
 }
 
 @Composable
-private fun SettingsLink(target: Screen, detail: String, open: (Screen) -> Unit) = ListItem(
-    headlineContent = { Text(target.title) },
-    supportingContent = { Text(detail) },
-    leadingContent = { Icon(target.icon, null) },
-    modifier = Modifier.clickable { open(target) },
-)
+private fun SettingsLink(target: Screen, detail: String, open: (Screen) -> Unit) =
+    N2K02SettingsRow(title = target.title, subtitle = detail, icon = target.icon, onClick = { open(target) })
 
 /** Nothing to choose: what works on a video, what was learned, and what was decided last. */
 @Composable
@@ -303,22 +308,27 @@ private fun BrainPage(settings: AppSettings) {
     var learned by remember { mutableStateOf(listOf(settings.brain, settings.experience, settings.costs, settings.mix, settings.chip).any { it.isNotEmpty() }) }
     val events = remember { EngineStats.history() }
     Text("AIDX is one engine with four parts. The brain gives each part of the work to whatever does it best on this phone, and lets another part step in when one cannot. There is nothing to set.", style = MaterialTheme.typography.bodyMedium)
-    Node("CPU", "Decodes pictures and sound with AIDX's own code, on up to $cores cores. Also listens for automatic subtitles.", Color(0xFF4FC3F7))
-    Node("Chip", "The phone's video chip decodes what would be hard work for the processor.", Color(0xFFCE93D8))
-    Node("GPU", "Lifts haze, revives dull colours, cleans compression damage, sharpens and enlarges, whoever decoded the picture.", Color(0xFF81C784))
-    Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and upscales videos to twice their size when the screen is sharper and it is fast enough.", Color(0xFFFFB74D))
-    if (lessons.isNotEmpty()) {
-        Text("What it learned", style = MaterialTheme.typography.titleMedium)
-        lessons.forEach { (what, helped, tried) -> Text("$what: helped $helped of $tried times", style = MaterialTheme.typography.bodyMedium) }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        Node("CPU", "Decodes pictures and sound with AIDX's own code, on up to $cores cores. Also listens for automatic subtitles.", N2K02DashboardTone.INFO)
+        Node("Chip", "The phone's video chip decodes what would be hard work for the processor.", N2K02DashboardTone.NEUTRAL)
+        Node("GPU", "Lifts haze, revives dull colours, cleans compression damage, sharpens and enlarges, whoever decoded the picture.", N2K02DashboardTone.GOOD)
+        Node("NPU", if (Processors.npuName.isEmpty()) "Not offered to apps by this phone. The CPU judges the pictures instead." else "Judges how damaged a video is while it plays, and upscales videos to twice their size when the screen is sharper and it is fast enough.", if (Processors.npuName.isEmpty()) N2K02DashboardTone.NEUTRAL else N2K02DashboardTone.INFO)
     }
-    if (events.isNotEmpty()) {
-        Text("Latest decisions", style = MaterialTheme.typography.titleMedium)
+    if (lessons.isNotEmpty() || learned) N2K02SettingsGroup("What it learned") {
+        lessons.forEach { (what, helped, tried) ->
+            N2K02SettingsRow(title = what, subtitle = "Helped $helped of $tried times")
+            N2K02SettingsDivider()
+        }
+        if (learned) TextButton(onClick = { settings.forgetLessons(); lessons = emptyList(); learned = false }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Forget what it learned") }
+    }
+    if (events.isNotEmpty()) N2K02SettingsGroup("Latest decisions") {
         val now = remember { android.os.SystemClock.elapsedRealtime() }
-        events.take(8).forEach { Text("${TimeText.clock(now - it.atMs)} ago   ${it.text}", style = MaterialTheme.typography.bodyMedium) }
+        events.take(8).forEachIndexed { i, event ->
+            if (i > 0) N2K02SettingsDivider()
+            N2K02SettingsRow(title = event.text, subtitle = "${TimeText.clock(now - event.atMs)} ago")
+        }
     }
-    if (learned) TextButton(onClick = { settings.forgetLessons(); lessons = emptyList(); learned = false }) { Text("Forget what it learned") }
-    HorizontalDivider()
-    SpeedTestCard()
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) { SpeedTestCard() }
 }
 
 /** Decodes public clips in every format and shows whether this phone is fast enough for them. */
@@ -348,10 +358,14 @@ private fun SpeedTestCard() {
 }
 
 @Composable
-private fun Node(name: String, work: String, colour: Color) = Card(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(colour), contentAlignment = Alignment.Center) { Text(name, color = Color.Black, style = MaterialTheme.typography.labelLarge) }
-        Spacer(Modifier.width(14.dp))
-        Text(work, style = MaterialTheme.typography.bodyMedium)
+private fun Node(name: String, work: String, tone: N2K02DashboardTone) {
+    val colors = tone.colorsFor(MaterialTheme.colorScheme.surfaceContainerLow)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = RoundedCornerShape(15.dp), color = colors.container, contentColor = colors.ink) {
+            Box(Modifier.widthIn(min = 50.dp).padding(vertical = 14.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Text(name, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Text(work, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }

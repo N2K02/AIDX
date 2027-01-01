@@ -52,9 +52,6 @@ internal class AppSettings(context: Context) {
     var turn: Turn
         get() = parseEnum(prefs.getString("turn", null), Turn.PHONE)
         set(v) = prefs.edit().putString("turn", v.name).apply()
-    var shade: Shade
-        get() = parseEnum(prefs.getString("shade", null), Shade.SYSTEM)
-        set(v) = prefs.edit().putString("shade", v.name).apply()
     var askMobile by flag("askMobile", false)
     var networkBoost by flag("networkBoost", false)
     var rangeCache by flag("rangeCache", false)

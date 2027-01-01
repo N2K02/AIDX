@@ -5,7 +5,7 @@ import unittest
 import zipfile
 
 from performance_contract import (apk_metrics, compare_apks, compare_runs, cpu_delta, elf_load_alignments,
-                                  jni_names, playback_report, proc_stat)
+                                  jni_names, playback_report, proc_stat, require_verified_updater_pair)
 
 
 def elf(align, machine=183):
@@ -19,7 +19,7 @@ def elf(align, machine=183):
     return data
 
 
-def apk(path, alignment=16384, extra=False, wrong_machine=False, licenses=True, network=False):
+def apk(path, alignment=16384, extra=False, wrong_machine=False, licenses=True, network=False, updater=False, partial=False):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as f:
         for abi in ("arm64-v8a", "x86_64"):
             machine = 183 if abi == "arm64-v8a" or wrong_machine else 62
@@ -27,6 +27,9 @@ def apk(path, alignment=16384, extra=False, wrong_machine=False, licenses=True, 
         if network:
             for abi in ("arm64-v8a", "x86_64"):
                 f.writestr(f"lib/{abi}/libn2k02_network_jni.so", elf(alignment, 183 if abi == "arm64-v8a" else 62))
+        if updater:
+            for abi in (("arm64-v8a",) if partial else ("arm64-v8a", "x86_64")):
+                f.writestr(f"lib/{abi}/libn2k02_updater_metadata.so", elf(alignment, 183 if abi == "arm64-v8a" else 62))
         if extra:
             f.writestr("lib/x86_64/librust.so", elf(16384, 62))
         if licenses:
@@ -44,6 +47,14 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(0, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["apk_bytes"])
             apk(trial, network=True)
             self.assertEqual(240, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["new_networkcore_uncompressed_bytes"])
+            apk(trial, network=True, updater=True)
+            self.assertEqual(240, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["new_updater_uncompressed_bytes"])
+            require_verified_updater_pair(trial)
+            apk(trial, updater=True, partial=True)
+            with self.assertRaisesRegex(AssertionError, "native feature or ABI"):
+                compare_apks(base, trial)
+            with self.assertRaisesRegex(AssertionError, "updater native metadata ABI"):
+                require_verified_updater_pair(trial)
             apk(trial, alignment=4096)
             with self.assertRaisesRegex(AssertionError, "16 KiB"):
                 compare_apks(base, trial)

@@ -49,7 +49,10 @@ internal object Backup {
     /** Figures and lessons of this phone, permissions that do not travel, and switches a file must not turn on by itself. */
     private val stays = setOf("plays", "brain", "experience", "costs2", "mix2", "chip", "subtitleFolders", "remote")
 
-    fun write(context: Context): String = BackupText.write(files.associateWith { f -> context.getSharedPreferences(f, Context.MODE_PRIVATE).all.filterKeys { it !in stays } })
+    /** Obsolete app-only theme choices never override the system or travel in a backup. */
+    internal fun transferable(file: String, key: String) = key !in stays && !(file == "aidx_settings" && key == "shade")
+
+    fun write(context: Context): String = BackupText.write(files.associateWith { f -> context.getSharedPreferences(f, Context.MODE_PRIVATE).all.filterKeys { transferable(f, it) } })
 
     fun restore(context: Context, text: String): Boolean {
         val all = BackupText.read(text, files.toSet()) ?: return false
@@ -57,7 +60,7 @@ internal object Backup {
             val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
             val now = prefs.all
             prefs.edit().apply {
-                for ((k, v) in values) if (k !in stays && (now[k] == null || kind(now[k]) == kind(v))) put(k, v)
+                for ((k, v) in values) if (transferable(file, k) && (now[k] == null || kind(now[k]) == kind(v))) put(k, v)
             }.apply()
         }
         return true

@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast
 from playback_probe import current_sessions, check_continuity, link_field, named_toggle
 from progressive_fixture import make_video, reply as progressive_reply
 
@@ -441,11 +441,17 @@ def from_a_file():
 
 
 def open_settings_menu():
+    def on_menu():
+        visible = texts()
+        return (visible.count("Settings") >= 2 and "AIDX" in visible
+                and any(text in ("Player", "Library & access", "App")
+                        or text.startswith(("Brain", "Playback", "About & updates", "Streaming & downloads"))
+                        for text in visible))
     def opened():
-        if any(label in texts() for label in ("Brain", "Streaming & downloads", "Playback")):
+        if on_menu():
             return True
         tap("Settings", last=True)
-        return any(label in texts() for label in ("Brain", "Streaming & downloads", "Playback"))
+        return on_menu()
     wait_for("real Settings menu opened", opened, 40)
 
 
@@ -453,11 +459,7 @@ def open_settings_menu():
 def shared_updates_page():
     """Real shrunk About & updates page exposes installed build and channel controls."""
     open_settings_menu()
-    for _ in range(5):
-        if any("About & updates" in label for label in texts()):
-            break
-        shell("input swipe 540 1750 540 650 300")
-        time.sleep(0.8)
+    scroll_settings("About & updates")
     tap("About & updates", exact=False)
     see("Installed")
     seen = shell(f"dumpsys package {PACKAGE} | grep 'versionCode=' | head -1")
@@ -485,12 +487,78 @@ def shared_updates_page():
         if current[2] != initial:
             shell(f"input tap {current[0]} {current[1]}")
             wait_for("original experimental channel restored", lambda: is_enabled(initial), 20)
-    # Network freshness is deliberately not assumed: publication/check may be
-    # pending or unavailable, and real downloads and signing are covered by the
-    # library's synthetic transfer tests. Never install an unrelated public APK.
+    # Require an actual native metadata scan if the real product feed is reachable;
+    # the independent signed shared library fixture exercises object+array and fallback.
+    # No real APK download/install is triggered here.
+    logs = shell("logcat -d -s N2K02Updater:I", check=False)
+    native = "Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs
+    with open(os.path.join(OUT, "updater-native-metadata.json"), "w") as output:
+        json.dump({"actual_native_metadata_scan": native}, output)
+    print("Actual public updater native metadata scan: " + str(native), flush=True)
     back()
     tap("Home", last=True)
     see("Link")
+
+
+
+def check_status_bar(dark):
+    wait_for("visible clock contrast in system " + ("dark" if dark else "light"),
+             lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True), dark), 20)
+
+
+def scroll_settings(label):
+    for first, last in ((1750, 650), (650, 1750)):
+        for _ in range(7):
+            if any(text == label or text.startswith(label + ",") or text.startswith(label + "\n")
+                   for text in texts()):
+                return
+            shell(f"input swipe 540 {first} 540 {last} 300")
+            time.sleep(.8)
+    raise CheckFailed("Missing grouped Settings item: " + label)
+
+
+def legacy_theme_backup():
+    """A real old backup can restore other preferences but cannot re-enable its old dark override."""
+    shell("cmd uimode night no")
+    time.sleep(2)
+    open_settings_menu()
+    scroll_settings("Playback")
+    tap("Playback", exact=False)
+    before = wait_for("labelled grouped Play next switch", lambda: named_toggle(tree(), "Play next"), 20)
+    initial = before[2]
+    back()
+    scroll_settings("Backup & permissions")
+    tap("Backup & permissions", exact=False)
+    see("Permissions")
+    if any(text in ("Look", "Light", "Dark", "Like the phone") for text in texts()):
+        raise CheckFailed("Retired app theme selector still visible")
+    screenshot("grouped-backup-permissions")
+    name = "legacy-theme-fixture.txt"
+    path = os.path.join(FOLDER, name)
+    with open(path, "w") as output:
+        output.write("AIDX backup 1\naidx_settings\tshade\ts\tDARK\naidx_settings\tautoNext\tb\t" + str(not initial).lower() + "\n")
+    adb("push", path, "/sdcard/Download/" + name)
+    shell("content call --uri content://media --method scan_file --arg /sdcard/Download/" + name, check=False)
+    tap("Restore", exact=False)
+    if not any(name in text for text in texts()):
+        tap("Show roots")
+        tap("Downloads")
+    tap(name, exact=False)
+    see("Backup & permissions")
+    check_status_bar(False)  # old DARK entry must not affect the system-light app
+    back()
+    open_settings_menu()
+    scroll_settings("Playback")
+    tap("Playback", exact=False)
+    def changed():
+        current = named_toggle(tree(), "Play next")
+        return current if current and current[2] != initial else None
+    current = wait_for("other old backup preference restored", changed, 20)
+    shell(f"input tap {current[0]} {current[1]}")
+    wait_for("original Play next restored via real grouped toggle",
+             lambda: (control := named_toggle(tree(), "Play next")) and control[2] == initial, 20)
+    screenshot("grouped-playback-toggle")
+    tap("Home", last=True)
 
 
 def reliability():
@@ -527,9 +595,10 @@ def reliability():
     frame("Home", "reliability-home")
     tap("Settings", last=True)
     frame("Settings", "reliability-settings")
-    tap("Playback")
+    tap("Playback", exact=False)
     frame("Playback", "reliability-playback-settings")
     back()
+    legacy_theme_backup()
     # CI has a disposable fresh device; restore its settings after the layout check.
     font = shell("settings get system font_scale").strip()
     try:
@@ -537,8 +606,16 @@ def reliability():
         time.sleep(3)
         tap("Home", last=True)
         frame("Home", "reliability-home-dark-large")
+        check_status_bar(True)
         tap("Settings", last=True)
         frame("Settings", "reliability-settings-dark-large")
+        check_status_bar(True)
+        tap("Playback", exact=False)
+        frame("Playback", "reliability-playback-dark-large")
+        shell("cmd uimode night no")
+        time.sleep(3)
+        check_status_bar(False)
+        frame("Playback", "reliability-playback-light-large")
     finally:
         if re.fullmatch(r"[0-9.]+", font):
             shell(f"settings put system font_scale {font}")

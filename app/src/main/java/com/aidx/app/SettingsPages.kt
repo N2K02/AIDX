@@ -29,21 +29,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import dev.n2k02.theme.N2K02SettingsDivider
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = if (detail.isEmpty()) null else ({ Text(detail) }),
-    trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-)
+internal fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) =
+    N2K02SettingsToggleRow(title = title, subtitle = detail, checked = checked, onCheckedChange = onChange)
 
 @Composable
 private fun Choice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-    Text(title)
+    Text(title, style = MaterialTheme.typography.bodyLarge)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, l -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(l) }) }
     }
@@ -60,17 +65,29 @@ internal fun PlaybackPage(settings: AppSettings) {
     var headset by remember { mutableStateOf(settings.headsetResume) }
     var turn by remember { mutableStateOf(settings.turn) }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { /* sound continues either way */ }
-    Toggle("Picture in picture", "Keep the video in a small window when you leave the app", pip) { pip = it; settings.pip = it }
-    Toggle("Background sound", "Keep playing sound when the video is not visible", background) {
-        background = it; settings.background = it
-        if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    N2K02SettingsGroup("Leaving the app") {
+        Toggle("Picture in picture", "Keep the video in a small window when you leave the app", pip) { pip = it; settings.pip = it }
+        N2K02SettingsDivider()
+        Toggle("Background sound", "Keep playing sound when the video is not visible", background) {
+            background = it; settings.background = it
+            if (it && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
-    Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
-    Toggle("Continue where you stopped", "", resume) { resume = it; settings.resume = it }
-    Toggle("Keep the speed", "The next video plays at the speed you chose last", speed) { speed = it; settings.keepSpeed = it }
-    Toggle("Headphones back in", "Continue when headphones return after they were unplugged", headset) { headset = it; settings.headsetResume = it }
-    Toggle("Ask before using mobile data", "For videos from the internet", mobile) { mobile = it; settings.askMobile = it }
-    Choice("Screen", Turn.entries.map { it.label }, turn.ordinal) { turn = Turn.entries[it]; settings.turn = turn }
+    N2K02SettingsGroup("Playback continuity") {
+        Toggle("Play next", "Continue with the next video in the list", next) { next = it; settings.autoNext = it }
+        N2K02SettingsDivider()
+        Toggle("Continue where you stopped", "", resume) { resume = it; settings.resume = it }
+        N2K02SettingsDivider()
+        Toggle("Keep the speed", "The next video plays at the speed you chose last", speed) { speed = it; settings.keepSpeed = it }
+        N2K02SettingsDivider()
+        Toggle("Headphones back in", "Continue when headphones return after they were unplugged", headset) { headset = it; settings.headsetResume = it }
+    }
+    N2K02SettingsGroup("Screen & data") {
+        Toggle("Ask before using mobile data", "For videos from the internet", mobile) { mobile = it; settings.askMobile = it }
+        N2K02SettingsDivider()
+        Choice("Screen", Turn.entries.map { it.label }, turn.ordinal) { turn = Turn.entries[it]; settings.turn = turn }
+    }
+
 }
 
 @Composable
@@ -84,18 +101,30 @@ internal fun ControlsPage(settings: AppSettings) {
     var hold by remember { mutableFloatStateOf(settings.holdSpeed) }
     var skip by remember { mutableFloatStateOf(settings.skipSeconds) }
     var hide by remember { mutableFloatStateOf(settings.hideSeconds) }
-    Toggle("Swipe sideways", "Moves through the video", seek) { seek = it; settings.swipeSeek = it }
-    Toggle("Swipe on the right", "Changes the volume. A second swipe at full volume makes it louder still", volume) { volume = it; settings.swipeVolume = it }
-    Toggle("Swipe on the left", "Changes the brightness", light) { light = it; settings.swipeBrightness = it }
-    Toggle("Remember the brightness", "", keep) { keep = it; settings.keepBrightness = it; if (!it) settings.brightness = -1f }
-    Toggle("Double-tap the sides", "Skips. Without it, a double tap plays or pauses everywhere", tap) { tap = it; settings.tapSkip = it }
-    Toggle("Two fingers", "Zoom into the picture", pinch) { pinch = it; settings.pinch = it }
-    val skips = listOf(5f, 10f, 15f, 30f, 60f)
-    Choice("Skip by", skips.map { "${it.toInt()} s" }, skips.indexOf(skip)) { skip = skips[it]; settings.skipSeconds = skip }
-    val speeds = listOf(1.5f, 2f, 3f, 4f)
-    Choice("Speed while you hold the picture", speeds.map { "$it×".replace(".0", "") }, speeds.indexOf(hold)) { hold = speeds[it]; settings.holdSpeed = hold }
-    val times = listOf(2f, 3.5f, 6f, 10f)
-    Choice("Hide the buttons after", times.map { "$it s".replace(".0", "") }, times.indexOf(hide)) { hide = times[it]; settings.hideSeconds = hide }
+    N2K02SettingsGroup("Gestures") {
+        Toggle("Swipe sideways", "Moves through the video", seek) { seek = it; settings.swipeSeek = it }
+        N2K02SettingsDivider()
+        Toggle("Swipe on the right", "Changes the volume. A second swipe at full volume makes it louder still", volume) { volume = it; settings.swipeVolume = it }
+        N2K02SettingsDivider()
+        Toggle("Swipe on the left", "Changes the brightness", light) { light = it; settings.swipeBrightness = it }
+        N2K02SettingsDivider()
+        Toggle("Remember the brightness", "", keep) { keep = it; settings.keepBrightness = it; if (!it) settings.brightness = -1f }
+        N2K02SettingsDivider()
+        Toggle("Double-tap the sides", "Skips. Without it, a double tap plays or pauses everywhere", tap) { tap = it; settings.tapSkip = it }
+        N2K02SettingsDivider()
+        Toggle("Two fingers", "Zoom into the picture", pinch) { pinch = it; settings.pinch = it }
+    }
+    N2K02SettingsGroup("Timing") {
+        val skips = listOf(5f, 10f, 15f, 30f, 60f)
+        Choice("Skip by", skips.map { "${it.toInt()} s" }, skips.indexOf(skip)) { skip = skips[it]; settings.skipSeconds = skip }
+        val speeds = listOf(1.5f, 2f, 3f, 4f)
+        N2K02SettingsDivider()
+        Choice("Speed while you hold the picture", speeds.map { "$it×".replace(".0", "") }, speeds.indexOf(hold)) { hold = speeds[it]; settings.holdSpeed = hold }
+        val times = listOf(2f, 3.5f, 6f, 10f)
+        N2K02SettingsDivider()
+        Choice("Hide the buttons after", times.map { "$it s".replace(".0", "") }, times.indexOf(hide)) { hide = times[it]; settings.hideSeconds = hide }
+    }
+
 }
 
 @Composable
@@ -112,22 +141,28 @@ internal fun LanguagePage(settings: AppSettings) {
             folders = folders + uri.toString(); settings.subtitleFolders = folders
         }
     }
-    Choice("Sound", Languages.all.map { it.second }, Languages.all.indexOfFirst { it.first == sound }) { sound = Languages.all[it].first; settings.audioLanguage = sound }
-    Choice("Subtitles", Languages.all.map { it.second }, Languages.all.indexOfFirst { it.first == text }) { text = Languages.all[it].first; settings.textLanguage = text }
-    HorizontalDivider()
-    Toggle("Find subtitle files", "Opens a file with the video's name by itself: beside videos in shared folders, and in the folders below for videos on this phone", find) { find = it; settings.findSubtitles = it }
-    folders.forEach { f ->
-        val name = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(f)).substringAfter(':').ifEmpty { "Storage" } }.getOrDefault("Folder")
-        ListItem(
-            headlineContent = { Text(name) }, leadingContent = { Icon(Icons.Rounded.Folder, null) },
-            trailingContent = { IconButton(onClick = {
-                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(f), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                folders = folders - f; settings.subtitleFolders = folders
-            }) { Icon(Icons.Rounded.Close, "Remove $name") } },
-        )
+    N2K02SettingsGroup("Preferred languages") {
+        Choice("Sound", Languages.all.map { it.second }, Languages.all.indexOfFirst { it.first == sound }) { sound = Languages.all[it].first; settings.audioLanguage = sound }
+        N2K02SettingsDivider()
+        Choice("Subtitles", Languages.all.map { it.second }, Languages.all.indexOfFirst { it.first == text }) { text = Languages.all[it].first; settings.textLanguage = text }
     }
-    OutlinedButton(onClick = { pick.launch(null) }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Add a folder") }
-    Choice("Letters in old subtitle files", SubtitleLetters.choices.map { it.second }, SubtitleLetters.choices.indexOfFirst { it.first == letters }) { letters = SubtitleLetters.choices[it].first; settings.textLetters = letters }
+    N2K02SettingsGroup("Subtitle files") {
+        Toggle("Find subtitle files", "Opens a file with the video's name by itself: beside videos in shared folders, and in the folders below for videos on this phone", find) { find = it; settings.findSubtitles = it }
+        folders.forEach { f ->
+            N2K02SettingsDivider()
+            val name = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(f)).substringAfter(':').ifEmpty { "Storage" } }.getOrDefault("Folder")
+            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(name) }, leadingContent = { Icon(Icons.Rounded.Folder, null) },
+                trailingContent = { IconButton(onClick = {
+                    runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(f), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    folders = folders - f; settings.subtitleFolders = folders
+                }) { Icon(Icons.Rounded.Close, "Remove $name") } },
+            )
+        }
+        OutlinedButton(onClick = { pick.launch(null) }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Add a folder") }
+        Choice("Letters in old subtitle files", SubtitleLetters.choices.map { it.second }, SubtitleLetters.choices.indexOfFirst { it.first == letters }) { letters = SubtitleLetters.choices[it].first; settings.textLetters = letters }
+    }
+
 }
 
 @Composable
@@ -141,28 +176,34 @@ internal fun LibraryPage(settings: AppSettings, recent: List<RecentVideo>, reloa
     val folders by produceState(emptyList<String>()) {
         value = withContext(Dispatchers.IO) { VideoLibrary(context).let { l -> if (l.allowed()) runCatching { LibraryRules.folders(l.load()) }.getOrDefault(emptyList()) else emptyList() } }
     }
-    Toggle("Remember what was watched", "Keeps the list below and the place where you stopped", history) { history = it; settings.history = it }
-    Toggle("Incognito", "Remembers nothing until AIDX is closed", incognito) { incognito = it; Incognito.on = it }
-    if (folders.isNotEmpty()) {
-        Text("Folders shown", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.titleMedium)
-        folders.forEach { f ->
-            ListItem(headlineContent = { Text(f) }, trailingContent = {
+    N2K02SettingsGroup("Privacy") {
+        Toggle("Remember what was watched", "Keeps the list below and the place where you stopped", history) { history = it; settings.history = it }
+        N2K02SettingsDivider()
+        Toggle("Incognito", "Remembers nothing until AIDX is closed", incognito) { incognito = it; Incognito.on = it }
+    }
+    if (folders.isNotEmpty()) N2K02SettingsGroup("Folders shown") {
+        folders.forEachIndexed { index, f ->
+            if (index > 0) N2K02SettingsDivider()
+            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent), headlineContent = { Text(f) }, trailingContent = {
                 Checkbox(checked = f !in hidden, onCheckedChange = { on -> hidden = if (on) hidden - f else hidden + f; settings.hiddenFolders = hidden })
             })
         }
     }
     if (recent.isEmpty()) return
-    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("History", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = { clearing = true }) { Text("Clear") }
-    }
-    recent.take(100).forEach { v ->
-        ListItem(
-            headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            supportingContent = if (v.durationMs > 0) ({ Text("${TimeText.clock(v.positionMs)} of ${TimeText.clock(v.durationMs)}") }) else null,
-            trailingContent = { IconButton(onClick = { recents.remove(v.uri); reload() }) { Icon(Icons.Rounded.Close, "Remove ${v.title}") } },
-            modifier = Modifier.clickable { PlayQueue.set(listOf(v)); context.startActivity(PlayerActivity.intent(context, Uri.parse(v.uri))) },
-        )
+    N2K02SettingsGroup {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("History", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { clearing = true }) { Text("Clear") }
+        }
+        recent.take(100).forEachIndexed { index, v ->
+            if (index > 0) N2K02SettingsDivider()
+            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                supportingContent = if (v.durationMs > 0) ({ Text("${TimeText.clock(v.positionMs)} of ${TimeText.clock(v.durationMs)}") }) else null,
+                trailingContent = { IconButton(onClick = { recents.remove(v.uri); reload() }) { Icon(Icons.Rounded.Close, "Remove ${v.title}") } },
+                modifier = Modifier.clickable { PlayQueue.set(listOf(v)); context.startActivity(PlayerActivity.intent(context, Uri.parse(v.uri))) },
+            )
+        }
     }
     if (clearing) AlertDialog(
         onDismissRequest = { clearing = false }, title = { Text("Clear the history?") }, text = { Text("AIDX forgets which videos were played and where they stopped. The videos stay.") },
@@ -177,13 +218,15 @@ internal fun ParentalPage() {
     val guard = remember(context) { Guard(context) }
     var on by remember { mutableStateOf(guard.on) }
     var setting by remember { mutableStateOf(false) }
-    Text("A PIN protects the settings, links and network folders, the private folder, and renaming or deleting videos. AIDX asks once and locks again when you are done.", Modifier.padding(horizontal = 16.dp))
-    if (!on) Button(onClick = { setting = true }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Set a PIN") }
-    else Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { setting = true }) { Text("Change PIN") }
-        OutlinedButton(onClick = { guard.clear(); on = false }) { Text("Remove PIN") }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        Text("A PIN protects the settings, links and network folders, the private folder, and renaming or deleting videos. AIDX asks once and locks again when you are done.", Modifier.padding(horizontal = 16.dp))
+        if (!on) Button(onClick = { setting = true }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Set a PIN") }
+        else Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { setting = true }) { Text("Change PIN") }
+            OutlinedButton(onClick = { guard.clear(); on = false }) { Text("Remove PIN") }
+        }
+        Text("A forgotten PIN can only be removed by clearing AIDX's data in Android, which also deletes the videos in the private folder.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Text("A forgotten PIN can only be removed by clearing AIDX's data in Android, which also deletes the videos in the private folder.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (setting) {
         var pin by remember { mutableStateOf("") }
         var again by remember { mutableStateOf("") }
@@ -243,14 +286,16 @@ internal fun RemotePage(settings: AppSettings) {
     fun start() { on = true; settings.remote = true; Remote.refresh(context) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) start() }
     LaunchedEffect(on) { while (on) { Remote.refresh(context); code = Remote.code; paired = Remote.paired; delay(2000) } }
-    Toggle("Remote control", "Choose and control videos from the browser of a computer, tablet or another phone on the same Wi-Fi", on) {
-        if (!it) { on = false; Remote.off(context) } else if (LocalNetwork.needed(context)) ask.launch(LocalNetwork.PERMISSION) else start()
+    N2K02SettingsGroup {
+        Toggle("Remote control", "Choose and control videos from the browser of a computer, tablet or another phone on the same Wi-Fi", on) {
+            if (!it) { on = false; Remote.off(context) } else if (LocalNetwork.needed(context)) ask.launch(LocalNetwork.PERMISSION) else start()
+        }
     }
     if (!on) return
     if (Remote.problem.isNotEmpty()) Text(Remote.problem, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
     if (Remote.address.isEmpty()) return
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Open this address in the browser")
             SelectionContainer { Text(Remote.address, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
             Text("and type this code")
@@ -262,10 +307,9 @@ internal fun RemotePage(settings: AppSettings) {
 }
 
 @Composable
-internal fun AppPage(settings: AppSettings, onShade: (Shade) -> Unit, reload: () -> Unit) {
+internal fun AppPage(reload: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var shade by remember { mutableStateOf(settings.shade) }
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) scope.launch {
@@ -277,26 +321,27 @@ internal fun AppPage(settings: AppSettings, onShade: (Shade) -> Unit, reload: ()
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { Backup.restore(context, Reading.text(context, uri, 8_000_000)) }.getOrDefault(false) }
             say(if (ok) "Settings restored" else "This is not an AIDX backup")
-            if (ok) { shade = settings.shade; onShade(shade); reload() }
+            if (ok) reload()
         }
     }
-    Choice("Look", Shade.entries.map { it.label }, shade.ordinal) { shade = Shade.entries[it]; settings.shade = shade; onShade(shade) }
-    HorizontalDivider()
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Backup", style = MaterialTheme.typography.titleMedium)
-        Text("Settings, history, bookmarks, favourites and playlists. Passwords, keys and the parental PIN are never included.", style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { save.launch("AIDX-backup.txt") }) { Text("Save") }
-            OutlinedButton(onClick = { load.launch(arrayOf("text/plain", "application/octet-stream")) }) { Text("Restore") }
+    N2K02SettingsGroup("Backup") {
+        Text("Settings, history, bookmarks, favourites and playlists. Passwords, keys and the parental PIN are never included.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
+        N2K02SettingsDivider()
+        N2K02SettingsRow(title = "Save", subtitle = "Export an AIDX backup file", icon = Icons.Rounded.Save,
+            onClick = { save.launch("AIDX-backup.txt") })
+        N2K02SettingsDivider()
+        N2K02SettingsRow(title = "Restore", subtitle = "Read your saved AIDX backup file", icon = Icons.Rounded.Restore,
+            onClick = { load.launch(arrayOf("text/plain", "application/octet-stream")) })
+    }
+    N2K02SettingsGroup("Permissions") {
+        permissions(context).forEachIndexed { index, (name, why, given) ->
+            if (index > 0) N2K02SettingsDivider()
+            N2K02SettingsRow(title = name, subtitle = why,
+                onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
+                trailing = { N2K02DashboardStatusChip(if (given) "Allowed" else "Not allowed",
+                    if (given) N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL, compact = true) })
         }
     }
-    HorizontalDivider()
-    Text("Permissions", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
-    for ((name, why, given) in permissions(context)) ListItem(
-        headlineContent = { Text(name) }, supportingContent = { Text(why) },
-        trailingContent = { Text(if (given) "Allowed" else "Not allowed", color = if (given) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = Modifier.clickable { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
-    )
 }
 
 private fun permissions(context: Context): List<Triple<String, String, Boolean>> {
@@ -325,19 +370,27 @@ internal fun StreamingPage(settings: AppSettings) {
     var cache by remember { mutableStateOf(settings.rangeCache) }
     var prefetch by remember { mutableStateOf(settings.segmentPrefetch) }
     var boost by remember { mutableStateOf(settings.networkBoost) }
-    Choice("Playback network", PlaybackNetworkMode.entries.map { it.label }, mode.ordinal) {
-        mode = PlaybackNetworkMode.entries[it]; settings.networkMode = mode
+    N2K02SettingsGroup("Network selection") {
+        Choice("Playback network", PlaybackNetworkMode.entries.map { it.label }, mode.ordinal) {
+            mode = PlaybackNetworkMode.entries[it]; settings.networkMode = mode
+        }
+        Text("Wi-Fi only and Mobile only restrict HTTP(S) media requests to the selected network. No automatic fallback to another network. Reopen playback after changing mode.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        N2K02SettingsDivider()
+        Toggle("Wi-Fi + mobile boost", "Supported HTTPS ranged videos while the player is visible. Intelligent uses measured routes; Turbo can request more aggressively. Extra mobile payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, data/power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
     }
-    Text("Wi-Fi only and Mobile only restrict HTTP(S) media requests to the selected network. No automatic fallback to another network. Reopen playback after changing mode.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-    Toggle("Wi-Fi + mobile boost", "Supported HTTPS ranged videos while the player is visible. Intelligent uses measured routes; Turbo can request more aggressively. Extra mobile payload limit 1 GB/day, 5 GB/month. Ask-before-mobile, VPN, proxy, roaming, data/power saver and heat disable boost.", boost) { boost = it; settings.networkBoost = it }
-    Toggle("Reusable video ranges", "Stores up to 128 MiB of validated public HTTPS video ranges. Disabled in incognito and strict transport modes.", cache) { cache = it; settings.rangeCache = it }
-    Toggle("Parallel HLS/DASH prefetch (experimental)", "Prefetches clear, fixed-rendition on-demand streams over validated unmetered Wi-Fi; uses a separate 64 MiB cache. No live, DRM or private playback.", prefetch) { prefetch = it; settings.segmentPrefetch = it }
+    N2K02SettingsGroup("Caching") {
+        Toggle("Reusable video ranges", "Stores up to 128 MiB of validated public HTTPS video ranges. Disabled in incognito and strict transport modes.", cache) { cache = it; settings.rangeCache = it }
+        N2K02SettingsDivider()
+        Toggle("Parallel HLS/DASH prefetch (experimental)", "Prefetches clear, fixed-rendition on-demand streams over validated unmetered Wi-Fi; uses a separate 64 MiB cache. No live, DRM or private playback.", prefetch) { prefetch = it; settings.segmentPrefetch = it }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    OutlinedButton(onClick = { scope.launch { withContext(Dispatchers.IO) { PlaybackRangeCache.clear(context); AdaptiveSegmentCache.clear() } } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Clear video cache") }
-    Text("Interrupted offline saves can resume when you save the same unchanged video again. One private partial file set, up to 1 GiB.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = { scope.launch {
-        val cleared = withContext(Dispatchers.IO) { OfflineVideo.discard(context) }
-        Toast.makeText(context, if(cleared) "Partial download cleared" else "Stop the active download first", Toast.LENGTH_SHORT).show()
-    } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Discard partial download") }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { scope.launch { withContext(Dispatchers.IO) { PlaybackRangeCache.clear(context); AdaptiveSegmentCache.clear() } } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Clear video cache") }
+        Text("Interrupted offline saves can resume when you save the same unchanged video again. One private partial file set, up to 1 GiB.", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { scope.launch {
+            val cleared = withContext(Dispatchers.IO) { OfflineVideo.discard(context) }
+            Toast.makeText(context, if(cleared) "Partial download cleared" else "Stop the active download first", Toast.LENGTH_SHORT).show()
+        } }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Discard partial download") }
+    }
 }

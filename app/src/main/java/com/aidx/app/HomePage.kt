@@ -14,6 +14,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSearchField
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -188,11 +192,25 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             }
         }
         item(key = "sources", span = full) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }
-                Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { guarded { wantsLink.value = true } }
-                Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
-                Source(Icons.Rounded.Lock, "Private", Modifier.weight(1f), onPrivate)
+            N2K02DashboardPanel(Modifier.fillMaxWidth(), compact = true) {
+                BoxWithConstraints {
+                    val twoColumns = maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.3f
+                    val actions = listOf<Triple<ImageVector, String, () -> Unit>>(
+                        Triple(Icons.Rounded.FolderOpen, "File", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
+                        Triple(Icons.Rounded.Link, "Link", { guarded { wantsLink.value = true } }),
+                        Triple(Icons.Rounded.Lan, "Network", onNetwork),
+                        Triple(Icons.Rounded.Lock, "Private", onPrivate),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        actions.chunked(if (twoColumns) 2 else 4).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { (icon, label, click) ->
+                                    Source(icon, label, Modifier.weight(1f), click)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // A list from the web needs no access to the phone's videos.
@@ -222,12 +240,9 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             }
         }
         item(key = "search", span = full) {
-            TextField(
-                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}") },
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
-            )
+            N2K02DashboardSearchField(query, { query = it },
+                label = "Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}",
+                clearAccessibilityLabel = "Clear search")
         }
         if (picked.isNotEmpty()) item(key = "picked", span = full) {
             val chosen = shown.filter { it.uri in picked }.map { RecentVideo(it.uri, it.title) }
@@ -373,10 +388,10 @@ private fun Logo(v: LibraryVideo, page: Boolean, modifier: Modifier) {
     val logo by produceState(Logos.ready(v.logo), v.logo) { value = Logos.ready(v.logo) ?: Logos.load(context, v.logo) }
     val picture = logo
     // Logos are made for white or for black; a middle grey shows both.
-    Box(modifier.background(if (picture != null) Color(0xFF8A93A0) else Color.hsv(AmbientRules.hue(v.title), 0.55f, 0.5f)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (page) Icon(Icons.Rounded.Public, null, tint = Color.White)
-        else Text(v.title.trim().take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge)
+        else if (page) Icon(Icons.Rounded.Public, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text(v.title.trim().take(1).uppercase(), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -422,11 +437,15 @@ private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modi
 }
 
 @Composable
-private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) = Surface(onClick = click, modifier = modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-    Column(Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null); Text(label, style = MaterialTheme.typography.labelLarge)
+private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) =
+    Surface(onClick = click, modifier = modifier.heightIn(min = 56.dp), shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
     }
-}
 
 @Composable
 private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, detail: String = "", onHold: (() -> Unit)? = null, play: () -> Unit) =
@@ -459,9 +478,8 @@ private fun Picture(context: Context, uri: String, title: String, width: Int) {
             runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(width, width * 9 / 16), null) }.getOrNull()
         }
     }
-    val hue = AmbientRules.hue(title)
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.55f), Color.hsv((hue + 50) % 360, 0.6f, 0.3f)))), contentAlignment = Alignment.Center) {
-        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(if (MusicFiles.isMusic(uri)) Icons.Rounded.MusicNote else Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = Color(0x88FFFFFF))
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(if (MusicFiles.isMusic(uri)) Icons.Rounded.MusicNote else Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

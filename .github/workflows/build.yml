@@ -214,6 +214,8 @@ jobs:
           "$BT/apksigner" sign --ks "$K/release.p12" --ks-pass env:RP --ks-key-alias release --key-pass env:RP \
             --out "$APK_NAME.apk" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --print-certs "$APK_NAME.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          "$BT/zipalign" -c -P 16 4 "$APK_NAME.apk"
+          PYTHONPATH=.github/scripts python3 -c 'from performance_contract import require_verified_updater_pair; import sys; require_verified_updater_pair(sys.argv[1])' "$APK_NAME.apk"
           BADGING=$("$BT/aapt2" dump badging "$APK_NAME.apk") || exit 1
           bash .github/scripts/release-version-contract.sh verify "$BADGING" || exit 1
 

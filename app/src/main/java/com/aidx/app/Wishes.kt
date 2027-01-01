@@ -6,7 +6,6 @@ import com.aidx.engine.PictureLook
 /** What the user may prefer, without Android classes, so every rule can be tested directly. */
 
 internal enum class Turn(val label: String) { PHONE("As I hold the phone"), VIDEO("Follow the video"), WIDE("Always wide"), TALL("Always upright") }
-internal enum class Shade(val label: String) { SYSTEM("Like the phone"), LIGHT("Light"), DARK("Dark") }
 
 /** The user's choice for the picture as text. Anything damaged or impossible becomes the original. */
 internal object Looks {

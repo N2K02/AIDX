@@ -8,7 +8,7 @@ import time
 
 from emulator import OUT, CheckFailed, adb, become_root, install, launch, problems, screenshot, see, shell, wait_for
 from emulator_check import AT, PACKAGE, broadcast, pictures, plays, session, start
-from performance_contract import compare_apks, compare_jni_exports, compare_runs, cpu_delta, playback_report, proc_stat
+from performance_contract import require_verified_updater_pair, compare_apks, compare_jni_exports, compare_runs, cpu_delta, playback_report, proc_stat
 from reliability_contract import startup_ms, total_pss_kib
 
 
@@ -68,6 +68,7 @@ def probe(apk, label):
 
 if __name__ == "__main__":
     stable, candidate = sys.argv[1:]
+    require_verified_updater_pair(candidate)
     result = {"apk": compare_apks(stable, candidate),
               "preserved_jni_exports": compare_jni_exports(stable, candidate), "environment":
               "same CI emulator, same synthetic HLS pattern and tone; not real battery or NPU"}

@@ -76,14 +76,21 @@ def compare_apks(stable, candidate):
             raise AssertionError("candidate is missing Rust binary license notices")
     # A new owner-requested shared network feature has its own pinned JNI AAR.
     # All existing decoder/codec libraries must remain exactly the same set.
-    network_libs = {f"lib/{abi}/libn2k02_network_jni.so" for abi in ("arm64-v8a", "x86_64")}
+    abis = ("arm64-v8a", "x86_64")
+    network_libs = {f"lib/{abi}/libn2k02_network_jni.so" for abi in abis}
+    updater_libs = {f"lib/{abi}/libn2k02_updater_metadata.so" for abi in abis}
     extra = set(b["libraries"]) - set(a["libraries"])
-    if set(a["libraries"]) - set(b["libraries"]) or extra not in (set(), network_libs):
-        raise AssertionError("native feature or ABI set differs; only the verified NetworkCore pair may be added")
-    network_raw = sum(b["libraries"][name]["uncompressed"] for name in extra)
-    network_zip = sum(b["libraries"][name]["compressed"] for name in extra)
+    if set(a["libraries"]) - set(b["libraries"]) or extra not in (set(), network_libs, updater_libs, network_libs | updater_libs):
+        raise AssertionError("native feature or ABI set differs; only verified complete NetworkCore and updater pairs may be added")
+    network_extra, updater_extra = extra & network_libs, extra & updater_libs
+    network_raw = sum(b["libraries"][name]["uncompressed"] for name in network_extra)
+    network_zip = sum(b["libraries"][name]["compressed"] for name in network_extra)
+    updater_raw = sum(b["libraries"][name]["uncompressed"] for name in updater_extra)
+    updater_zip = sum(b["libraries"][name]["compressed"] for name in updater_extra)
     if network_raw > 2 * 1024 * 1024 or network_zip > 1024 * 1024:
         raise AssertionError("new NetworkCore native payload exceeds its separate size budget")
+    if updater_raw > 512 * 1024 or updater_zip > 256 * 1024:
+        raise AssertionError("new updater native metadata pair exceeds its separate size budget")
     if any(e["load_min_alignment"] < 16384 for e in b["libraries"].values()):
         raise AssertionError("candidate contains a native library without 16 KiB ELF alignment")
     deltas = {key: b[key] - a[key] for key in (
@@ -95,10 +102,12 @@ def compare_apks(stable, candidate):
     # version and signature overhead can change independently of native code.
     deltas["new_networkcore_uncompressed_bytes"] = network_raw
     deltas["new_networkcore_compressed_bytes"] = network_zip
-    if deltas["native_uncompressed_bytes"] - network_raw > 64 * 1024:
+    deltas["new_updater_uncompressed_bytes"] = updater_raw
+    deltas["new_updater_compressed_bytes"] = updater_zip
+    if deltas["native_uncompressed_bytes"] - network_raw - updater_raw > 64 * 1024:
         raise AssertionError(f"native payload grew by {deltas['native_uncompressed_bytes']} bytes")
     # Preserve the existing APK growth allowance excluding the separately bounded feature.
-    if deltas["apk_bytes"] - network_zip > max(64 * 1024, a["apk_bytes"] // 100) + (64 * 1024 if extra else 0):
+    if deltas["apk_bytes"] - network_zip - updater_zip > max(64 * 1024, a["apk_bytes"] // 100) + (64 * 1024 if network_extra else 0) + (32 * 1024 if updater_extra else 0):
         raise AssertionError(f"APK grew by {deltas['apk_bytes']} bytes")
     return {"stable": a, "candidate": b, "delta_bytes_candidate_minus_stable": deltas}
 
@@ -186,3 +195,12 @@ def compare_runs(stable, candidate):
     result["cpu"] = {"stable": stable["cpu"], "candidate": candidate["cpu"]}
     result["playback"] = {"stable": stable["playback"], "candidate": candidate["playback"]}
     return result
+
+def require_verified_updater_pair(path):
+    metrics = apk_metrics(path)
+    expected = {f"lib/{abi}/libn2k02_updater_metadata.so" for abi in ("arm64-v8a", "x86_64")}
+    entries = {name for name in metrics["libraries"] if name.endswith("/libn2k02_updater_metadata.so")}
+    if entries != expected or any(metrics["libraries"][name]["load_min_alignment"] < 16384 for name in entries):
+        raise AssertionError("missing or invalid updater native metadata ABI")
+    if sum(metrics["libraries"][name]["uncompressed"] for name in entries) > 512 * 1024:
+        raise AssertionError("updater native payload exceeds separate budget")

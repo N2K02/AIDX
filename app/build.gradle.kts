@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -49,12 +50,14 @@ android {
 
 val material3Version = "1.6.0-alpha03"
 val media3Version = providers.gradleProperty("media3Version").get()
+val themeVersion = "0.1.0-exp-3139415ce1d1"
+val themeChecksum = "426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"
 
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.0-exp-c34ddeea1260") { version { strictly("0.1.0-exp-c34ddeea1260") } }
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -85,7 +88,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
             // Accept only this independently verified experiment, not arbitrary previews.
-            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
+            if (version == "0.1.0-exp-c34ddeea1260") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -162,17 +165,39 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     doLast {
         val version = configurations.getByName("implementation").dependencies
             .single { it.group == "dev.n2k02" && it.name == "updater" }.version
-        if (version == "0.1.0-exp-a75ac468a5bf") {
+        if (version == "0.1.0-exp-c34ddeea1260") {
             val dep = dependencies.create("dev.n2k02:updater:$version@aar")
             val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
             val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(digest == "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1") {
+            check(digest == "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94") {
                 "Experimental updater AAR does not match the independently verified Maven artifact"
+            }
+            ZipFile(original).use { aar ->
+                for (abi in listOf("arm64-v8a", "x86_64")) {
+                    val entry = aar.getEntry("jni/$abi/libn2k02_updater_metadata.so")
+                    check(entry != null && entry.size > 0) { "Updater AAR missing $abi native metadata" }
+                }
             }
         }
     }
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyExperimentalUpdaterArtifact)
+}
+
+
+// Provenance of the independently verified grouped Theme AAR and exact resolved classpaths.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == themeChecksum) { "Grouped Theme AAR mismatch" }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }
