@@ -79,6 +79,7 @@ import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.FadedFilm
 import com.aidx.engine.Pilot
+import com.aidx.engine.DecoderOrder
 import com.aidx.engine.Processors
 import com.aidx.engine.Situation
 import com.aidx.engine.SoundFormats
@@ -312,7 +313,7 @@ class PlayerActivity : ComponentActivity() {
         memory.forget()
         if (settings.subtitlesOff) memory.chose(C.TRACK_TYPE_TEXT, null)
         readPhone()
-        pilot.newVideo(adaptive = adaptive())
+        pilot.newVideo(order = DecoderOrder.AUTOMATIC, adaptive = adaptive())
         meter.reset()
         showItem(queue[index])
         ui.touch()
@@ -366,6 +367,8 @@ class PlayerActivity : ComponentActivity() {
         freshColours()
         playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; toldNet = false; lag.reset()
         autopilot.newVideo()
+        battery.reset(); tuning.saveBattery = false; tuning.chipSaving = false; tuning.plannedChip = null; tuning.planned = null
+        readPhone()
         tuning.chip.newVideo()
         openedAt = SystemClock.elapsedRealtime()
         obey(Autopilot.Orders())
@@ -575,7 +578,7 @@ class PlayerActivity : ComponentActivity() {
             save(old.mediaItemIndex, if (ui.live) 0 else old.positionMs, lengthMs)
             // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
             tuning.refuse = false; tuning.sound = 0; turned = false
-            pilot.newVideo(adaptive = adaptive())
+            pilot.newVideo(order = DecoderOrder.AUTOMATIC, adaptive = adaptive())
             player?.let { it.trackSelectionParameters = TrackMemory.askAgain(it.trackSelectionParameters) }
             index = new.mediaItemIndex
             lengthMs = 0
@@ -950,7 +953,7 @@ class PlayerActivity : ComponentActivity() {
         val need = EngineStats.workMs * Effort.SPARE / Processors.frameMs(realFps(f.frameRate))
         if (lag.lagging(now, need, mostThreads(f.sampleMimeType) - pilot.reserved, EngineStats.ease, EngineStats.ready, shown, dropped)) {
             report(p, shown.toInt(), dropped.toInt()) // keeps what AIDX managed
-            if (!pilot.lags(f.width, f.height, f.frameRate)) { lag.reset(); return }
+            if (!pilot.lags(f.width, f.height, f.frameRate, now)) { lag.reset(); return }
             toldMix = true
             autopilot.tell(now, "Video chip took over, too heavy for the processor")
             EngineStats.event(now, "Brain: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
@@ -1017,17 +1020,30 @@ class PlayerActivity : ComponentActivity() {
         val light = if (own >= 0f) own else Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         pilot.phone(
             Situation(0, 0, 0f, tuning.thermal, light.coerceIn(0f, 1f), charge, charging),
-            Brain.Rules(Goal.BALANCED, npuPossible = EngineStats.npuTask == NpuTask.DETAIL && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
-                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = true, needsColour = colourAsked),
+            Brain.Rules(if (EnergyPriority.qualityFirst(charge, charging)) Goal.QUALITY else Goal.BATTERY, npuPossible = EngineStats.npuTask == NpuTask.DETAIL && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
+                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = ui.brainOn, needsColour = colourAsked,
+                chipEffectsPossible = (ui.brainOn || tuning.look.changed) && !tuning.chipSaving,
+                maxChipWork = if (tuning.saveBattery) ChipWork.entries[maxOf(ChipWork.LIGHT.ordinal, EngineStats.chipCeiling.ordinal)] else EngineStats.chipCeiling,
+                qualityFirst = EnergyPriority.qualityFirst(charge, charging), protectBattery = tuning.saveBattery),
         )
     }
 
     private fun steer(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
         val f = p.videoFormat ?: return
         if (!visible || !p.isPlaying || decoder.isEmpty() || shown < 5) return
-        val steady = p.playbackParameters.speed == 1f && !ui.speechOn && !ui.pip && !tuning.saveBattery && ui.panel == Panel.NONE
-        val amps = BatteryReading.amps(getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask), f.width, f.height, f.frameRate, steady, amps, shown, dropped, realFps(f.frameRate))
+        val steady = p.playbackParameters.speed == 1f && !ui.speechOn && speech?.active != true && !ui.pip && ui.panel == Panel.NONE && ui.scrubMs == null && !ui.music
+        val manager = getSystemService(BatteryManager::class.java)
+        val amps = BatteryReading.amps(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
+        val actualChip = if (EngineStats.chip == ChipWork.FULL && tuning.rest) ChipWork.LIGHT else EngineStats.chip
+        val actual = Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask, actualChip)
+        val sampleContext = listOf(decoder, f.sampleMimeType, f.bitrate / 500_000, tuning.look, tuning.rest, tuning.saveBattery, tuning.compare,
+            EngineStats.upscaleMs > 0f, tuning.voices.automatic, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+        val step = pilot.step(now, actual, f.width, f.height, f.frameRate, steady, amps, shown, dropped, realFps(f.frameRate),
+            samplingContext = sampleContext, chargeUah = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER))
+        step.sample?.let { sample ->
+            AppLog.add("stats", "Energy: ${actual.label}, device drain ${sample.amps?.let { "%.0f mA".format(java.util.Locale.ROOT,it*1000) } ?: "unreliable"}, frame drops ${"%.2f".format(java.util.Locale.ROOT,sample.dropShare*100)}%, learned windows ${brain.samples(actual)}")
+        }
+        tuning.plannedChip = step.chipWork
         tuning.plannedWhy = step.why
         tuning.planned = step.stage
         ui.brain = step.why
@@ -1095,7 +1111,13 @@ class PlayerActivity : ComponentActivity() {
     /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
     private fun planBattery(p: ExoPlayer, now: Long) {
         val manager = getSystemService(BatteryManager::class.java)
-        if (!ui.brainOn || !p.isPlaying || p.duration == C.TIME_UNSET) return
+        if (!ui.brainOn || EnergyPriority.qualityFirst(charge, charging) || p.duration == C.TIME_UNSET) {
+            val wasSaving = tuning.saveBattery
+            battery.reset(); tuning.saveBattery = false; tuning.chipSaving = false; ui.batteryText = ""
+            if (wasSaving) readPhone()
+            return
+        }
+        if (!p.isPlaying) return
         val left = ((p.duration - p.currentPosition) / p.playbackParameters.speed.coerceAtLeast(0.25f)).toLong()
         // Some phones report discharge as negative, others as positive.
         val drain = kotlin.math.abs(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE).takeIf { it != 0 && it != Int.MIN_VALUE }
@@ -1104,12 +1126,13 @@ class PlayerActivity : ComponentActivity() {
         ui.batteryText = when {
             battery.hoursLeft == null -> ""
             battery.step != BatteryPlanner.Step.FULL -> "Saving battery to reach the end"
-            else -> "Battery lasts to the end"
+            else -> "Estimated battery lasts to the end"
         }
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
+        tuning.chipSaving = battery.step == BatteryPlanner.Step.SAVER
         if (changed) {
+            readPhone()
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) moveToChip(R.string.switched_battery)
         }
     }
 

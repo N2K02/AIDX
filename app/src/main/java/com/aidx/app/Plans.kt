@@ -14,6 +14,8 @@ internal class BatteryPlanner {
     private var samples = 0
     private var lastChangeMs = Long.MIN_VALUE
 
+    fun reset() { step = Step.FULL; hoursLeft = null; average = 0f; samples = 0; lastChangeMs = Long.MIN_VALUE }
+
     /**
      * [chargeUah] left in the battery, [drainUa] now flowing out (positive), [remainingMs] of film to go in real time.
      * Returns true when [step] changed.
@@ -36,7 +38,7 @@ internal class BatteryPlanner {
             margin < 0.8f -> change(Step.SAVER, nowMs)
             margin < 1.05f -> change(if (step == Step.FULL) Step.LEAN else Step.SAVER, nowMs)
             // The video chip keeps the film, but its pictures get their colours, clean-up and upscaling back.
-            margin > 1.4f && step != Step.FULL -> change(Step.FULL, nowMs)
+            margin > 1.4f && step != Step.FULL -> change(if (step == Step.SAVER) Step.LEAN else Step.FULL, nowMs)
             else -> false
         }
     }
@@ -242,4 +244,9 @@ internal object TrackText {
     fun text(language: String?, label: String?, index: Int): String = label?.takeIf { it.isNotBlank() } ?: language(language) ?: "Subtitles ${index + 1}"
     private fun language(code: String?): String? =
         code?.takeIf { it.isNotBlank() && it != "und" }?.let { c -> java.util.Locale.forLanguageTag(c).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { c } }
+}
+
+/** The battery-saving policy is opt-in by charge state; 30% itself is quality-first. */
+internal object EnergyPriority {
+    fun qualityFirst(charge: Float, charging: Boolean): Boolean = charging || !charge.isFinite() || charge >= 0.30f
 }

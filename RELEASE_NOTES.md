@@ -1,5 +1,8 @@
 ## Experimental
 
+- Improved: Quality-first adaptive video processing at 30% battery or above, with automatic recovery and independent learned power estimates for direct, light and full chip processing.
+- Improved: Battery-saving playback continues learning from filtered device-current windows; inconsistent readings are rejected.
+
 - Changed: Update status cards use neutral backgrounds instead of colored fills.
 - Improved: Compact status icons identify available, completed and failed updates.
 - Improved: Update error details and current-version messages use readable neutral surfaces.

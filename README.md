@@ -58,10 +58,10 @@ Web files are loaded over up to four connections at once, because one connection
 
 ### One engine, two decoders
 
-The processor, with AIDX's own code, and the phone's video chip are two parts of the same engine. The processor decodes what it does with ease, the chip what would be hard work, such as most 4K. The picture stage on the GPU is the same for both, so colours, clean-up, sharpening and cutting off black bars work either way.
+The processor, with AIDX's own code, and Android's video decoder are two parts of the same engine. The adaptive controller prioritizes CPU + GPU/NPU, then chip + full GPU, chip + light GPU and chip direct when battery is at least 30%. Format support, measured frame timing and thermal limits can override the preference. GPU processing can change without replacing the decoder; decoder changes preserve the playback position but may briefly interrupt the picture.
 
 - The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before; then the brain remembers how each kind of video really went
-- If the processor lags, the chip takes over within about three seconds. If the chip shows pictures late, or either of them fails, the other one continues at the same place. Each video gets one such change, and the next video starts afresh
+- If the processor lags, the chip takes over within about three seconds. If the chip shows pictures late, or either of them fails, the other one continues at the same place. Performance-driven changes have recovery delays; a decoder failure remains a separate safety fallback for that video
 - Sound works the same way: AIDX decodes Dolby, DTS and the other formats phones often lack, Android the common ones, and each stands in when the other fails
 - If the chip's pictures reach the screen late, extras go first, and then the chip draws directly; that is remembered for this size and speed. The live figures over the video always name the parts really in use
 
@@ -69,7 +69,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 
 - **Learns the cores**: tries which processor cores finish pictures soonest, tells Android ahead of time how fast they must run, and remembers what each format costs on this phone
 - **Speed test** (Settings > Brain): decodes public clips in every format and shows pictures a second against what each needs
-- **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
+- **Adaptive energy and picture quality:** at 30% battery or above, or while charging, quality takes priority. Below 30%, the engine gives energy efficiency priority and can pause extras if the estimated remaining charge may not finish the movie. See [adaptive engine policy](docs/adaptive-energy-engine.md).
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
 - Colour presets and help for colour-weak eyes
