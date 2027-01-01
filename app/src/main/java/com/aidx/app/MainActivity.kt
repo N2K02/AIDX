@@ -1,5 +1,7 @@
 package com.aidx.app
 
+import androidx.compose.ui.graphics.luminance
+
 import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
@@ -12,7 +14,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -59,9 +60,17 @@ class MainActivity : ComponentActivity() {
         LiveUpdater.init(this)
         enableEdgeToEdge()
         setContent {
-            val dark = isSystemInDarkTheme()
-            SideEffect { WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
-            AidxTheme { AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, shortcutLink, shownList) }
+            AidxTheme {
+                val lightStatus = MaterialTheme.colorScheme.surface.luminance() > 0.179f
+                val lightNavigation = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.179f
+                SideEffect {
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightStatus
+                        isAppearanceLightNavigationBars = lightNavigation
+                    }
+                }
+                AidxApp(recent.value, { recent.value = RecentVideos(this).load() }, shortcutLink, shownList)
+            }
         }
         if (savedInstanceState == null) shortcut(intent)
     }
@@ -173,6 +182,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(page.icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
@@ -187,7 +197,7 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
         },
         bottomBar = { Column {
             NowPlayingBar()
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 NavigationBarItem(
                     selected = page == Screen.HOME || page == Screen.NETWORK || page == Screen.PRIVATE,
                     onClick = { page = Screen.HOME },

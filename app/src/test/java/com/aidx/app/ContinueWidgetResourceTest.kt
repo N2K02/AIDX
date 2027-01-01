@@ -34,14 +34,21 @@ class ContinueWidgetResourceTest {
         val path = icon.getElementsByTagName("path").item(0) as Element
         val originalPath = original.getElementsByTagName("path").item(0) as Element
         assertEquals(originalPath.getAttributeNS(androidNs, "pathData"), path.getAttributeNS(androidNs, "pathData"))
-        assertEquals("@color/widget_ink", path.getAttributeNS(androidNs, "fillColor"))
+        assertEquals("@color/widget_accent", path.getAttributeNS(androidNs, "fillColor"))
 
-        fun ink(file: String): String {
+        fun palette(file: String, role: String): String {
             val colors = xml(file).getElementsByTagName("color")
             val match = (0 until colors.length).map { colors.item(it) as Element }
-                .single { it.getAttribute("name") == "widget_ink" }
+                .single { it.getAttribute("name") == role }
             return match.textContent.trim()
         }
-        assertTrue("the widget ink adapts to day and night", ink("values/colors.xml") != ink("values-night/colors.xml"))
+        for (configuration in listOf("values", "values-night")) {
+            val file = "$configuration/colors.xml"
+            // Launcher resolves the shared qualified resources on (re)inflation.
+            assertEquals("@color/n2k02_surface_container_low", palette(file, "widget_back"))
+            assertEquals("@color/n2k02_on_surface", palette(file, "widget_ink"))
+            assertEquals("@color/n2k02_on_surface_variant", palette(file, "widget_dim"))
+            assertEquals("@color/n2k02_control_accent", palette(file, "widget_accent"))
+        }
     }
 }

@@ -13,6 +13,9 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
+    // Manual installation only: external PlayerActivity and Android Auto service
+    // starts, downloads, exports and remote/cast work are not one atomic
+    // Application-owned admission boundary. Do not register an automatic lease.
     val installGuard = UpdateInstallGuard { true }
 
     fun init(context: Context) {
