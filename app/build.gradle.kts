@@ -50,13 +50,13 @@ android {
 
 val material3Version = "1.6.0-alpha03"
 val media3Version = providers.gradleProperty("media3Version").get()
-val themeVersion = "0.1.0-exp-3139415ce1d1"
-val themeChecksum = "426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"
+val themeVersion = "0.1.0-exp-8e62557f2b5e"
+val themeChecksum = "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"
 
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.0-exp-c34ddeea1260") { version { strictly("0.1.0-exp-c34ddeea1260") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
     implementation("androidx.compose.material3:material3:$material3Version")
@@ -88,7 +88,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
             // Accept only this independently verified experiment, not arbitrary previews.
-            if (version == "0.1.0-exp-c34ddeea1260") return@forEach
+            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -165,12 +165,12 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     doLast {
         val version = configurations.getByName("implementation").dependencies
             .single { it.group == "dev.n2k02" && it.name == "updater" }.version
-        if (version == "0.1.0-exp-c34ddeea1260") {
+        if (version == "0.1.0-exp-80a6fbed752f") {
             val dep = dependencies.create("dev.n2k02:updater:$version@aar")
             val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
             val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(digest == "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94") {
+            check(digest == "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc") {
                 "Experimental updater AAR does not match the independently verified Maven artifact"
             }
             ZipFile(original).use { aar ->

@@ -502,6 +502,8 @@ def shared_updates_page():
 
 
 
+from neutral_palette import assert_neutral_dark, verify_palette_fixture
+
 def check_status_bar(dark):
     wait_for("visible clock contrast in system " + ("dark" if dark else "light"),
              lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True), dark), 20)
@@ -611,6 +613,8 @@ def reliability():
         tap("Settings", last=True)
         frame("Settings", "reliability-settings-dark-large")
         check_status_bar(True)
+        verify_palette_fixture()
+        assert_neutral_dark(adb("exec-out", "screencap", binary=True))
         tap("Playback", exact=False)
         frame("Playback", "reliability-playback-dark-large")
         shell("cmd uimode night no")
