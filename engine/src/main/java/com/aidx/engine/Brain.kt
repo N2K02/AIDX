@@ -3,12 +3,14 @@ package com.aidx.engine
 import kotlin.math.sqrt
 
 /** Every way AIDX can divide the work of one video. */
-enum class Plan(val label: String, val aidx: Boolean, val stage: EnhanceStage, internal val quality: Float) {
+enum class Plan(val label: String, val aidx: Boolean, val stage: EnhanceStage, internal val quality: Float, val chipWork: ChipWork? = null) {
     CPU_NPU("CPU decodes, NPU sharpens", true, EnhanceStage.NPU, 1.0f),
     CPU_DETAIL("CPU decodes, NPU adds detail", true, EnhanceStage.NPU, 1.3f),
     CPU_GPU("CPU decodes, GPU sharpens", true, EnhanceStage.GPU, 1.0f),
     CPU_ONLY("CPU decodes, no sharpening", true, EnhanceStage.NONE, 0.55f),
-    CHIP("Video chip decodes", false, EnhanceStage.NONE, 0.35f),
+    CHIP("Chip direct", false, EnhanceStage.NONE, 0.35f, ChipWork.DIRECT),
+    CHIP_LIGHT("Chip + light GPU", false, EnhanceStage.NONE, 0.65f, ChipWork.LIGHT),
+    CHIP_FULL("Chip + full GPU", false, EnhanceStage.NONE, 0.85f, ChipWork.FULL),
 }
 
 enum class Goal(val label: String, internal val why: String, internal val power: Float, internal val quality: Float) {
@@ -94,6 +96,11 @@ class Brain {
         val needsColour: Boolean = false,
         /** Changing the decoder interrupts the picture briefly, so it is not always allowed. */
         val decoderFixed: Boolean = false,
+        val chipEffectsPossible: Boolean = false,
+        val maxChipWork: ChipWork = ChipWork.FULL,
+        val qualityFirst: Boolean = false,
+        val cpuFeasible: Boolean = true,
+        val protectBattery: Boolean = false,
     )
     data class Decision(val plan: Plan, val reason: String, val changed: Boolean)
 
@@ -102,8 +109,8 @@ class Brain {
 
     /** Amperes for: always, per load, per heat, per brightness, load and heat together. */
     private fun firstGuess(p: Plan): FloatArray {
-        val perLoad = when (p) { Plan.CPU_NPU -> 0.47f; Plan.CPU_DETAIL -> 0.53f; Plan.CPU_GPU -> 0.455f; Plan.CPU_ONLY -> 0.42f; Plan.CHIP -> 0.045f }
-        val always = when (p) { Plan.CPU_NPU -> 0.22f; Plan.CPU_DETAIL -> 0.23f; Plan.CPU_GPU -> 0.205f; Plan.CPU_ONLY -> 0.18f; Plan.CHIP -> 0.20f }
+        val perLoad = when (p) { Plan.CPU_NPU -> 0.47f; Plan.CPU_DETAIL -> 0.53f; Plan.CPU_GPU -> 0.455f; Plan.CPU_ONLY -> 0.42f; Plan.CHIP -> 0.045f; Plan.CHIP_LIGHT -> 0.10f; Plan.CHIP_FULL -> 0.20f }
+        val always = when (p) { Plan.CPU_NPU -> 0.22f; Plan.CPU_DETAIL -> 0.23f; Plan.CPU_GPU -> 0.205f; Plan.CPU_ONLY -> 0.18f; Plan.CHIP -> 0.20f; Plan.CHIP_LIGHT -> 0.21f; Plan.CHIP_FULL -> 0.23f }
         return floatArrayOf(always, perLoad, 0.04f, 0.35f, if (p.aidx) 0.05f else 0f)
     }
 
@@ -121,15 +128,32 @@ class Brain {
 
     @Synchronized fun decide(current: Plan?, s: Situation, rules: Rules): Decision {
         val open = Plan.entries.filter { p ->
-            (if (p.aidx) rules.aidxPossible else rules.chipPossible && !(rules.needsColour && rules.aidxPossible)) &&
-                (p.stage != EnhanceStage.NPU || rules.npuPossible && (p == Plan.CPU_DETAIL) == rules.detail) && (p.stage == EnhanceStage.NONE || rules.sharpen) &&
+            (if (p.aidx) rules.aidxPossible else rules.chipPossible &&
+                (p.chipWork == ChipWork.DIRECT || rules.chipEffectsPossible && p.chipWork != null &&
+                    p.chipWork.ordinal >= rules.maxChipWork.ordinal && s.heat < 4 &&
+                    (s.heat < 3 || p.chipWork != ChipWork.FULL)) &&
+                !(rules.needsColour && rules.aidxPossible && !rules.qualityFirst && !rules.protectBattery && !rules.chipEffectsPossible)) &&
+                (p.stage != EnhanceStage.NPU || rules.npuPossible && (p == Plan.CPU_DETAIL) == rules.detail) && (p.stage == EnhanceStage.NONE || rules.sharpen && !rules.protectBattery && (!rules.qualityFirst || s.heat < 3)) &&
                 (!rules.decoderFixed || current == null || p.aidx == current.aidx)
         }
         if (open.isEmpty()) return Decision(current ?: Plan.CHIP, "only one way is possible", false)
-        val cost = open.associateWith { cost(it, s, rules) }
+        val eligible = if (rules.qualityFirst) open.filter { p ->
+            (!p.aidx || rules.cpuFeasible && s.heat < 3) &&
+                (p.stage != EnhanceStage.NPU || s.heat < 2) &&
+                late.getValue(p).predict(features(s)) < 0.05f
+        }.ifEmpty { open.filter { !it.aidx }.ifEmpty { open } } else open
+        // Above the threshold quality outranks power; use measured cost to break ties only.
+        fun rank(p: Plan) = when (p) {
+            Plan.CPU_NPU, Plan.CPU_DETAIL, Plan.CPU_GPU -> 4
+            Plan.CHIP_FULL -> 3
+            Plan.CHIP_LIGHT -> 2
+            Plan.CPU_ONLY, Plan.CHIP -> 1
+        }
+        val candidates = if (rules.qualityFirst) eligible.filter { rank(it) == eligible.maxOf(::rank) } else eligible
+        val cost = candidates.associateWith { cost(it, s, rules) }
         val best = cost.minBy { it.value }.key
         val now = current?.takeIf { it in cost }
-        val margin = if (now != null && now.aidx != best.aidx) DECODER_MARGIN else STAGE_MARGIN
+        val margin = if (now != null && now.aidx != best.aidx) DECODER_MARGIN else if (now != null && !now.aidx) CHIP_MARGIN else STAGE_MARGIN
         val pick = if (now != null && cost.getValue(best) > cost.getValue(now) - margin) now else best
         return Decision(pick, reason(pick, s, rules), pick != current)
     }
@@ -141,14 +165,15 @@ class Brain {
         val weight = rules.goal.power * (if (s.charging) 0.3f else if (s.battery < 0.2f) 2.5f else if (s.battery < 0.4f) 1.5f else 1f) * (if (s.heat >= 3) 5f else if (s.heat == 2) 1.6f else 1f)
         val drops = late.getValue(p).predict(x).coerceIn(0f, 1f)
         // Curiosity: a plan that was never measured gets a small bonus until its real cost is known.
-        val curiosity = CURIOSITY * w.doubt(x)
+        val curiosity = if (rules.goal == Goal.BATTERY || s.heat >= 3) 0f else CURIOSITY * w.doubt(x)
         val quality = if (p == Plan.CPU_ONLY && !rules.sharpen) Plan.CPU_GPU.quality else p.quality
         return weight * (w.predict(x).coerceAtLeast(0.02f) - curiosity) - rules.goal.quality * quality + drops * 8f
     }
 
     private fun reason(p: Plan, s: Situation, rules: Rules): String {
-        val ma = "about %.0f mA".format(java.util.Locale.ROOT, amps(p, s) * 1000) + if (samples(p) == 0) " expected" else " learned estimate"
+        val ma = "device drain about %.0f mA".format(java.util.Locale.ROOT, amps(p, s) * 1000) + if (samples(p) == 0) " expected" else " learned estimate"
         val why = when {
+            rules.qualityFirst && s.heat < 3 -> "quality first"
             rules.needsColour && p.aidx -> "your colour settings need AIDX"
             s.heat >= 2 -> "the phone is warm"
             s.charging -> "the phone is charging"
@@ -174,7 +199,8 @@ class Brain {
     }
 
     companion object {
-        private const val VERSION = "aidx-brain-1"
+        private const val VERSION = "aidx-brain-2"
+        const val CHIP_MARGIN = 0.08f
         const val STAGE_MARGIN = 0.03f
         const val DECODER_MARGIN = 0.15f
         const val CURIOSITY = 0.25f
@@ -186,8 +212,9 @@ class PowerSampler(private val settleMs: Long = 6_000, private val lengthMs: Lon
     data class Sample(val amps: Float?, val dropShare: Float)
     private var key: Any? = null
     private var startMs = 0L
-    private var sum = 0f
-    private var count = 0
+    private val currents = ArrayList<Float>()
+    private var charge0: Int? = null
+    private var chargeAt = 0L
     private var shown0 = 0L
     private var dropped0 = 0L
     private var lastShown = 0L
@@ -195,7 +222,7 @@ class PowerSampler(private val settleMs: Long = 6_000, private val lengthMs: Lon
     private var lastMs = Long.MIN_VALUE
 
     /** [key] describes everything that must stay the same; any change starts over. Null means "not measurable now". */
-    fun add(nowMs: Long, key: Any?, amps: Float?, shown: Long, dropped: Long): Sample? {
+    fun add(nowMs: Long, key: Any?, amps: Float?, shown: Long, dropped: Long, chargeUah: Int? = null): Sample? {
         val discontinuity = lastMs != Long.MIN_VALUE && (nowMs <= lastMs || nowMs-lastMs > 5000 ||
             shown < lastShown || dropped < lastDropped)
         lastShown=shown; lastDropped=dropped; lastMs=nowMs
@@ -203,15 +230,40 @@ class PowerSampler(private val settleMs: Long = 6_000, private val lengthMs: Lon
             shown < shown0 || dropped < dropped0) { this.key = key; begin(nowMs, shown, dropped); return null }
         val age = nowMs - startMs
         if (age < settleMs) { shown0 = shown; dropped0 = dropped; return null }
-        if (amps != null && amps.isFinite() && amps in 0.02f..6f) { sum += amps; count++ }
+        if (charge0 == null && chargeUah != null && chargeUah > 0) { charge0 = chargeUah; chargeAt = nowMs }
+        if (amps != null && amps.isFinite() && amps in 0.02f..6f && currents.size < 120) currents += amps
         if (age < settleMs + lengthMs) return null
         val s = shown - shown0
         val d = dropped - dropped0
         // Do not teach a quiet/stalled/paused session as a successful low-power plan.
         val frames=s.toDouble()+d.toDouble()
-        val r = if (frames > 0.0) Sample(if (count >= 5) sum / count else null, (d/frames).toFloat()) else null
+        val r = if (s > 0L && frames > 0.0) Sample(DrainEvidence.estimate(currents, charge0, chargeUah, nowMs - chargeAt), (d/frames).toFloat()) else null
         begin(nowMs - settleMs, shown, dropped) // conditions are already steady
         return r
     }
-    private fun begin(nowMs: Long, shown: Long, dropped: Long) { startMs = nowMs; sum = 0f; count = 0; shown0 = shown; dropped0 = dropped }
+    private fun begin(nowMs: Long, shown: Long, dropped: Long) { startMs = nowMs; currents.clear(); charge0 = null; chargeAt = 0L; shown0 = shown; dropped0 = dropped }
+}
+
+/** Whole-phone current is a noisy proxy, not attributed app energy. */
+internal object DrainEvidence {
+    fun estimate(values: List<Float>, initialUah: Int?, finalUah: Int?, durationMs: Long): Float? {
+        val sorted = values.filter { it.isFinite() && it in 0.02f..6f }.sorted()
+        if (sorted.size < 5) return null
+        val median = sorted[sorted.size/2]
+        val deviations = sorted.map { kotlin.math.abs(it - median) }.sorted()
+        if (deviations[deviations.size/2] > maxOf(0.06f, median * 0.15f)) return null
+        val trim = sorted.size / 5
+        val central = sorted.subList(trim, sorted.size-trim)
+        if (central.last() - central.first() > maxOf(0.12f, median * 0.30f)) return null
+        val estimate = central.average().toFloat()
+        if (initialUah != null && finalUah != null && initialUah > 0 && finalUah > 0 && durationMs >= 10_000) {
+            val delta = initialUah.toLong() - finalUah
+            if (delta < -500) return null
+            if (delta >= 500) {
+                val measured = delta * 3.6f / durationMs
+                if (kotlin.math.abs(measured - estimate) > maxOf(0.15f, estimate * 0.35f)) return null
+            }
+        }
+        return estimate
+    }
 }

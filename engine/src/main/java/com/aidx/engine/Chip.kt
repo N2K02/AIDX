@@ -12,10 +12,9 @@ object ChipRoute {
      * [hdr] pictures look best the way Android shows them, on a screen that can really get that bright. [locked]: copy
      * protection forbids touching them. [wanted]: the brain is on, or the user changed the colours.
      */
-    fun work(level: ChipWork, hdr: Boolean, locked: Boolean, wanted: Boolean, saving: Boolean, heat: Int): ChipWork = when {
+    fun work(level: ChipWork, hdr: Boolean, locked: Boolean, wanted: Boolean, saving: Boolean, heat: Int, planned: ChipWork? = null): ChipWork = when {
         hdr || locked || !wanted || saving || heat >= 4 -> ChipWork.DIRECT
-        heat >= 3 && level == ChipWork.FULL -> ChipWork.LIGHT
-        else -> level
+        else -> ChipWork.entries[maxOf(level.ordinal, planned?.ordinal ?: 0, if (heat >= 3) ChipWork.LIGHT.ordinal else 0)]
     }
     /** Why the chip draws alone, for the live figures and the log. */
     fun why(refused: Boolean, hdr: Boolean, locked: Boolean, wanted: Boolean, saving: Boolean, heat: Int) = when {

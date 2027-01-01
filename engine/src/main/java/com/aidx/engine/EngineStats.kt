@@ -41,6 +41,7 @@ object EngineStats {
     @Volatile var scene: FloatArray? = null
     /** What AIDX adds to the video chip's pictures; null while the chip draws by itself or does not play. */
     @Volatile var chip: ChipWork? = null
+    @Volatile var chipCeiling = ChipWork.FULL
     /** Strength of the clean-up (-1: not judged yet), milliseconds the judge needed, and 1 when the NPU did it. */
     @Volatile var judge = floatArrayOf(-1f, 0f, 0f)
     /** Milliseconds the NPU needs to enlarge one picture of the video chip; 0 while it does not. */
@@ -60,7 +61,7 @@ object EngineStats {
         corrupt.set(0); workMs = 0f; expectedMs = 0f; ease = 0
         readMs = 0f; drawMs = 0f; screenMs = 0f; placement = Placement.ANYWHERE; video = ""
         stage = EnhanceStage.NONE; npuMs = 0f; reason = ""; gpuNote = ""; ready = 0; switches = 0; npuUsable = true
-        npuTask = NpuTask.SHARPEN; scene = null; colour = null; upscaleMs = 0f; bars = null; fps = 0f; judge = floatArrayOf(-1f, 0f, 0f)
+        npuTask = NpuTask.SHARPEN; chip = null; chipCeiling = ChipWork.FULL; scene = null; colour = null; upscaleMs = 0f; bars = null; fps = 0f; judge = floatArrayOf(-1f, 0f, 0f)
     }
     fun damaged() { corrupt.incrementAndGet() }
     fun event(nowMs: Long, text: String) {
