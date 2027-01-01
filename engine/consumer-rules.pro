@@ -7,3 +7,4 @@
 -keepclasseswithmembernames class com.aidx.engine.LearnerNative { native <methods>; }
 
 -keepclasseswithmembernames class com.aidx.engine.Utf8Native { native <methods>; }
+-keepclasseswithmembernames class com.aidx.engine.PlaylistNative { native <methods>; }

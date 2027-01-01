@@ -11,6 +11,7 @@ mod learner;
 mod speech_cut;
 mod intro;
 mod utf8;
+mod playlist;
 
 #[cfg(not(test))]
 #[panic_handler]

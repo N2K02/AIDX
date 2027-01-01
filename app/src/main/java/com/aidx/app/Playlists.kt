@@ -2,6 +2,7 @@ package com.aidx.app
 
 import android.content.Context
 import java.net.URI
+import com.aidx.engine.PlaylistNative
 
 /** One entry of a list. [group] is the country or subject that channel lists sort by. */
 internal data class Channel(val uri: String, val title: String, val group: String = "", val durationMs: Long = 0, val logo: String = "")
@@ -62,14 +63,40 @@ internal object M3u {
     fun read(text: String, base: String = "", own: Boolean = false): List<RecentVideo> = parse(text, base, own).channels.map { RecentVideo(it.uri, it.title, 0, it.durationMs) }
 
     /** [base]: where the list came from, for entries without a full address. [own]: AIDX wrote it, so files on the phone and shares are fine too. */
-    fun parse(text: String, base: String = "", own: Boolean = false): ChannelList {
+    fun parse(text: String, base: String = "", own: Boolean = false, nativeUsed: ((Boolean) -> Unit)? = null): ChannelList {
+        val index = PlaylistNative.index(text)
+        nativeUsed?.invoke(index != null)
+        return parseIndexed(text, base, own, index)
+    }
+
+    internal fun parseIndexed(text: String, base: String, own: Boolean, index: IntArray?): ChannelList {
         val list = ArrayList<Channel>()
         var title = ""; var length = 0L; var at = ""; var picture = ""; var section = ""; val wishes = LinkedHashMap<String, String>(); var leftOut = 0; var cut = false
-        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
-            val line = raw.trim()
-            if (line.startsWith("#EXTINF:", true)) {
+        val managed = if (index == null) text.removePrefix("\uFEFF").lineSequence().iterator() else null
+        var position = 0
+        while (if (index == null) managed!!.hasNext() else position < index.size) {
+            val line: String
+            val kind: Int
+            val nativeComma: Int
+            if (index == null) {
+                line = managed!!.next().trim()
+                kind = when {
+                    line.startsWith("#EXTINF:", true) -> 1
+                    line.startsWith("#EXTVLCOPT:", true) -> 2
+                    line.startsWith("#EXTGRP:", true) -> 3
+                    line.isNotEmpty() && !line.startsWith("#") -> 4
+                    else -> 0
+                }
+                nativeComma = -1
+            } else {
+                line = text.substring(index[position], index[position+1])
+                kind = index[position+2]
+                nativeComma = index[position+3]
+                position += 4
+            }
+            if (kind == 1) {
                 val info = line.substring(8)
-                val comma = comma(info)
+                val comma = if (index == null) comma(info) else nativeComma
                 val details = if (comma < 0) info else info.substring(0, comma)
                 title = if (comma < 0) "" else info.substring(comma + 1).trim()
                 // "News;Weather" stands under News; the page would have a group for every combination otherwise.
@@ -77,9 +104,9 @@ internal object M3u {
                 picture = logo.find(details)?.groupValues?.get(1)?.trim().orEmpty()
                 wish.findAll(details).forEach { m -> WebAddress.name(m.groupValues[1])?.let { wishes[it] = m.groupValues[2] } }
                 length = info.substringBefore(',').substringBefore(' ').toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 1000).toLong() } ?: 0
-            } else if (line.startsWith("#EXTVLCOPT:", true)) WebAddress.name(line.substring(11).substringBefore('='))?.let { wishes[it] = line.substringAfter('=', "") }
-            else if (line.startsWith("#EXTGRP:", true)) section = line.substring(8).trim()
-            else if (line.isNotEmpty() && !line.startsWith("#")) {
+            } else if (kind == 2) WebAddress.name(line.substring(11).substringBefore('='))?.let { wishes[it] = line.substringAfter('=', "") }
+            else if (kind == 3) section = line.substring(8).trim()
+            else if (kind == 4) {
                 if (list.size >= MOST) { cut = true; break }
                 val address = address(line, base, own)
                 if (address == null) leftOut++ else list += Channel(WebAddress.with(address, wishes), title.ifEmpty { StreamLink.title(WebAddress.plain(address)) }, at.ifEmpty { section }, length, picture)
@@ -87,6 +114,14 @@ internal object M3u {
             }
         }
         return ChannelList(list, leftOut, cut, if (own) source(text) else "")
+    }
+
+    /** Bounded synthetic parity probe used by the existing native diagnostics. */
+    fun verifyNative(): Boolean {
+        val text = "\uFEFF#EXTM3U\r\n#EXTGRP: News\r#Extınf:1.5 group-title=\"News, local;Other\",Café 🧪\n#EXTVLCOPT:http-referrer=https://example.test\nhttps://example.test/a\n" +
+            "# synthetic ignored metadata\n".repeat(180) + "content://media/1\r\n"
+        val index = PlaylistNative.index(text) ?: return false
+        return parseIndexed(text, "", true, index) == parseIndexed(text, "", true, null)
     }
 
     /** The first comma outside quotation marks. */
@@ -175,18 +210,18 @@ internal object ListOpener {
         return r
     }
     fun file(context: Context, uri: android.net.Uri, name: String): Opened =
-        (try { judge(Reading.text(context, uri, MOST), M3u.name(name), "") } catch (e: Exception) { Opened.Failed("This file cannot be read.") }).also { AppLog.add("list", "file: ${told(it)}") }
+        (try { judge(Reading.text(context, uri, MOST), M3u.name(name), "") { native -> AppLog.add("list", "structural index native=$native") } } catch (e: Exception) { Opened.Failed("This file cannot be read.") }).also { AppLog.add("list", "file: ${told(it)}") }
 
-    fun judge(text: String, name: String, source: String): Opened {
+    fun judge(text: String, name: String, source: String, nativeUsed: ((Boolean) -> Unit)? = null): Opened {
         if (M3u.isStream(text)) return Opened.Stream
         val start = text.trimStart('\uFEFF', ' ', '\r', '\n', '\t').take(200).lowercase()
         if (start.startsWith("<!doctype") || start.startsWith("<html")) return Opened.Failed("This is a web page, not a playlist.")
-        val list = M3u.parse(text, source)
+        val list = M3u.parse(text, source, nativeUsed = nativeUsed)
         return if (list.channels.isEmpty()) Opened.Failed("This playlist has no addresses AIDX can open.") else Opened.Listed(name, list.copy(source = source))
     }
 
     /** Since Android 17 a phone only reaches devices at home after a question; without it the address seems dead. */
-    fun why(e: Throwable, host: String): String = reason(e, host) + if (e !is WebText.Refused && e !is WebText.TooLong && HttpRules.atHome(host)) " For addresses at home, allow \"Devices at home\" in Settings, Look, backup & permissions." else ""
+    fun why(e: Throwable, host: String): String = reason(e, host) + if (e !is WebText.Refused && e !is WebText.TooLong && HttpRules.atHome(host)) " For addresses at home, allow \"Devices at home\" in Settings, Backup & permissions." else ""
     private fun reason(e: Throwable, host: String): String = when (e) {
         is WebText.Refused -> when (e.status) { 404, 410 -> "Nothing is at this address any more (${e.status})."; 401, 403 -> "$host does not let AIDX in (${e.status})."; else -> "$host has a problem right now (${e.status})." }
         is WebText.TooLong -> "This playlist is too long to open."

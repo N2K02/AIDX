@@ -421,7 +421,7 @@ def from_a_file():
     """A list saved on the phone"""
     path = os.path.join(FOLDER, "saved.m3u8")
     with open(path, "w") as f:
-        f.write(LIST)
+        f.write(LIST + ("\n# synthetic ignored padding" * 170) + "\n")
     adb("push", path, "/sdcard/Download/saved.m3u8")
     shell("content call --uri content://media --method scan_file --arg /sdcard/Download/saved.m3u8", check=False)
     shell(f"am force-stop {PACKAGE}")
@@ -437,6 +437,7 @@ def from_a_file():
         if "Just once" in texts():
             tap("Just once")
     see("Live One", 20)
+    wait_for("Rust playlist index in signed local file path", lambda: "structural index native=true" in shell("logcat -d -s AIDX-list", check=False), 20)
     screenshot("file")
 
 
@@ -630,7 +631,7 @@ def reliability():
     wait_for("video decoder used", pictures, 30)
     plays("synthetic video")
     wait_for("actual Rust learner parity on the minified release",
-             lambda: all(marker in shell("logcat -d -s AIDX-AI", check=False) for marker in ("RUST_LEARNER_PARITY_OK", "RUST_INTRO_MATCH_PARITY_OK", "RUST_SUBTITLE_UTF8_PARITY_OK")), 30)
+             lambda: all(marker in shell("logcat -d -s AIDX-AI", check=False) for marker in ("RUST_LEARNER_PARITY_OK", "RUST_INTRO_MATCH_PARITY_OK", "RUST_SUBTITLE_UTF8_PARITY_OK", "RUST_PLAYLIST_INDEX_PARITY_OK")), 30)
     baseline["decoder_log"] = pictures()
     baseline["playing_pss_kib"] = measure_pss()
     screenshot("reliability-player")

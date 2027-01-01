@@ -304,3 +304,28 @@ extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_Utf8Native_validateNative
   }
   return carry == 0 ? (ascii ? 2 : 1) : 0;
 }
+
+// Source spans only. The bounded heap buffer is call-local; no critical
+// Java heap pinning, network I/O, retained source or native state.
+extern "C" int32_t aidx_playlist_index(const uint16_t*,size_t,int32_t*,size_t);
+extern "C" JNIEXPORT jintArray JNICALL Java_com_aidx_engine_PlaylistNative_scanNative(
+    JNIEnv* env,jobject,jstring input) {
+  if (!input) return nullptr;
+  const auto length=env->GetStringLength(input);
+  if (length<0||length>8000000) return nullptr;
+  if (length==0) return env->NewIntArray(0);
+  const auto* chars=env->GetStringChars(input,nullptr);
+  if (!chars) return nullptr;
+  const auto* units=reinterpret_cast<const uint16_t*>(chars);
+  // Typical metadata lines are much wider than eight UTF-16 units.
+  // A capped proportional buffer avoids a second full scan; unusually
+  // dense input safely falls back to the original managed parser.
+  const auto capacity=std::min(400000,std::max(64,(length/4+3)&~3));
+  std::unique_ptr<int32_t[]> result(new(std::nothrow) int32_t[capacity]);
+  const int32_t count=result ? aidx_playlist_index(units,length,result.get(),capacity) : -1;
+  env->ReleaseStringChars(input,chars);
+  if (count<0||count>capacity||count%4) return nullptr;
+  auto output=env->NewIntArray(count);
+  if (output&&count) env->SetIntArrayRegion(output,0,count,result.get());
+  return output;
+}
