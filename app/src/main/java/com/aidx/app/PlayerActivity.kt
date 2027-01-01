@@ -105,6 +105,7 @@ class PlayerActivity : ComponentActivity() {
     private val sleep = SleepTimer()
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
+    private val pipelineLog: (String) -> Unit = { AppLog.add("pipeline", it) }
     private var effects: AudioEffects? = null
     private var queue: List<RecentVideo> = emptyList()
     private var index = 0
@@ -240,7 +241,7 @@ class PlayerActivity : ComponentActivity() {
         ui.model = settings.model
         ui.modelsReady = SpeechModel.entries.filter(models::ready).toSet()
         ui.speechOn = ui.speechCapable && settings.speech && settings.model in ui.modelsReady
-        EngineStats.listener = { AppLog.add("pipeline", it) }
+        EngineStats.listener = pipelineLog
         ambient = Ambient(view)
         actions.subtitlePercent(settings.subtitlePercent)
         if (settings.subtitleStyle.chosen) actions.subtitleStyle(settings.subtitleStyle)
@@ -450,7 +451,7 @@ class PlayerActivity : ComponentActivity() {
         speech?.stop(); speech = null
         preview?.close(); preview = null
         intros?.close(); scenes?.close()
-        EngineStats.listener = null
+        if (EngineStats.listener === pipelineLog) EngineStats.listener = null
         clock.removeCallbacksAndMessages(null)
         endCast()
         stop()
@@ -463,9 +464,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Player
+    private fun retireForNewPlayer() {
+        // A new intent can arrive before this finishing activity's onStop.
+        // Release the old resources now without opening the list in front of it.
+        listsOpened = false
+        try { endCast() } finally { try { stop() } finally { finish() } }
+    }
+
     private fun start() {
-        if (player != null || queue.isEmpty()) return
+        if (isFinishing || isDestroyed || player != null || queue.isEmpty()) return
         if (MobileData.ask(settings.askMobile, queue[index].uri, getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered, mobileOk)) { ui.askMobile = true; return }
+        val sessionId = SessionHolder.ownership.claim(this, ::retireForNewPlayer)
+            ?: run { ui.problem = "Previous playback is still closing. Please try again."; return }
         policy.reset()
         decoder = ""
         val segments=AdaptiveSegments(this).also{segmentPrefetch=it}
@@ -518,7 +528,9 @@ class PlayerActivity : ComponentActivity() {
         updatePip() // it told that it loads before it was known here
         val open = PendingIntent.getActivity(this, 0, Intent(this, PlayerActivity::class.java).setData(Uri.parse(queue[index].uri))
             .setAction(ACTION_RETURN), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, p).setSessionActivity(open).build().also { SessionHolder.session = it }
+        val created = MediaSession.Builder(this, p).setId(sessionId).setSessionActivity(open).build()
+        session = created
+        if (!SessionHolder.ownership.publish(this, created)) { stop(); return }
         if (settings.background || ui.soundOnly || ui.music) runCatching { startService(Intent(this, PlaybackService::class.java)) }
     }
 
@@ -657,22 +669,34 @@ class PlayerActivity : ComponentActivity() {
     private fun stop() {
         offlineJob?.cancel(); offlineAddress = null
         segmentPrefetch?.close(); segmentPrefetch=null
-        val p = player ?: return
+        val p = player
+        if (p == null) {
+            val oldSession = session
+            session = null
+            if (SessionHolder.ownership.release(this, oldSession) && oldSession != null)
+                stopService(Intent(this, PlaybackService::class.java))
+            oldSession?.release()
+            return
+        }
         NowPlaying.hide(owner)
         stopTrying()
         positionMs = if (ui.live) 0 else p.currentPosition
         playWhenReady = p.playWhenReady
         if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         save(index, positionMs, lengthMs)
-        stopService(Intent(this, PlaybackService::class.java))
-        SessionHolder.session = null
-        session?.release()
+        val oldSession = session
         session = null
+        // Late lifecycle callbacks from a retiring activity cannot clear the
+        // replacement session or shut down its foreground playback service.
+        if (SessionHolder.ownership.release(this, oldSession))
+            stopService(Intent(this, PlaybackService::class.java))
+        p.removeListener(listener)
+        player = null
+        oldSession?.release()
         effects?.release()
         effects = null
         view.player = null
         p.release()
-        player = null
     }
 
     /** Hands the video to the phone's chip inside the running player, for as long as this video lasts. */

@@ -8,7 +8,10 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 /** The player screen owns the session; the service only keeps it alive and shows its notification. */
-internal object SessionHolder { @Volatile var session: MediaSession? = null }
+internal object SessionHolder {
+    val ownership = PlaybackOwnership<MediaSession>()
+    val session: MediaSession? get() = ownership.session
+}
 
 class PlaybackService : MediaSessionService() {
     override fun onCreate() {

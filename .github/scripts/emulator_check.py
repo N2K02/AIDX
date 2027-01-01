@@ -440,9 +440,19 @@ def from_a_file():
     screenshot("file")
 
 
+def open_settings_menu():
+    def opened():
+        if any(label in texts() for label in ("Brain", "Streaming & downloads", "Playback")):
+            return True
+        tap("Settings", last=True)
+        return any(label in texts() for label in ("Brain", "Streaming & downloads", "Playback"))
+    wait_for("real Settings menu opened", opened, 40)
+
+
+
 def shared_updates_page():
     """Real shrunk About & updates page exposes installed build and channel controls."""
-    tap("Settings", last=True)
+    open_settings_menu()
     for _ in range(5):
         if any("About & updates" in label for label in texts()):
             break
@@ -584,7 +594,7 @@ def reliability():
 
 def progressive_rust_route():
     """Real minified app UI and ordinary progressive HTTP range path, native ARNE self-check."""
-    tap("Settings", last=True)
+    open_settings_menu()
     for _ in range(5):
         if any("Streaming & downloads" in label for label in texts()):
             break
@@ -613,7 +623,10 @@ def progressive_rust_route():
     if re.search(r"route=(?:WIFI|MOBILE) purpose=PLAYBACK",log):
         raise CheckFailed("synthetic local HTTP unexpectedly entered alternate route")
     screenshot("shared-route-progressive")
-    back()
+    previous_session = playback_states()[-1].record
+    # Regression: no fixed sleep for old Activity destruction. A new intent
+    # must acquire a new unique MediaSession even while the old screen exits.
+    shell("input keyevent KEYCODE_BACK")
     # In a finite-looking 206 response even a single ICY field means the
     # optimizer cannot assume byte representation. Preserve ordinary playback.
     before=len(Internet.progressive_requests)
@@ -624,6 +637,9 @@ def progressive_rust_route():
              lambda: any(status==206 and interval==(0,1) and icy for _,status,interval,icy,_ in icy_requests()) and
                      any(status==200 or interval and not bounded for _,status,interval,_,bounded in icy_requests()),30)
     plays("synthetic ICY response ordinary fallback")
+    if playback_states()[-1].record == previous_session:
+        raise CheckFailed("Rapid reopen reused the old playback session")
+    ok("rapid local progressive-to-ICY reopen owns a new playback session")
     if any(interval and interval[1]-interval[0]+1>2 and bounded for _,_,interval,_,bounded in icy_requests()):
         raise CheckFailed("ICY response entered optimized finite ranges")
     screenshot("shared-route-icy-fallback")
