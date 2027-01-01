@@ -174,16 +174,17 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     }
     val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
+    val compactLibrary = playlist != null || music
     LazyVerticalGrid(
         columns = if (wide) GridCells.Fixed(1) else GridCells.Adaptive(164.dp), modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLibrary) 8.dp else 16.dp),
     ) {
         item(key = "sources", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                HomeSectionTitle("Quick actions")
+                if (!compactLibrary) HomeSectionTitle("Quick actions")
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale)
+                    val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale, compactLibrary)
                     val actions = listOf<Triple<ImageVector, String, () -> Unit>>(
                         Triple(Icons.Rounded.FolderOpen, "File", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
                         Triple(Icons.Rounded.Link, "Link", { guarded { wantsLink.value = true } }),
@@ -194,7 +195,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                         actions.chunked(columns).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 row.forEach { (icon, label, click) ->
-                                    Source(icon, label, Modifier.weight(1f), click)
+                                    Source(icon, label, Modifier.weight(1f), compact = columns == 4, click = click)
                                 }
                             }
                         }
@@ -204,7 +205,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "library_modes", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeSectionTitle("Library")
+                if (!compactLibrary) HomeSectionTitle("Library")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     item {
                         FilterChip(selected = !music && playlist == null, onClick = {
@@ -283,7 +284,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "search", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeSectionTitle(if (playlist != null) "Playlist entries" else if (music) "Your music" else "Your videos")
+                if (!compactLibrary) HomeSectionTitle("Your videos")
                 N2K02DashboardSearchField(query, { query = it },
                     label = "Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}",
                     clearAccessibilityLabel = "Clear search")
@@ -495,9 +496,9 @@ private fun SeriesSheet(s: Series, watched: Set<String>, recent: List<RecentVide
 }
 
 /** Keep the four shortcuts readable on phones, tablets and at larger system font sizes. */
-internal fun homeSourceColumns(widthDp: Float, fontScale: Float): Int = when {
+internal fun homeSourceColumns(widthDp: Float, fontScale: Float, compact: Boolean = false): Int = when {
     widthDp < 280f || fontScale >= 1.6f -> 1
-    widthDp >= 680f && fontScale < 1.3f -> 4
+    widthDp >= (if (compact) 320f else 680f) && fontScale < 1.3f -> 4
     else -> 2
 }
 
@@ -543,10 +544,15 @@ private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modi
     }
 
 @Composable
-private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) =
-    Surface(onClick = click, modifier = modifier.heightIn(min = 64.dp), shape = RoundedCornerShape(20.dp),
+private fun Source(icon: ImageVector, label: String, modifier: Modifier, compact: Boolean, click: () -> Unit) =
+    Surface(onClick = click, modifier = modifier.heightIn(min = if (compact) 56.dp else 64.dp), shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (compact) {
+            Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.labelMedium)
+            }
+        } else Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                 Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

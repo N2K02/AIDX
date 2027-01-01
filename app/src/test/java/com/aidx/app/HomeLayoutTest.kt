@@ -15,6 +15,11 @@ class HomeLayoutTest {
         assertEquals(4, homeSourceColumns(680f, 1f))
         assertEquals(2, homeSourceColumns(800f, 1.3f))
         assertEquals(1, homeSourceColumns(800f, 1.6f))
+        assertEquals(2, homeSourceColumns(319f, 1f, compact = true))
+        assertEquals(4, homeSourceColumns(320f, 1f, compact = true))
+        assertEquals(4, homeSourceColumns(360f, 1f, compact = true))
+        assertEquals(2, homeSourceColumns(360f, 1.3f, compact = true))
+        assertEquals(1, homeSourceColumns(360f, 1.6f, compact = true))
     }
 
     @Test fun homeKeepsActionsVisibleAndSecondarySectionsFolded() {
@@ -25,6 +30,8 @@ class HomeLayoutTest {
             assertTrue(home.contains("var $flag by rememberSaveable { mutableStateOf(false) }"))
             assertTrue(home.contains("&& $flag) item("))
         }
+        assertTrue(home.contains("val compactLibrary = playlist != null || music"))
+        assertTrue(home.contains("if (!compactLibrary) HomeSectionTitle"))
         assertTrue(home.contains("guarded { wantsLink.value = true }"))
         assertTrue(home.contains("if (!allowed && !music && playlist == null)"))
         for (label in listOf("File", "Link", "Network", "Private", "Videos", "Music", "Playlists", "Playlist actions", "Refresh", "Edit", "Save as file", "Favourites")) {
