@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
@@ -178,24 +179,35 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     LazyVerticalGrid(
         columns = if (wide) GridCells.Fixed(1) else GridCells.Adaptive(164.dp), modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLibrary) 8.dp else 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLibrary) 10.dp else 16.dp),
     ) {
+        // Music and playlists start without video history.
+        val videosFirst = !music && playlist == null
+        val newest = recent.firstOrNull().takeIf { videosFirst }
+        // A finished episode makes room for the one after it.
+        val follow = newest?.takeIf { it.uri in watched }?.let { SeriesRules.of(series, it.uri) }?.let { SeriesRules.next(it, watched, recent) }
+        if (newest != null) item(key = "hero", span = full) {
+            val v = follow?.let { f -> recent.firstOrNull { it.uri == f.uri } ?: RecentVideo(f.uri, f.title) } ?: newest
+            Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) }, onHold = { held = v })
+        }
         item(key = "sources", span = full) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!compactLibrary) HomeSectionTitle("Quick actions")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!compactLibrary) HomeSectionTitle("Open media")
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale, compactLibrary)
+                    val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale)
                     val actions = listOf<Triple<ImageVector, String, () -> Unit>>(
                         Triple(Icons.Rounded.FolderOpen, "File", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
                         Triple(Icons.Rounded.Link, "Link", { guarded { wantsLink.value = true } }),
                         Triple(Icons.Rounded.Lan, "Network", onNetwork),
                         Triple(Icons.Rounded.Lock, "Private", onPrivate),
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        actions.chunked(columns).forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { (icon, label, click) ->
-                                    Source(icon, label, Modifier.weight(1f), compact = columns == 4, click = click)
+                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            actions.chunked(columns).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    row.forEach { (icon, label, click) ->
+                                        Source(icon, label, Modifier.weight(1f), compact = columns == 4, click = click)
+                                    }
                                 }
                             }
                         }
@@ -205,7 +217,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "library_modes", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!compactLibrary) HomeSectionTitle("Library")
+                HomeSectionTitle("Library")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     item {
                         FilterChip(selected = !music && playlist == null, onClick = {
@@ -239,17 +251,26 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 }
             }
         }
-        // Music and playlists start without video history.
-        val videosFirst = !music && playlist == null
-        val newest = recent.firstOrNull().takeIf { videosFirst }
-        // A finished episode makes room for the one after it.
-        val follow = newest?.takeIf { it.uri in watched }?.let { SeriesRules.of(series, it.uri) }?.let { SeriesRules.next(it, watched, recent) }
-        if (newest != null) item(key = "hero", span = full) {
-            val v = follow?.let { f -> recent.firstOrNull { it.uri == f.uri } ?: RecentVideo(f.uri, f.title) } ?: newest
-            Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) }, onHold = { held = v })
-        }
-        if (videosFirst && recent.size > 1) item(key = "recent_header", span = full) {
-            HomeDisclosure("Recently watched", recentExpanded, { recentExpanded = !recentExpanded }, "${minOf(recent.size - 1, RecentCodec.SHOWN - 1)}")
+        if (videosFirst && (recent.size > 1 || series.isNotEmpty())) item(key = "shelves", span = full) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.3f
+                val recentShelf: @Composable (Modifier) -> Unit = { m ->
+                    HomeShelf(Icons.Rounded.History, "Recently watched", minOf(recent.size - 1, RecentCodec.SHOWN - 1),
+                        recentExpanded, m) { recentExpanded = !recentExpanded; if (recentExpanded) seriesExpanded = false }
+                }
+                val seriesShelf: @Composable (Modifier) -> Unit = { m ->
+                    HomeShelf(Icons.Rounded.VideoLibrary, "Series", series.size, seriesExpanded, m) {
+                        seriesExpanded = !seriesExpanded; if (seriesExpanded) recentExpanded = false
+                    }
+                }
+                if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recent.size > 1) recentShelf(Modifier.fillMaxWidth())
+                    if (series.isNotEmpty()) seriesShelf(Modifier.fillMaxWidth())
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recent.size > 1) recentShelf(Modifier.weight(1f))
+                    if (series.isNotEmpty()) seriesShelf(Modifier.weight(1f))
+                }
+            }
         }
         if (videosFirst && recent.size > 1 && recentExpanded) item(key = "recent", span = full) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -271,9 +292,6 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             }
             return@LazyVerticalGrid
         }
-        if (videosFirst && series.isNotEmpty()) item(key = "series_header", span = full) {
-            HomeDisclosure("Series", seriesExpanded, { seriesExpanded = !seriesExpanded }, "${series.size}")
-        }
         if (videosFirst && series.isNotEmpty() && seriesExpanded) item(key = "series", span = full) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
@@ -284,7 +302,8 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "search", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!compactLibrary) HomeSectionTitle("Your videos")
+                if (playlist == null) Text(if (music) "${videos.size} songs" else "${videos.size} videos", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else HomeSectionTitle(checkNotNull(playlist))
                 N2K02DashboardSearchField(query, { query = it },
                     label = "Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}",
                     clearAccessibilityLabel = "Clear search")
@@ -495,11 +514,27 @@ private fun SeriesSheet(s: Series, watched: Set<String>, recent: List<RecentVide
     }
 }
 
-/** Keep the four shortcuts readable on phones, tablets and at larger system font sizes. */
-internal fun homeSourceColumns(widthDp: Float, fontScale: Float, compact: Boolean = false): Int = when {
+/** A single compact dock on typical phones; accessible rows for narrow or enlarged text. */
+internal fun homeSourceColumns(widthDp: Float, fontScale: Float): Int = when {
     widthDp < 280f || fontScale >= 1.6f -> 1
-    widthDp >= (if (compact) 320f else 680f) && fontScale < 1.3f -> 4
+    widthDp >= 320f && fontScale < 1.3f -> 4
     else -> 2
+}
+
+@Composable
+private fun HomeShelf(icon: ImageVector, label: String, count: Int, expanded: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 64.dp), shape = RoundedCornerShape(18.dp),
+        color = if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (expanded) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
+        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                Text(count.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Collapse $label" else "Expand $label", Modifier.size(18.dp))
+        }
+    }
 }
 
 @Composable
@@ -523,36 +558,58 @@ private fun HomeDisclosure(label: String, expanded: Boolean, onClick: () -> Unit
 
 @Composable
 private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit, onHold: () -> Unit) =
-    Card(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onPlay), shape = RoundedCornerShape(24.dp),
+    Card(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onPlay), shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
+                Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(104.dp).height(72.dp).clip(RoundedCornerShape(14.dp))) {
-                    Picture(context, v.uri, v.title, 480)
-                    Box(Modifier.align(Alignment.Center).size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.6f
+                val art: @Composable (Modifier) -> Unit = { m ->
+                    Box(m.clip(RoundedCornerShape(18.dp))) {
+                        Picture(context, v.uri, v.title, 480)
+                        Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
                     }
                 }
-                Text(v.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                val info: @Composable (Modifier) -> Unit = { m ->
+                    Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(v.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (v.progress > 0) LinearProgressIndicator(progress = { v.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(if (label == "Next episode") "Play episode" else "Resume playback", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Rounded.ArrowForward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                if (stacked) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    art(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    info(Modifier.fillMaxWidth())
+                } else Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    art(Modifier.width(112.dp).aspectRatio(4f / 3f))
+                    info(Modifier.weight(1f))
+                }
             }
-            if (v.progress > 0) LinearProgressIndicator(progress = { v.progress }, modifier = Modifier.fillMaxWidth())
         }
     }
 
 @Composable
 private fun Source(icon: ImageVector, label: String, modifier: Modifier, compact: Boolean, click: () -> Unit) =
-    Surface(onClick = click, modifier = modifier.heightIn(min = if (compact) 56.dp else 64.dp), shape = RoundedCornerShape(20.dp),
+    Surface(onClick = click, modifier = modifier.heightIn(min = if (compact) 72.dp else 56.dp), shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
         if (compact) {
-            Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(label, style = MaterialTheme.typography.labelMedium)
+            Column(Modifier.padding(horizontal = 2.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+                }
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        } else Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                 Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
