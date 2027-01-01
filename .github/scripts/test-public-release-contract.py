@@ -36,6 +36,18 @@ class PublicReleaseContract(unittest.TestCase):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
 
+    def test_manual_only_manifest_removes_transitive_shizuku_declarations(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(ROOT / 'app/src/main/AndroidManifest.xml').getroot()
+        a = '{http://schemas.android.com/apk/res/android}'
+        t = '{http://schemas.android.com/tools}'
+        for path, name in (('uses-permission', 'moe.shizuku.manager.permission.API_V23'),
+                           ('application/meta-data', 'moe.shizuku.client.V3_SUPPORT')):
+            element = next(e for e in root.findall(path) if e.get(a + 'name') == name)
+            self.assertEqual(element.get(t + 'node'), 'remove')
+        self.assertNotIn('rikka.shizuku.ShizukuProvider', (ROOT / 'app/src/main/AndroidManifest.xml').read_text())
+        self.assertIn('Manual-only APK unexpectedly requests Shizuku privileges', (ROOT / '.github/workflows/build.yml').read_text())
+
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)
