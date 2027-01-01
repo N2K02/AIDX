@@ -1,5 +1,8 @@
 ## Experimental
 
+- Improved: Library now matches the neutral rounded reference layout, with inline media count, pill navigation, grouped search and filters, and two-column video cards on typical phones.
+- Improved: Player settings use six clearly separated, full-width menu cards with readable descriptions and larger touch targets.
+
 - Improved: Quality-first adaptive video processing at 30% battery or above, with automatic recovery and independent learned power estimates for direct, light and full chip processing.
 - Improved: Battery-saving playback continues learning from filtered device-current windows; inconsistent readings are rejected.
 

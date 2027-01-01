@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.ColourHelp
 import com.aidx.engine.PictureLook
@@ -95,7 +96,8 @@ internal fun playerSettingsTitle(page: Int): String = playerSettingPages.getOrNu
 internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
     onDismissRequest = { ui.panel = Panel.NONE },
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    containerColor = MaterialTheme.colorScheme.surface,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
 ) {
     val page = ui.moreTab
     val inPage = page in playerSettingPages.indices
@@ -103,10 +105,9 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (inPage) IconButton(onClick = { ui.moreTab = PLAYER_SETTINGS_HOME }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to player settings") }
-            Text(playerSettingsTitle(page), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            Text(playerSettingsTitle(page), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             IconButton(onClick = { ui.panel = Panel.NONE }) { Icon(Icons.Rounded.Close, "Close player settings") }
         }
-        HorizontalDivider()
         key(page) {
             Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,13 +119,12 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
                     4 -> CastTab(ui, actions)
                     5 -> ToolsTab(ui, actions)
                     else -> {
-                        Text("Change how this media plays", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        PlayerMenuRow(Icons.Rounded.Speed, "Playback", "Speed, sleep timer, repeat and bookmarks") { ui.moreTab = 0 }
-                        PlayerMenuRow(Icons.Rounded.Equalizer, "Sound", "Audio tracks, voices and equalizer") { ui.moreTab = 1 }
-                        PlayerMenuRow(Icons.Rounded.Subtitles, "Subtitles", "Tracks, AI captions, search and appearance") { ui.moreTab = 2 }
+                        PlayerMenuRow(Icons.Rounded.Speed, "Playback", "Speed, repeat, sleep timer and bookmarks") { ui.moreTab = 0 }
+                        PlayerMenuRow(Icons.Rounded.Equalizer, "Sound", "Audio tracks, equalizer and voice enhancement") { ui.moreTab = 1 }
+                        PlayerMenuRow(Icons.Rounded.Subtitles, "Subtitles", "AI subtitles, languages and appearance") { ui.moreTab = 2 }
                         PlayerMenuRow(Icons.Rounded.Tune, "Picture", "Aspect ratio, enhancement and colours") { ui.moreTab = 3 }
-                        PlayerMenuRow(Icons.Rounded.Cast, "Cast", "Play on a TV") { ui.moreTab = 4 }
-                        PlayerMenuRow(Icons.Rounded.Build, "Tools", "Scenes, rotation, lock and diagnostics") { ui.moreTab = 5 }
+                        PlayerMenuRow(Icons.Rounded.Cast, "Cast", "Play on your television") { ui.moreTab = 4 }
+                        PlayerMenuRow(Icons.Rounded.Build, "Tools", "Scenes, rotation, frame controls and diagnostics") { ui.moreTab = 5 }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -135,13 +135,13 @@ internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
 
 @Composable
 private fun PlayerMenuRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.Rounded.ChevronRight, null)
         }
