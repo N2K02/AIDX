@@ -93,7 +93,7 @@ class UiContractTest {
 
     @Test fun liveFiguresHaveAButtonAndStartHidden() {
         val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
-        assertTrue(overlay.contains("actions.stats(!ui.showStats)"))
+        assertTrue(src("app/src/main/java/com/aidx/app/PlayerSheets.kt").contains("actions.stats(it)"))
         assertTrue(overlay.contains("if (ui.showStats && ui.stats.isNotEmpty())"))
         assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("getBoolean(\"showFigures\", false)"))
     }
@@ -190,6 +190,25 @@ class UiContractTest {
     @Test fun videosAndLinksCanBeSharedWithAidx() {
         val m = src("app/src/main/AndroidManifest.xml")
         for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegurl")) assertTrue(part, m.contains(part))
+    }
+
+    @Test fun playerControlsStayReachableAndFeaturesHaveDedicatedPages() {
+        assertFalse(showInlineQueueButtons(360f, 4))
+        assertFalse(showInlineQueueButtons(520f, 1))
+        assertTrue(showInlineQueueButtons(520f, 2))
+        assertEquals("Player settings", playerSettingsTitle(PLAYER_SETTINGS_HOME))
+        assertEquals("Sound", playerSettingsTitle(1))
+        assertEquals("Subtitles", playerSettingsTitle(2))
+        assertEquals("Tools", playerSettingsTitle(5))
+        val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        val bottom = overlay.substringAfter("private fun BottomArea(").substringBefore("private fun Pill(")
+        assertEquals(4, bottom.split("Pill(").size - 1)
+        assertTrue(bottom.contains("ui.moreTab = PLAYER_SETTINGS_HOME"))
+        assertTrue(bottom.contains("ui.moreTab = 1"))
+        assertTrue(bottom.contains("ui.moreTab = 2"))
+        val sheets = src("app/src/main/java/com/aidx/app/PlayerSheets.kt")
+        for (name in playerSettingPages) assertTrue(sheets.contains("PlayerMenuRow(") && sheets.contains("\"$name\""))
+        assertTrue(sheets.contains("Back to player settings"))
     }
 
     @Test fun fewSwitchesAndRareThingsFolded() {
