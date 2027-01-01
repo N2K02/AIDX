@@ -155,3 +155,5 @@ When pictures of the video chip run late, AIDX takes its extras away step by ste
 - Openings are searched only in videos on the phone, and only while a video plays without trouble.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for the source of the CABAC constant tables.
+
+The shared decoder library also validates already supplied subtitle UTF-8 bytes in bounded 32 KiB chunks, with at most three carried partial-codepoint bytes. ASCII input can be decoded by the exact Latin-1 fast path; other valid UTF-8 uses the platform decoder without retaining a separate strict-validation character buffer. Native-versus-managed allocation/timing is workload- and runtime-dependent. BOM and legacy charset decoding remain unchanged, and a missing JNI library uses the original strict Java decoder. The release About check uses generated text crossing a chunk boundary; the actual subtitle production decoder is checked for valid, invalid and truncated UTF-8. No subtitle sources or player controls are changed.

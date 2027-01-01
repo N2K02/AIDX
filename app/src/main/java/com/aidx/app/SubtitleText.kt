@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import com.aidx.engine.Utf8Native
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -34,9 +35,25 @@ internal object SubtitleLetters {
         if (starts(0xEF, 0xBB, 0xBF)) return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
         if (starts(0xFF, 0xFE)) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
         if (starts(0xFE, 0xFF)) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-        runCatching { Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString() }.onSuccess { return it }
+        when (Utf8Native.classify(bytes)) {
+            Utf8Native.Kind.ASCII -> return String(bytes, Charsets.ISO_8859_1)
+            Utf8Native.Kind.UNICODE -> return String(bytes, Charsets.UTF_8)
+            Utf8Native.Kind.INVALID -> Unit // strict UTF-8 invalid; retain the user's legacy decoder
+            null -> runCatching { Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString() }.onSuccess { return it }
+        }
         val set = runCatching { Charset.forName(chosen.ifEmpty { guess(language) }) }.getOrDefault(Charsets.ISO_8859_1)
         return String(bytes, set)
+    }
+
+    fun verifyNative(): Boolean {
+        val fixture = ("A".repeat(32767) + "🧪 café").toByteArray(Charsets.UTF_8)
+        return Utf8Native.classify("Plain captions".toByteArray()) == Utf8Native.Kind.ASCII &&
+            decode("Plain captions".toByteArray(), "windows-1252", "en") == "Plain captions" &&
+            Utf8Native.classify(fixture) == Utf8Native.Kind.UNICODE &&
+            decode(fixture, "windows-1252", "en") == String(fixture, Charsets.UTF_8) &&
+            Utf8Native.valid(byteArrayOf(0xE9.toByte())) == false &&
+            decode(byteArrayOf(0xE9.toByte()), "windows-1252", "en") == "é" &&
+            Utf8Native.valid(byteArrayOf(0xF0.toByte(), 0x9F.toByte())) == false
     }
 
     /** The subtitle file that belongs to [video]: the same name, or the same name with a language behind it. The first of [languages] wins. */

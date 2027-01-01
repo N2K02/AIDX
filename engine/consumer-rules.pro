@@ -5,3 +5,5 @@
 -keepclasseswithmembernames class com.aidx.engine.VoiceNative { native <methods>; }
 
 -keepclasseswithmembernames class com.aidx.engine.LearnerNative { native <methods>; }
+
+-keepclasseswithmembernames class com.aidx.engine.Utf8Native { native <methods>; }

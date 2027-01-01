@@ -1,6 +1,7 @@
 // Bridge between com.aidx.engine.AidxNative and the C++ core.
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <memory>
@@ -272,4 +273,34 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_aidx_engine_LearnerNative_introMatch
   env->GetIntArrayRegion(b,0,nb,y.get());
   if (env->ExceptionCheck()) return -1;
   return aidx_intro_match(x.get(),na,y.get(),nb,need,max_frames);
+}
+
+// Strict validation in Rust using private 32 KiB chunks; no whole-file JNI
+// copy, Java heap pinning, decoded buffer or persistent native state.
+extern "C" int32_t aidx_utf8_prefix(const uint8_t*, size_t);
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_Utf8Native_validateNative(
+    JNIEnv* env, jobject, jbyteArray bytes) {
+  if (!bytes) return -1;
+  const jsize length = env->GetArrayLength(bytes);
+  if (length < 0 || length > 5000000) return -1;
+  constexpr jsize chunk = 32768;
+  uint8_t scratch[chunk + 3];
+  jsize offset = 0, carry = 0;
+  bool ascii = true;
+  while (offset < length) {
+    const jsize count = std::min(chunk, length - offset);
+    env->GetByteArrayRegion(bytes, offset, count, reinterpret_cast<jbyte*>(scratch + carry));
+    if (env->ExceptionCheck()) return -1;
+    offset += count;
+    const jsize total = count + carry;
+    const int32_t packed = aidx_utf8_prefix(scratch, total);
+    if (packed < 0) return 0;
+    constexpr int32_t ascii_flag = 1 << 17;
+    ascii = ascii && (packed & ascii_flag) != 0;
+    const int32_t consumed = packed & ~ascii_flag;
+    if (consumed > total || total - consumed > 3) return -1;
+    carry = total - consumed;
+    for (jsize i = 0; i < carry; ++i) scratch[i] = scratch[consumed + i];
+  }
+  return carry == 0 ? (ascii ? 2 : 1) : 0;
 }

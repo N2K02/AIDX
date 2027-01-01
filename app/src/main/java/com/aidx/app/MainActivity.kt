@@ -266,6 +266,11 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, onShade: (Sha
                     )
                 }
                 Screen.UPDATES -> {
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            if (SubtitleLetters.verifyNative()) android.util.Log.i("AIDX-AI", "RUST_SUBTITLE_UTF8_PARITY_OK")
+                        }
+                    }
                     val experimental by LiveUpdater.experimentalEnabled.collectAsState()
                     N2K02UpdateScreen(
                         controller = LiveUpdater.controller,

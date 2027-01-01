@@ -10,6 +10,7 @@
 mod learner;
 mod speech_cut;
 mod intro;
+mod utf8;
 
 #[cfg(not(test))]
 #[panic_handler]
