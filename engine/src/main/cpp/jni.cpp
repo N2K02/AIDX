@@ -6,6 +6,7 @@
 #include <mutex>
 #include <memory>
 #include <new>
+#include <cstring>
 #include "aidx.h"
 #include "boost.h"
 #include "gpu.h"
@@ -329,3 +330,82 @@ extern "C" JNIEXPORT jintArray JNICALL Java_com_aidx_engine_PlaylistNative_scanN
   if (output&&count) env->SetIntArrayRegion(output,0,count,result.get());
   return output;
 }
+
+// Scene analysis: app-owned downsampled RGB and numeric descriptors only.
+// Bounded copies, no pinned heap during the batch, no retained pointers.
+extern "C" uint8_t aidx_scene_describe(const int32_t*,size_t,size_t,size_t,float*);
+extern "C" int32_t aidx_scene_starts(const int64_t*,const float*,size_t,int64_t,int64_t*);
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_aidx_app_SceneNative_describeNative(
+    JNIEnv* env,jobject,jintArray pixels,jint w,jint h){
+    if(!pixels||w<=0||h<=0)return nullptr;
+    const jsize n=env->GetArrayLength(pixels);
+    if(n<=0||n>65536||static_cast<int64_t>(w)*h!=n)return nullptr;
+    auto* src=env->GetIntArrayElements(pixels,nullptr);
+    if(!src)return nullptr;
+    float out[70];
+    const bool ok=aidx_scene_describe(src,n,w,h,out);
+    env->ReleaseIntArrayElements(pixels,src,JNI_ABORT);
+    if(!ok)return nullptr;
+    auto result=env->NewFloatArray(70);
+    if(result)env->SetFloatArrayRegion(result,0,70,out);
+    return result;
+}
+extern "C" JNIEXPORT jlongArray JNICALL Java_com_aidx_app_SceneNative_startsNative(
+    JNIEnv* env,jobject,jlongArray times,jfloatArray samples,jlong duration){
+    if(!times||!samples)return nullptr;
+    const auto n=env->GetArrayLength(times);
+    if(n<12||n>1024||env->GetArrayLength(samples)!=n*70)return nullptr;
+    auto t=std::unique_ptr<int64_t[]>(new(std::nothrow) int64_t[n]);
+    auto f=std::unique_ptr<float[]>(new(std::nothrow) float[n*70]);
+    if(!t||!f)return nullptr;
+    jlong javaTimes[1024];
+    env->GetLongArrayRegion(times,0,n,javaTimes);
+    for(jsize i=0;i<n;++i)t[i]=javaTimes[i];
+    env->GetFloatArrayRegion(samples,0,n*70,f.get());
+    if(env->ExceptionCheck())return nullptr;
+    int64_t out[24];
+    int32_t used=aidx_scene_starts(t.get(),f.get(),n,duration,out);
+    if(used<0||used>24)return nullptr;
+    auto result=env->NewLongArray(used);
+    jlong javaOut[24];
+    for(int32_t i=0;i<used;++i)javaOut[i]=out[i];
+    if(result&&used)env->SetLongArrayRegion(result,0,used,javaOut);
+    return result;
+}
+
+// Local metadata-only hash/rank/series/timing numeric bridge.
+extern "C" uint8_t aidx_subtitle_hash(uint64_t,const uint8_t*,const uint8_t*,uint64_t*);
+extern "C" int32_t aidx_series_next(const int32_t*,const int32_t*,size_t);
+extern "C" uint8_t aidx_subtitle_order(const int32_t*,const int32_t*,size_t,int32_t*);
+extern "C" int64_t aidx_playback_rule(int32_t,int64_t,int64_t,int64_t,int32_t);
+extern "C" JNIEXPORT jlongArray JNICALL Java_com_aidx_app_LocalMediaNative_hashNative(
+    JNIEnv*env,jobject,jlong size,jbyteArray a,jbyteArray b){
+    if(!a||!b||size<131072||env->GetArrayLength(a)!=65536||env->GetArrayLength(b)!=65536)return nullptr;
+    auto x=env->GetByteArrayElements(a,nullptr);if(!x)return nullptr;
+    auto y=env->GetByteArrayElements(b,nullptr);if(!y){env->ReleaseByteArrayElements(a,x,JNI_ABORT);return nullptr;}
+    uint64_t out=0;
+    bool ok=aidx_subtitle_hash(size,reinterpret_cast<const uint8_t*>(x),reinterpret_cast<const uint8_t*>(y),&out);
+    env->ReleaseByteArrayElements(b,y,JNI_ABORT);env->ReleaseByteArrayElements(a,x,JNI_ABORT);
+    if(!ok)return nullptr;
+    auto result=env->NewLongArray(1);jlong value;static_assert(sizeof(value)==sizeof(out));std::memcpy(&value,&out,sizeof(value));
+    if(result)env->SetLongArrayRegion(result,0,1,&value);
+    return result;
+}
+extern "C" JNIEXPORT jintArray JNICALL Java_com_aidx_app_LocalMediaNative_orderNative(
+    JNIEnv*env,jobject,jintArray flags,jintArray downloads){
+    if(!flags||!downloads)return nullptr;
+    auto n=env->GetArrayLength(flags);if(n<1||n>4096||env->GetArrayLength(downloads)!=n)return nullptr;
+    int32_t f[4096],d[4096],out[4096];
+    env->GetIntArrayRegion(flags,0,n,f);env->GetIntArrayRegion(downloads,0,n,d);
+    if(env->ExceptionCheck()||!aidx_subtitle_order(f,d,n,out))return nullptr;
+    auto result=env->NewIntArray(n);if(result)env->SetIntArrayRegion(result,0,n,out);return result;
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_app_LocalMediaNative_nextNative(
+    JNIEnv*env,jobject,jintArray watched,jintArray ranks){
+    if(!watched||!ranks)return -2;
+    auto n=env->GetArrayLength(watched);if(n<1||n>4096||env->GetArrayLength(ranks)!=n)return -2;
+    int32_t w[4096],r[4096];env->GetIntArrayRegion(watched,0,n,w);env->GetIntArrayRegion(ranks,0,n,r);
+    return env->ExceptionCheck()?-2:aidx_series_next(w,r,n);
+}
+extern "C" JNIEXPORT jlong JNICALL Java_com_aidx_app_LocalMediaNative_ruleNative(
+    JNIEnv*,jobject,jint op,jlong a,jlong b,jlong c,jint flags){return aidx_playback_rule(op,a,b,c,flags);}

@@ -60,6 +60,10 @@ internal class AbRepeat {
     /** First press marks A, second marks B, third clears. A point before A moves A instead. */
     fun press(positionMs: Long) {
         val start = a
+        LocalMediaNative.rule(1,start?:0,positionMs,flags=(if(start!=null)1 else 0) or (if(b!=null)2 else 0))?.let {
+            when(it){0L->a=positionMs;1L->b=positionMs;2L->clear()}
+            return
+        }
         when {
             start == null -> a = positionMs
             b != null -> clear()
@@ -71,6 +75,7 @@ internal class AbRepeat {
     fun jump(positionMs: Long): Long? {
         val start = a ?: return null
         val end = b ?: return null
+        LocalMediaNative.rule(2,start,end,positionMs)?.let{return it.takeIf{v->v>=0}}
         return if (positionMs >= end || positionMs < start - 1_000) start else null
     }
     val label: String get() = if (a == null) "Off" else if (b == null) "A set, press again for B" else "On"
@@ -78,9 +83,13 @@ internal class AbRepeat {
 
 internal class SleepTimer {
     var deadlineMs: Long? = null; private set
-    fun start(nowMs: Long, minutes: Int) { deadlineMs = if (minutes > 0) nowMs + minutes * 60_000L else null }
-    fun fired(nowMs: Long): Boolean = deadlineMs?.let { nowMs >= it }.also { if (it == true) deadlineMs = null } == true
-    fun minutesLeft(nowMs: Long): Int? = deadlineMs?.let { ((it - nowMs + 59_999) / 60_000).toInt().coerceAtLeast(0) }
+    fun start(nowMs: Long, minutes: Int) {
+        val native=LocalMediaNative.rule(3,nowMs,minutes.toLong())
+        deadlineMs=if(native!=null)native.takeIf{it>=0}else if(minutes>0)nowMs+minutes*60_000L else null
+    }
+    fun fired(nowMs: Long): Boolean = deadlineMs?.let { LocalMediaNative.rule(4,it,nowMs)?.let{v->v==1L}?: (nowMs>=it) }
+        .also{if(it==true)deadlineMs=null}==true
+    fun minutesLeft(nowMs: Long): Int? = deadlineMs?.let { LocalMediaNative.rule(5,it,nowMs)?.toInt()?: ((it-nowMs+59_999)/60_000).toInt().coerceAtLeast(0) }
 }
 
 internal object SubtitleFiles {

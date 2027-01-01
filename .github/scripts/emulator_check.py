@@ -635,7 +635,7 @@ def reliability():
     wait_for("video decoder used", pictures, 30)
     plays("synthetic video")
     wait_for("actual Rust learner parity on the minified release",
-             lambda: all(marker in shell("logcat -d -s AIDX-AI", check=False) for marker in ("RUST_LEARNER_PARITY_OK", "RUST_INTRO_MATCH_PARITY_OK", "RUST_SUBTITLE_UTF8_PARITY_OK", "RUST_PLAYLIST_INDEX_PARITY_OK")), 30)
+             lambda: all(marker in shell("logcat -d -s AIDX-AI", check=False) for marker in ("RUST_LEARNER_PARITY_OK", "RUST_INTRO_MATCH_PARITY_OK", "RUST_SUBTITLE_UTF8_PARITY_OK", "RUST_PLAYLIST_INDEX_PARITY_OK", "RUST_SCENE_ANALYSIS_PARITY_OK", "RUST_LOCAL_MEDIA_DOMAIN_OK")), 30)
     baseline["decoder_log"] = pictures()
     baseline["playing_pss_kib"] = measure_pss()
     screenshot("reliability-player")

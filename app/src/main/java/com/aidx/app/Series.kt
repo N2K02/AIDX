@@ -43,6 +43,18 @@ internal object SeriesRules {
 
     /** What to watch now: the started episode, otherwise the one after the last watched, otherwise the first. Null when all are seen. */
     fun next(s: Series, watched: Set<String>, recent: List<RecentVideo>): LibraryVideo? {
+        if(s.episodes.size in 1..4096&&recent.size<=4096){
+            val list=s.episodes.map{it.second}
+            val rank=HashMap<String,Int>()
+            for((i,item) in recent.withIndex())if(item.positionMs>0&&item.uri !in watched)rank.putIfAbsent(item.uri,i)
+            val mask=IntArray(list.size){if(list[it].uri in watched)1 else 0}
+            val ranks=IntArray(list.size){rank[list[it].uri]?:-1}
+            LocalMediaNative.next(mask,ranks)?.let{return list.getOrNull(it)}
+        }
+        return nextReference(s,watched,recent)
+    }
+
+    internal fun nextReference(s:Series,watched:Set<String>,recent:List<RecentVideo>):LibraryVideo? {
         val list = s.episodes.map { it.second }
         recent.firstOrNull { r -> r.uri !in watched && r.positionMs > 0 && list.any { it.uri == r.uri } }?.let { r -> return list.first { it.uri == r.uri } }
         val last = list.indexOfLast { it.uri in watched }

@@ -9,3 +9,6 @@
 -dontwarn sun.security.x509.X509Key
 -dontwarn org.slf4j.impl.**
 -dontwarn javax.naming.**
+
+-keepclasseswithmembernames class com.aidx.app.SceneNative { native <methods>; }
+-keepclasseswithmembernames class com.aidx.app.LocalMediaNative { native <methods>; }

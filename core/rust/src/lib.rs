@@ -12,6 +12,8 @@ mod speech_cut;
 mod intro;
 mod utf8;
 mod playlist;
+mod scenes;
+mod media_domain;
 
 #[cfg(not(test))]
 #[panic_handler]

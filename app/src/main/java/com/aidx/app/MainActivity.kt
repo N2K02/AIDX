@@ -279,6 +279,8 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                             if (SubtitleLetters.verifyNative()) android.util.Log.i("AIDX-AI", "RUST_SUBTITLE_UTF8_PARITY_OK")
                             if (M3u.verifyNative()) android.util.Log.i("AIDX-AI", "RUST_PLAYLIST_INDEX_PARITY_OK")
+                            SceneNative.verified()
+                            LocalMediaNative.verified()
                         }
                     }
                     val experimental by LiveUpdater.experimentalEnabled.collectAsState()

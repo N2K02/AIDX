@@ -30,10 +30,18 @@ internal object SubtitleRules {
     }
 
     /** Made for exactly this file first, people before machines, then what most others took. */
-    fun order(list: List<FoundSubtitle>): List<FoundSubtitle> = list.sortedWith(compareByDescending<FoundSubtitle> { it.exact }.thenBy { it.machine }.thenByDescending { it.downloads })
+    fun order(list: List<FoundSubtitle>): List<FoundSubtitle> = LocalMediaNative.order(list) ?: orderReference(list)
+
+    internal fun orderReference(list: List<FoundSubtitle>): List<FoundSubtitle> = list.sortedWith(compareByDescending<FoundSubtitle> { it.exact }.thenBy { it.machine }.thenByDescending { it.downloads })
 
     /** The service's fingerprint of a file: its size plus the first and last 64 KB, added up as little-endian numbers. */
     fun hash(size: Long, first: ByteArray, last: ByteArray): String? {
+        if (size < 131_072 || first.size != 65_536 || last.size != 65_536) return null
+        LocalMediaNative.hash(size,first,last)?.let{return "%016x".format(it)}
+        return hashReference(size,first,last)
+    }
+
+    internal fun hashReference(size: Long, first: ByteArray, last: ByteArray): String? {
         if (size < 131_072 || first.size != 65_536 || last.size != 65_536) return null
         var h = size
         for (part in listOf(first, last)) { val b = java.nio.ByteBuffer.wrap(part).order(java.nio.ByteOrder.LITTLE_ENDIAN).asLongBuffer(); while (b.hasRemaining()) h += b.get() }

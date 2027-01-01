@@ -10,7 +10,10 @@ internal object SceneRules {
     fun step(durationMs: Long): Long = (durationMs / 480).coerceIn(4_000, 15_000)
 
     /** Colours of a picture and roughly where they are: 4 x 4 x 4 colours, and the brightness of 3 x 2 areas. */
-    fun describe(px: IntArray, w: Int, h: Int): FloatArray {
+    fun describe(px: IntArray, w: Int, h: Int): FloatArray =
+        SceneNative.describe(px,w,h) ?: describeReference(px,w,h)
+
+    internal fun describeReference(px: IntArray, w: Int, h: Int): FloatArray {
         val out = FloatArray(70)
         val areas = IntArray(6)
         for (y in 0 until h) for (x in 0 until w) {
@@ -25,7 +28,10 @@ internal object SceneRules {
     }
 
     /** Beginnings of scenes in milliseconds, 0 first. Quick cuts within a scene do not count, because several pictures are compared. */
-    fun starts(pictures: List<Pair<Long, FloatArray>>, durationMs: Long): List<Long> {
+    fun starts(pictures: List<Pair<Long, FloatArray>>, durationMs: Long): List<Long> =
+        SceneNative.starts(pictures,durationMs) ?: startsReference(pictures,durationMs)
+
+    internal fun startsReference(pictures: List<Pair<Long, FloatArray>>, durationMs: Long): List<Long> {
         if (pictures.size < 12) return emptyList()
         val n = pictures.size
         val change = FloatArray(n)
