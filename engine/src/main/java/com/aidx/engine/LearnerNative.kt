@@ -8,6 +8,7 @@ import kotlin.math.abs
 internal object LearnerNative {
     private external fun stepNative(w: FloatArray, p: FloatArray, x: FloatArray, y: Float,
                                     noise: Float, drift: Float, output: FloatArray): Boolean
+    private external fun introMatchNative(a:IntArray,b:IntArray,need:Int,maxFrames:Int):Long
     private external fun speechCutNative(pcm: FloatArray, count: Int): Int
     private val ready: Boolean by lazy {
         runCatching {
@@ -19,12 +20,20 @@ internal object LearnerNative {
             val cut=SpeechRules.cutReference(pcm,pcm.size)
             val ok = stepNative(w,p,x,2f,0.02f,0.0001f,out) &&
                 out.indices.all { out[it].isFinite() && abs(out[it]-expected[it]) < 1e-5f } &&
-                speechCutNative(pcm,pcm.size)==cut
-            if (ok) runCatching { Log.i("AIDX-AI","RUST_LEARNER_PARITY_OK") }
+                speechCutNative(pcm,pcm.size)==cut &&
+                introMatchNative(IntArray(250){ 0x12345678 },IntArray(250){ 0x12345678 },187,2812)==250L &&
+                introMatchNative(IntArray(250),IntArray(250),187,2812)==0L
+            if (ok) runCatching { Log.i("AIDX-AI","RUST_LEARNER_PARITY_OK"); Log.i("AIDX-AI","RUST_INTRO_MATCH_PARITY_OK") }
             ok
         }.getOrDefault(false)
     }
     fun ensureReady(): Boolean = ready
+    // -1 means unavailable: caller must use its reference. Zero is a
+    // successful no-match and must not trigger a second expensive scan.
+    fun introMatch(a:IntArray,b:IntArray,need:Int,maxFrames:Int):Long {
+        if (a.size>SoundPrint.MAX_ENTRIES || b.size>SoundPrint.MAX_ENTRIES || need<=0 || maxFrames<0 || !ready) return -1
+        return runCatching { introMatchNative(a,b,need,maxFrames) }.getOrDefault(-1)
+    }
     fun cut(pcm:FloatArray,count:Int):Int? = if (!ready) null else
         runCatching { speechCutNative(pcm,count).takeIf { it in count*2/3..count } }.getOrNull()
     fun update(w: FloatArray, p: FloatArray, x: FloatArray, y: Float, noise: Float, drift: Float): FloatArray? {

@@ -15,6 +15,7 @@ object SoundPrint {
     private const val FRAME = 4096
     private const val HOP = 1024
     private const val BANDS = 33
+    const val MAX_ENTRIES = 10_000
     /** Milliseconds one entry stands for. */
     const val STEP_MS = HOP * 1000.0 / RATE
 
@@ -63,6 +64,26 @@ object SoundPrint {
 
     /** The longest stretch both contain, or null when they share nothing that could be an opening. */
     fun shared(a: IntArray, b: IntArray, minMs: Long = 12_000, maxMs: Long = 180_000): Match? {
+        if (minMs >= STEP_MS && maxMs >= 0 && a.size <= MAX_ENTRIES && b.size <= MAX_ENTRIES) {
+            val native = LearnerNative.introMatch(a,b,(minMs/STEP_MS).toInt(),(maxMs/STEP_MS).toInt())
+            if (native == 0L) return null
+            if (native > 0L) {
+                val packed = native - 1
+                val startA = (packed ushr 28).toInt()
+                val startB = ((packed ushr 14) and 0x3fffL).toInt()
+                val length = (packed and 0x3fffL).toInt()
+                if (packed ushr 42 == 0L && startA in a.indices && startB in b.indices &&
+                    length >= (minMs/STEP_MS).toInt() && length <= a.size-startA &&
+                    length <= b.size-startB && length * STEP_MS <= maxMs) {
+                    fun range(at: Int) = (at*STEP_MS).toLong()..((at+length)*STEP_MS).toLong()
+                    return Match(range(startA), range(startB))
+                }
+            }
+        }
+        return sharedReference(a,b,minMs,maxMs)
+    }
+
+    internal fun sharedReference(a:IntArray,b:IntArray,minMs:Long=12_000,maxMs:Long=180_000):Match? {
         val need = (minMs / STEP_MS).toInt()
         var best = 0; var bestA = 0; var bestB = 0
         val wrong = IntArray(WINDOW)

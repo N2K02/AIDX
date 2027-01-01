@@ -26,7 +26,7 @@ add_custom_command(
           --target-dir "${AIDX_RUST_BUILD}" ${AIDX_RUST_TARGET_ARGS}
   WORKING_DIRECTORY "${AIDX_RUST_ROOT}"
   DEPENDS "${AIDX_RUST_ROOT}/rust-toolchain.toml" "${AIDX_RUST_DIR}/Cargo.toml"
-          "${AIDX_RUST_DIR}/Cargo.lock" "${AIDX_RUST_DIR}/src/lib.rs" "${AIDX_RUST_DIR}/src/learner.rs" "${AIDX_RUST_DIR}/src/speech_cut.rs"
+          "${AIDX_RUST_DIR}/Cargo.lock" "${AIDX_RUST_DIR}/src/lib.rs" "${AIDX_RUST_DIR}/src/learner.rs" "${AIDX_RUST_DIR}/src/speech_cut.rs" "${AIDX_RUST_DIR}/src/intro.rs"
   COMMENT "Build bounded Rust NAL/RBSP and AI math" VERBATIM)
 add_custom_target(aidx_bitstream_build DEPENDS "${AIDX_RUST_ARCHIVE}")
 add_library(aidx_bitstream STATIC IMPORTED GLOBAL)

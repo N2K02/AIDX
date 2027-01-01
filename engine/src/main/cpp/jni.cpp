@@ -3,6 +3,8 @@
 #include <jni.h>
 #include <chrono>
 #include <mutex>
+#include <memory>
+#include <new>
 #include "aidx.h"
 #include "boost.h"
 #include "gpu.h"
@@ -251,4 +253,23 @@ extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_LearnerNative_speechCutNa
   jint result = aidx_speech_cut(samples, static_cast<size_t>(count));
   env->ReleasePrimitiveArrayCritical(pcm, samples, JNI_ABORT);
   return result;
+}
+
+// Matching can scan tens of millions of pairs. Copy bounded signatures;
+// do not pin the Java heap across the long native operation.
+extern "C" int64_t aidx_intro_match(const int32_t*, size_t, const int32_t*, size_t, size_t, size_t);
+extern "C" JNIEXPORT jlong JNICALL Java_com_aidx_engine_LearnerNative_introMatchNative(
+    JNIEnv* env, jobject, jintArray a, jintArray b, jint need, jint max_frames) {
+  if (!a || !b || need <= 0 || max_frames < 0) return -1;
+  const auto na=env->GetArrayLength(a), nb=env->GetArrayLength(b);
+  if (na > 10000 || nb > 10000) return -1;
+  if (na < need || nb < need) return 0;
+  auto x=std::unique_ptr<jint[]>(new (std::nothrow) jint[na]);
+  auto y=std::unique_ptr<jint[]>(new (std::nothrow) jint[nb]);
+  if (!x || !y) return -1;
+  env->GetIntArrayRegion(a,0,na,x.get());
+  if (env->ExceptionCheck()) return -1;
+  env->GetIntArrayRegion(b,0,nb,y.get());
+  if (env->ExceptionCheck()) return -1;
+  return aidx_intro_match(x.get(),na,y.get(),nb,need,max_frames);
 }

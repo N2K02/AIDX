@@ -9,6 +9,7 @@
 
 mod learner;
 mod speech_cut;
+mod intro;
 
 #[cfg(not(test))]
 #[panic_handler]
