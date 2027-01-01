@@ -185,8 +185,8 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale)
                     val actions = listOf<Triple<ImageVector, String, () -> Unit>>(
-                        Triple(Icons.Rounded.FolderOpen, "Open file", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
-                        Triple(Icons.Rounded.Link, "Open link", { guarded { wantsLink.value = true } }),
+                        Triple(Icons.Rounded.FolderOpen, "File", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
+                        Triple(Icons.Rounded.Link, "Link", { guarded { wantsLink.value = true } }),
                         Triple(Icons.Rounded.Lan, "Network", onNetwork),
                         Triple(Icons.Rounded.Lock, "Private", onPrivate),
                     )
@@ -283,7 +283,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
         }
         item(key = "search", span = full) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeSectionTitle(playlist ?: if (music) "Your music" else "Your videos")
+                HomeSectionTitle(if (playlist != null) "Playlist entries" else if (music) "Your music" else "Your videos")
                 N2K02DashboardSearchField(query, { query = it },
                     label = "Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}",
                     clearAccessibilityLabel = "Clear search")

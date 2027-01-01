@@ -276,6 +276,7 @@ def choices_stay():
     screenshot("kept")
     shell(f"am force-stop {PACKAGE}")
     launch(PACKAGE, ".MainActivity")
+    tap("Playlists")
     tap("tv")
     tap("Show large")
     tap("Live One")
@@ -298,9 +299,10 @@ def big_list():
     screenshot("big")
     shell(f"am force-stop {PACKAGE}")
     print("      ", " ".join(shell(f"am start -W -n {PACKAGE}/.MainActivity | grep -E 'TotalTime|LaunchState'").split()))
+    tap("Playlists")
     tap("iptv")
     wait_for("the list is still there after a restart", lambda: any(re.match(r"Search \d{4,} entries", t) for t in texts()), 30)
-    tap("iptv")
+    tap("Videos")
 
 
 def search_and_groups():
@@ -325,11 +327,11 @@ def same_link_again():
     """The same link again renews the list instead of adding a second one"""
     open_link(PUBLIC)
     time.sleep(8)
-    if "IPTV 2" in texts():
-        raise CheckFailed("a second list")
-    tap("IPTV")
-    if texts().count("IPTV") != 1:
+    tap("Videos")
+    tap("Playlists")
+    if "IPTV 2" in texts() or texts().count("IPTV") != 1:
         raise CheckFailed(f"lists: {texts()}")
+    back()
     ok("one list called IPTV")
 
 

@@ -27,7 +27,7 @@ class HomeLayoutTest {
         }
         assertTrue(home.contains("guarded { wantsLink.value = true }"))
         assertTrue(home.contains("if (!allowed && !music && playlist == null)"))
-        for (label in listOf("Open file", "Open link", "Network", "Private", "Videos", "Music", "Playlists", "Playlist actions", "Refresh", "Edit", "Save as file", "Favourites")) {
+        for (label in listOf("File", "Link", "Network", "Private", "Videos", "Music", "Playlists", "Playlist actions", "Refresh", "Edit", "Save as file", "Favourites")) {
             assertTrue(label, home.contains("\"$label\""))
         }
     }
