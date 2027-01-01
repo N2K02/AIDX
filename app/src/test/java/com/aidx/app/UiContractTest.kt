@@ -30,7 +30,7 @@ class UiContractTest {
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         assertTrue(player.substringAfter("override fun end()").substringBefore("override fun open()").contains("try { stop() } finally"))
         val stop = player.substringAfter("private fun stop() {").substringBefore("private fun moveToChip")
-        listOf("stopTrying()", "session?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
+        listOf("stopTrying()", "SessionHolder.ownership.release(this, oldSession)", "oldSession?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
         val remote = src("app/src/main/java/com/aidx/app/Remote.kt").substringAfter("fun quit()").substringBefore("fun off(")
         listOf("main.removeCallbacks(leave)", "users.clear()", "seen.clear()", "player = null", "stop()").forEach { assertTrue(it, remote.contains(it)) }
         assertFalse(remote.contains("remote = false"))
