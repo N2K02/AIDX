@@ -41,6 +41,8 @@ class ReliabilityContractTest(unittest.TestCase):
             return struct.pack("<III", width, height, 1) + b"\0"*4 + data
         self.assertTrue(status_bar_contrast(pixels(20, 240), True))
         self.assertTrue(status_bar_contrast(pixels(235, 10), False))
+        self.assertTrue(status_bar_contrast(pixels(249, 100), False))
+        self.assertFalse(status_bar_contrast(pixels(249, 160), False))
         self.assertFalse(status_bar_contrast(pixels(20, 0), True))
         self.assertFalse(status_bar_contrast(pixels(235, 255), False))
         with self.assertRaises(ValueError):
