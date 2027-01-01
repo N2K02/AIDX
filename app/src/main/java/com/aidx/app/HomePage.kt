@@ -242,12 +242,12 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             }
         }
         if (videosFirst && recent.size > 1 && recentExpanded) {
-            items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { "history:${it.uri}" }, span = full) { v ->
+            items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { "history:${it.uri}" }, span = { GridItemSpan(maxLineSpan) }) { v ->
                 MediaHistoryRow(context, v.uri, v.title, "Resume playback", v.progress, onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
             }
         }
         if (videosFirst && series.isNotEmpty() && seriesExpanded) {
-            items(series, key = { "series:${it.show}:${it.episodes.first().second.uri}" }, span = full) { s ->
+            items(series, key = { "series:${it.show}:${it.episodes.first().second.uri}" }, span = { GridItemSpan(maxLineSpan) }) { s ->
                 val now = SeriesRules.next(s, watched, recent)
                 MediaHistoryRow(context, (now ?: s.episodes.first().second).uri, s.show,
                     now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched",
@@ -276,7 +276,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                                     else -> playlistsExpanded = true
                                 }
                     }
-                    if (playlistsExpanded) AidxChoiceDialog("Playlists", listNames, listNames.indexOf(playlist), { playlistsExpanded = false }) { index ->
+                    if (playlistsExpanded) AidxChoiceDialog("Playlists", listNames, listNames.indexOfFirst { it == playlist }, { playlistsExpanded = false }) { index ->
                         playlistsExpanded = false; show(listNames[index])
                     }
                 }
@@ -314,7 +314,7 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                         }
                     }
                     if (playlist == null && folders.isNotEmpty()) {
-                        AidxChoiceField(if (music) "Album" else "Folder", listOf("All") + folders, folders.indexOf(folder) + 1) { index -> folder = folders.getOrNull(index - 1) }
+                        AidxChoiceField(if (music) "Album" else "Folder", listOf("All") + folders, folders.indexOfFirst { it == folder } + 1) { index -> folder = folders.getOrNull(index - 1) }
                     }
                     if (playlist != null && groups.isNotEmpty()) {
                         AidxChoiceField("Channel group", listOf("All") + groups.map { (g, count) -> "$g · $count" },
