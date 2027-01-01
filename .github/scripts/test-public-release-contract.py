@@ -20,13 +20,13 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'implementation\("dev\.n2k02:updater:([^"]+)"\)', build)
         self.assertEqual(1, len(versions))
-        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-c34ddeea1260'))
-        if versions[0] == '0.1.0-exp-c34ddeea1260':
-            self.assertIn('54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94', build)
+        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-80a6fbed752f'))
+        if versions[0] == '0.1.0-exp-80a6fbed752f':
+            self.assertIn('04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc', build)
             self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
             self.assertIn('jni/$abi/libn2k02_updater_metadata.so', build)
-        self.assertIn('0.1.0-exp-3139415ce1d1', build)
-        self.assertIn('426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5', build)
+        self.assertIn('0.1.0-exp-8e62557f2b5e', build)
+        self.assertIn('75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f', build)
         self.assertIn('dependsOn(verifyDashboardThemeArtifact)', build)
         self.assertIn('listOf(0, 1, 54)', build)
         guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
