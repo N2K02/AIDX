@@ -424,8 +424,6 @@ class PlayerActivity : ComponentActivity() {
         super.onStart()
         visible = true
         NowPlaying.hide(owner)
-        Remote.player = remote
-        Remote.hold(this, this)
         val p = player
         if (speech == null && ui.speechOn) restartSpeech()
         if (cast?.active == true) return
@@ -434,7 +432,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
-        Remote.hidden(this)
         settings.brain = brain.save()
         settings.costs = tuning.costs.save()
         settings.experience = experience.save()
@@ -444,7 +441,6 @@ class PlayerActivity : ComponentActivity() {
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && (settings.background || ui.soundOnly || ui.music) && underway && !isFinishing) { showVideo(p, false); if (heard && !hidden) NowPlaying.show(owner, ui.title, true) } else { stop(); speech?.stop(); speech = null }
-        if (player == null) Remote.release(this)
         if (remember) ContinueWidget.refresh(this)
         super.onStop()
         if (hidden && !isFinishing) finish() // coming back needs the fingerprint again
@@ -452,8 +448,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         audio.unregisterAudioDeviceCallback(plugged)
-        if (Remote.player === remote) Remote.player = null
-        Remote.release(this)
         speech?.stop(); speech = null
         preview?.close(); preview = null
         intros?.close(); scenes?.close()
@@ -1518,32 +1512,6 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun cast(device: CastDevice) { cast?.connect(device) }
         override fun stopCast() { cast?.disconnect() }
-    }
-
-    /** What a paired browser sees and does. Private videos keep their name to themselves. */
-    private val remote = object : RemotePlayer {
-        override fun state(): Map<String, Any?> = mapOf(
-            "open" to (player != null), "title" to if (hidden) getString(R.string.private_video) else ui.title, "playing" to ui.playing, "at" to ui.positionMs, "length" to ui.durationMs,
-            "volume" to audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
-            "audio" to ui.audioTracks.map { mapOf("label" to it.label, "on" to it.selected) }, "text" to ui.textTracks.map { mapOf("label" to it.label, "on" to it.selected) },
-        )
-        override fun act(what: String, value: String): Boolean {
-            if (player == null || hidden) return false
-            when (what) {
-                "toggle" -> actions.playPause()
-                "back" -> actions.skip(false)
-                "forward" -> actions.skip(true)
-                "next" -> actions.next()
-                "previous" -> actions.previous()
-                "seek" -> actions.seek(value.toLongOrNull() ?: return false)
-                "volume" -> audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value.toIntOrNull() ?: return false).coerceIn(0, 100) * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 100, 0)
-                "audio" -> actions.audioTrack(ui.audioTracks.getOrNull(value.toIntOrNull() ?: return false) ?: return false)
-                "text" -> actions.textTrack(ui.textTracks.getOrNull(value.toIntOrNull() ?: return false))
-                "close" -> finish()
-                else -> return false
-            }
-            return true
-        }
     }
 
     // ---- Cast

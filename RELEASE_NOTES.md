@@ -1,17 +1,10 @@
 ## Experimental
-
-- Improved: Library now matches the neutral rounded reference layout, with inline media count, pill navigation, grouped search and filters, and two-column video cards on typical phones.
-- Improved: Player settings use six clearly separated, full-width menu cards with readable descriptions and larger touch targets.
-
-- Improved: Quality-first adaptive video processing at 30% battery or above, with automatic recovery and independent learned power estimates for direct, light and full chip processing.
-- Improved: Battery-saving playback continues learning from filtered device-current windows; inconsistent readings are rejected.
-
-- Changed: Update status cards use neutral backgrounds instead of colored fills.
-- Improved: Compact status icons identify available, completed and failed updates.
-- Improved: Update error details and current-version messages use readable neutral surfaces.
-- Improved: The main Play and Pause control uses the Android primary accent.
-- Fixed: Playback controls stay legible over bright video without dimming the picture.
-- Fixed: Selected channel titles and details use readable text on a neutral raised card.
+- Changed: Removed browser remote control and its local server; network browsing and casting remain available.
+- Improved: Library uses rounded media tabs, grouped search and filters, and compact video cards.
+- Improved: Player settings use six separate menu cards with larger touch targets.
+- Improved: Adaptive picture quality takes priority at 30% battery or above.
+- Improved: Battery learning uses separate processing profiles and rejects unreliable current readings.
+- Improved: Update cards and playback controls use readable system-themed surfaces.
 
 ## Stable
 - Improved: Automatic network selection and supported media streaming recovery.

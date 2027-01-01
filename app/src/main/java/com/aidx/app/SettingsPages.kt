@@ -18,7 +18,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -278,35 +277,6 @@ internal fun PinDialog(guard: Guard, onDismiss: () -> Unit, onOpen: () -> Unit) 
 }
 
 @Composable
-internal fun RemotePage(settings: AppSettings) {
-    val context = LocalContext.current
-    var on by remember { mutableStateOf(settings.remote) }
-    var code by remember { mutableStateOf("") }
-    var paired by remember { mutableIntStateOf(0) }
-    fun start() { on = true; settings.remote = true; Remote.refresh(context) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) start() }
-    LaunchedEffect(on) { while (on) { Remote.refresh(context); code = Remote.code; paired = Remote.paired; delay(2000) } }
-    N2K02SettingsGroup {
-        Toggle("Remote control", "Choose and control videos from the browser of a computer, tablet or another phone on the same Wi-Fi", on) {
-            if (!it) { on = false; Remote.off(context) } else if (LocalNetwork.needed(context)) ask.launch(LocalNetwork.PERMISSION) else start()
-        }
-    }
-    if (!on) return
-    if (Remote.problem.isNotEmpty()) Text(Remote.problem, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
-    if (Remote.address.isEmpty()) return
-    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Open this address in the browser")
-            SelectionContainer { Text(Remote.address, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
-            Text("and type this code")
-            Text(code, style = MaterialTheme.typography.displaySmall)
-            if (paired > 0) Text(if (paired == 1) "1 browser connected" else "$paired browsers connected")
-        }
-    }
-    Text("AIDX has to be on the screen to choose a video; one that plays can be controlled in the background too. The connection is not encrypted, so use it only in a Wi-Fi you trust. Switching it off disconnects every browser.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
 internal fun AppPage(reload: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -350,7 +320,7 @@ private fun permissions(context: Context): List<Triple<String, String, Boolean>>
         Triple("Videos", "Shows the videos on this phone", VideoLibrary(context).allowed()),
         Triple("Music", "Shows music here and in Android Auto", MusicLibrary(context).allowed()),
         if (Build.VERSION.SDK_INT >= 33) Triple("Notifications", "Buttons while only the sound plays", has(Manifest.permission.POST_NOTIFICATIONS)) else null,
-        if (Build.VERSION.SDK_INT >= 37) Triple("Devices at home", "Shared folders, media servers, casting and the remote control", !LocalNetwork.needed(context)) else null,
+        if (Build.VERSION.SDK_INT >= 37) Triple("Devices at home", "Shared folders, media servers and casting", !LocalNetwork.needed(context)) else null,
         Triple("Install updates", "Installs new versions of AIDX", context.packageManager.canRequestPackageInstalls()),
     )
 }

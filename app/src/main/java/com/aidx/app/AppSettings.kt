@@ -10,6 +10,8 @@ internal inline fun <reified T : Enum<T>> parseEnum(name: String?, default: T): 
 internal class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("aidx_settings", Context.MODE_PRIVATE)
 
+    init { if (prefs.contains("remote")) prefs.edit().remove("remote").apply() }
+
     /** Which kinds of video AIDX can keep up with on this phone. */
     var mix: String
         get() = prefs.getString("mix2", null).orEmpty()
@@ -84,7 +86,6 @@ internal class AppSettings(context: Context) {
         set(v) = prefs.edit().putString("subtitleStyle", v.save()).apply()
     var hiddenFolders by set("hiddenFolders")
     var history by flag("history", true)
-    var remote by flag("remote", false)
     // ---- Switches of the player: they stay as they were left, also for the next video
     var look by text("look")
     var aspect: Aspect

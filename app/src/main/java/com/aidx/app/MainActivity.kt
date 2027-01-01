@@ -101,8 +101,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); Guard(this).back(); Remote.hold(this, this) }
-    override fun onStop() { Remote.hidden(this); Remote.release(this); if (!isChangingConfigurations) Guard(this).left(); super.onStop() }
+    override fun onStart() { super.onStart(); Guard(this).back() }
+    override fun onStop() { if (!isChangingConfigurations) Guard(this).left(); super.onStop() }
 
     override fun onResume() {
         super.onResume()
@@ -130,7 +130,6 @@ internal enum class Screen(val title: String, val icon: ImageVector) {
     LANGUAGE("Languages & subtitles", Icons.Rounded.Subtitles),
     LIBRARY("Library & history", Icons.Rounded.VideoLibrary),
     PARENTAL("Parental control", Icons.Rounded.ChildCare),
-    REMOTE("Remote control", Icons.Rounded.SettingsRemote),
     APP("Backup & permissions", Icons.Rounded.Save),
     FORMATS("Formats", Icons.Rounded.VideoFile),
     UPDATES("About & updates", Icons.Rounded.Info),
@@ -165,7 +164,6 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
                 { NowPlaying.owner?.end() },
                 { context.stopService(Intent(context, PlaybackService::class.java)) },
                 { context.stopService(Intent(context, MusicService::class.java)) },
-                { Remote.quit() },
                 { LiveUpdater.controller.cancel() },
             ),
             finishActivity = { Incognito.on = false; activity?.finishAndRemoveTask() },
@@ -254,8 +252,6 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
                         SettingsLink(Screen.LIBRARY, "Folders, what was watched, incognito") { page = it }
                         N2K02SettingsDivider()
                         SettingsLink(Screen.PARENTAL, "A PIN for settings, links and deleting") { page = it }
-                        N2K02SettingsDivider()
-                        SettingsLink(Screen.REMOTE, "Control AIDX from a browser on your Wi-Fi") { page = it }
                     }
                     N2K02SettingsGroup("App") {
                         SettingsLink(Screen.APP, "Save and restore everything, app permissions") { page = it }
@@ -274,7 +270,6 @@ private fun AidxApp(recent: List<RecentVideo>, reload: () -> Unit, shortcutLink:
                 Screen.LANGUAGE -> LanguagePage(settings)
                 Screen.LIBRARY -> LibraryPage(settings, recent, reload)
                 Screen.PARENTAL -> ParentalPage()
-                Screen.REMOTE -> RemotePage(settings)
                 Screen.APP -> AppPage(reload)
                 Screen.BRAIN -> BrainPage(settings)
                 Screen.FORMATS -> N2K02SettingsGroup {

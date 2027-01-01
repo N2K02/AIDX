@@ -25,15 +25,12 @@ class UiContractTest {
         val quit = main.indexOf("label = { Text(\"Quit\") }")
         assertTrue(home in 0 until settings && settings < quit)
         val cleanup = main.substringAfter("cleanupActions = listOf(").substringBefore("finishActivity =")
-        listOf("NowPlaying.owner?.end()", "PlaybackService::class.java", "MusicService::class.java", "Remote.quit()", "LiveUpdater.controller.cancel()").forEach { assertTrue(it, cleanup.contains(it)) }
+        listOf("NowPlaying.owner?.end()", "PlaybackService::class.java", "MusicService::class.java", "LiveUpdater.controller.cancel()").forEach { assertTrue(it, cleanup.contains(it)) }
         assertTrue(main.contains("finishAndRemoveTask()"))
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         assertTrue(player.substringAfter("override fun end()").substringBefore("override fun open()").contains("try { stop() } finally"))
         val stop = player.substringAfter("private fun stop() {").substringBefore("private fun moveToChip")
         listOf("stopTrying()", "SessionHolder.ownership.release(this, oldSession)", "oldSession?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
-        val remote = src("app/src/main/java/com/aidx/app/Remote.kt").substringAfter("fun quit()").substringBefore("fun off(")
-        listOf("main.removeCallbacks(leave)", "users.clear()", "seen.clear()", "player = null", "stop()").forEach { assertTrue(it, remote.contains(it)) }
-        assertFalse(remote.contains("remote = false"))
     }
 
     @Test fun updatesComeLastAfterADivider() {
@@ -302,10 +299,20 @@ class UiContractTest {
         assertTrue(player.contains("remember = !hidden && settings.history && !Incognito.on &&"))
     }
 
-    @Test fun theRemoteControlNeverNamesPrivateVideos() {
-        val remote = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private val remote =").substringBefore("// ---- Cast")
-        assertTrue(remote.contains("if (hidden) getString(R.string.private_video)") && remote.contains("if (player == null || hidden) return false"))
-        assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("var remote by flag(\"remote\", false)"))
+    @Test fun browserRemoteControlCannotBeReenabled() {
+        val root = listOf(File("app/src/main"), File("src/main"), File("../app/src/main")).first { it.isDirectory }
+        val source = root.resolve("java/com/aidx/app")
+        assertFalse(source.resolve("Remote.kt").exists())
+        assertFalse(source.resolve("RemoteServer.kt").exists())
+        assertFalse(root.resolve("assets/remote.html").exists())
+        assertFalse(main.contains("Screen.REMOTE") || main.contains("Remote."))
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertFalse(player.contains("RemotePlayer") || player.contains("Remote."))
+        assertTrue(player.contains("CastControl("))
+        val prefs = src("app/src/main/java/com/aidx/app/AppSettings.kt")
+        assertFalse(prefs.contains("var remote"))
+        assertTrue(prefs.contains("remove(\"remote\")"))
+        assertFalse(Backup.transferable("aidx_settings", "remote"))
     }
 
     @Test fun musicIsOnlyForTheCarAndAndroid() {
