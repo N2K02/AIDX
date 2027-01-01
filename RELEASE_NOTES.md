@@ -1,10 +1,10 @@
 ## Experimental
-- Changed: Removed browser remote control and its local server; network browsing and casting remain available.
+- Improved: Modern dropdowns replace scrolling choice rows for folders, channel groups, playlists, languages and player settings.
+- Improved: Long option lists are searchable, with the current selection clearly marked.
+- Improved: History, series and queue controls are easier to browse vertically.
+- Changed: Removed browser remote control; network browsing and casting remain available.
 - Improved: Library uses rounded media tabs, grouped search and filters, and compact video cards.
-- Improved: Player settings use six separate menu cards with larger touch targets.
-- Improved: Adaptive picture quality takes priority at 30% battery or above.
-- Improved: Battery learning uses separate processing profiles and rejects unreliable current readings.
-- Improved: Update cards and playback controls use readable system-themed surfaces.
+- Improved: Adaptive picture quality takes priority at 30% battery or above, with separate learned power profiles.
 
 ## Stable
 - Improved: Automatic network selection and supported media streaming recovery.

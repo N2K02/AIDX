@@ -14,7 +14,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,12 +45,8 @@ internal fun Toggle(title: String, detail: String, checked: Boolean, onChange: (
     N2K02SettingsToggleRow(title = title, subtitle = detail, checked = checked, onCheckedChange = onChange)
 
 @Composable
-private fun Choice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-    Text(title, style = MaterialTheme.typography.bodyLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, l -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(l) }) }
-    }
-}
+private fun Choice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) =
+    AidxChoiceField(title, labels, selected, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onPick = onPick)
 
 @Composable
 internal fun PlaybackPage(settings: AppSettings) {

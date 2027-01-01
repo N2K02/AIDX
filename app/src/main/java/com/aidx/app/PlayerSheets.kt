@@ -9,7 +9,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,11 +39,27 @@ import com.aidx.engine.PicturePreset
 internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
     var naming by remember { mutableStateOf(false) }
     Text("Up next", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = ui.shuffle, onClick = { actions.shuffle(!ui.shuffle) }, label = { Text("Shuffle") }, leadingIcon = { Icon(Icons.Rounded.Shuffle, null) })
-        FilterChip(selected = ui.repeatAll, onClick = { actions.repeatAll(!ui.repeatAll) }, label = { Text("Repeat all") }, leadingIcon = { Icon(Icons.Rounded.Repeat, null) })
-        FilterChip(selected = ui.repeatOne, onClick = { actions.repeatOne(!ui.repeatOne) }, label = { Text("Repeat one") }, leadingIcon = { Icon(Icons.Rounded.RepeatOne, null) })
-        AssistChip(onClick = { naming = true }, label = { Text("Save as playlist") }, leadingIcon = { Icon(Icons.Rounded.Save, null) })
+    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switcher("Shuffle", "", ui.shuffle, actions::shuffle)
+                AidxChoiceField("Repeat", listOf("Off", "Repeat all", "Repeat one"), if (ui.repeatOne) 2 else if (ui.repeatAll) 1 else 0) { index ->
+                    when (index) {
+                        0 -> { actions.repeatAll(false); actions.repeatOne(false) }
+                        1 -> actions.repeatAll(true)
+                        2 -> actions.repeatOne(true)
+                    }
+                }
+                OutlinedButton(onClick = { naming = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Save, null); Spacer(Modifier.width(8.dp)); Text("Save as playlist") }
+            }
+        }
+        itemsIndexed(ui.queue) { i, v ->
+            ListItem(
+                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                leadingContent = { if (i == ui.index) Icon(Icons.Rounded.GraphicEq, "Playing now", tint = MaterialTheme.colorScheme.primary) else Text("${i + 1}") },
+                modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
+            )
+        }
     }
     if (naming) {
         var name by remember { mutableStateOf("") }
@@ -53,15 +68,6 @@ internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { naming = false; actions.keepQueue(name.trim()) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
         )
-    }
-    LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
-        itemsIndexed(ui.queue) { i, v ->
-            ListItem(
-                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { if (i == ui.index) Icon(Icons.Rounded.GraphicEq, "Playing now", tint = MaterialTheme.colorScheme.primary) else Text("${i + 1}") },
-                modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
-            )
-        }
     }
 }
 
@@ -194,14 +200,9 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
         if (ui.stopAtEnd) times.size else if (ui.sleepLeft == null) 0 else -1,
     ) { if (it == times.size) actions.stopAtEnd(true) else { actions.stopAtEnd(false); actions.sleep(times[it]) } }
     if (ui.bookmarks.isNotEmpty()) {
-        Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ui.bookmarks.forEach { at ->
-                InputChip(
-                    selected = false, onClick = { actions.seek(at) }, label = { Text(TimeText.clock(at)) },
-                    trailingIcon = { IconButton(onClick = { actions.removeBookmark(at) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Rounded.Close, "Remove ${TimeText.clock(at)}") } },
-                )
-            }
+        AidxChoiceField("Bookmarks", ui.bookmarks.map { TimeText.clock(it) }, -1, fallback = "Choose a bookmark",
+            onRemove = { index -> ui.bookmarks.getOrNull(index)?.let(actions::removeBookmark) }) { index ->
+            ui.bookmarks.getOrNull(index)?.let(actions::seek)
         }
     }
     OutlinedButton(onClick = actions::bookmark) { Text("Set a bookmark here") }
@@ -368,12 +369,8 @@ private fun CastTab(ui: PlayerUi, actions: PlayerActions) {
 }
 
 @Composable
-private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) = Column {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
-    }
-}
+private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) =
+    AidxChoiceField(title, labels, selected, onPick = onPick)
 
 @Composable
 private fun Switcher(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Surface(

@@ -27,7 +27,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -107,7 +106,6 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     fun toggleLayout() { when { playlist != null -> playlistList = !playlistList; music -> musicList = !musicList; else -> videoList = !videoList } }
     var recentExpanded by rememberSaveable { mutableStateOf(false) }
     var seriesExpanded by rememberSaveable { mutableStateOf(false) }
-    var sortExpanded by remember { mutableStateOf(false) }
     var playlistsExpanded by remember { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
@@ -243,19 +241,17 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 }
             }
         }
-        if (videosFirst && recent.size > 1 && recentExpanded) item(key = "recent", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { it.uri }) { v ->
-                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem(), onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
-                }
+        if (videosFirst && recent.size > 1 && recentExpanded) {
+            items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { "history:${it.uri}" }, span = full) { v ->
+                MediaHistoryRow(context, v.uri, v.title, "Resume playback", v.progress, onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
             }
         }
-        if (videosFirst && series.isNotEmpty() && seriesExpanded) item(key = "series", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
-                    val now = SeriesRules.next(s, watched, recent)
-                    VideoCard(context, (now ?: s.episodes.first().second).uri, s.show, null, s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size, null, Modifier.width(168.dp).animateItem(), detail = now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched") { openSeries = s.episodes.first().second.uri }
-                }
+        if (videosFirst && series.isNotEmpty() && seriesExpanded) {
+            items(series, key = { "series:${it.show}:${it.episodes.first().second.uri}" }, span = full) { s ->
+                val now = SeriesRules.next(s, watched, recent)
+                MediaHistoryRow(context, (now ?: s.episodes.first().second).uri, s.show,
+                    now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched",
+                    s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size) { openSeries = s.episodes.first().second.uri }
             }
         }
         item(key = "library_modes", span = full) {
@@ -280,12 +276,8 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                                     else -> playlistsExpanded = true
                                 }
                     }
-                    DropdownMenu(expanded = playlistsExpanded, onDismissRequest = { playlistsExpanded = false }) {
-                        if (listNames.isEmpty()) DropdownMenuItem(text = { Text("No playlists yet") }, onClick = {}, enabled = false)
-                        listNames.forEach { n ->
-                            DropdownMenuItem(text = { Text(n) }, onClick = { playlistsExpanded = false; show(n) },
-                                leadingIcon = { Icon(if (playlist == n) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.PlaylistPlay, null) })
-                        }
+                    if (playlistsExpanded) AidxChoiceDialog("Playlists", listNames, listNames.indexOf(playlist), { playlistsExpanded = false }) { index ->
+                        playlistsExpanded = false; show(listNames[index])
                     }
                 }
                 if (allowed || music || playlist != null) {
@@ -296,55 +288,37 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         trailingIcon = if (query.isNotEmpty()) ({ IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } }) else null,
                         colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (playlist == null) {
-                    LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        item {
-                            Box {
-                                OutlinedButton(onClick = { sortExpanded = true }, shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) { Text(sort.label); Icon(Icons.Rounded.KeyboardArrowDown, "Sort", Modifier.size(18.dp)) }
-                                DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
-                                    LibrarySort.entries.forEach { choice ->
-                                        DropdownMenuItem(text = { Text(choice.label) }, onClick = { sort = choice; sortExpanded = false },
-                                            leadingIcon = { if (choice == sort) Icon(Icons.Rounded.Check, null) })
-                                    }
-                                }
+                    if (playlist == null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AidxChoiceField("Sort by", LibrarySort.entries.map { it.label }, sort.ordinal, Modifier.weight(1f)) { sort = LibrarySort.entries[it] }
+                            IconButton(onClick = { toggleLayout() }) {
+                                Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
                             }
                         }
-                        item { LibraryFilter("Favourites", onlyFavourites, outlined = true, icon = Icons.Rounded.StarBorder) { onlyFavourites = !onlyFavourites } }
-                    }
-                } else {
-                    val open = checkNotNull(playlist)
-                    var menu by remember { mutableStateOf(false) }
-                    Box(Modifier.weight(1f)) {
-                        OutlinedButton(onClick = { menu = true }) {
-                            Icon(Icons.Rounded.MoreHoriz, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Playlist actions")
+                        LibraryFilter("Favourites", onlyFavourites, outlined = true, icon = Icons.Rounded.StarBorder) { onlyFavourites = !onlyFavourites }
+                    } else {
+                        val open = checkNotNull(playlist)
+                        val source = lists.source(open)
+                        val options = listOfNotNull("Refresh".takeIf { source.isNotEmpty() }, "Edit", "Save as file")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AidxChoiceField("Playlist actions", options, -1, Modifier.weight(1f), fallback = "Manage playlist") { index ->
+                                when (options[index]) {
+                                    "Refresh" -> openLink(source)
+                                    "Edit" -> editing = open
+                                    "Save as file" -> { exporting = open; exporter.launch("$open.m3u") }
+                                }
+                            }
+                            IconButton(onClick = { toggleLayout() }) {
+                                Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
+                            }
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            val source = lists.source(open)
-                            if (source.isNotEmpty()) DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; openLink(source) }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) })
-                            DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; editing = open }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
-                            DropdownMenuItem(text = { Text("Save as file") }, onClick = { menu = false; exporting = open; exporter.launch("$open.m3u") }, leadingIcon = { Icon(Icons.Rounded.Save, null) })
-                        }
                     }
-                }
-                IconButton(onClick = { toggleLayout() }) {
-                    Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
-                }
-            }
-
                     if (playlist == null && folders.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item { LibraryFilter("All", folder == null) { folder = null } }
-                            items(folders, key = { "folder $it" }) { f -> LibraryFilter(f, folder == f) { folder = f } }
-                        }
+                        AidxChoiceField(if (music) "Album" else "Folder", listOf("All") + folders, folders.indexOf(folder) + 1) { index -> folder = folders.getOrNull(index - 1) }
                     }
                     if (playlist != null && groups.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item { LibraryFilter("All", group == null) { group = null } }
-                            items(groups, key = { it.first }) { (g, count) -> LibraryFilter("$g  $count", group == g) { group = if (group == g) null else g } }
-                        }
+                        AidxChoiceField("Channel group", listOf("All") + groups.map { (g, count) -> "$g · $count" },
+                            groups.indexOfFirst { it.first == group } + 1) { index -> group = groups.getOrNull(index - 1)?.first }
                     }
                 }
             }
@@ -569,6 +543,22 @@ private fun LibraryFilter(label: String, selected: Boolean, outlined: Boolean = 
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (icon != null) Icon(if (selected) Icons.Rounded.Star else icon, null, Modifier.size(18.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MediaHistoryRow(context: Context, uri: String, title: String, detail: String, progress: Float, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = onHold, onClick = onClick)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(88.dp, 56.dp).clip(RoundedCornerShape(10.dp))) { Picture(context, uri, title, 192) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (progress > 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+            Icon(Icons.Rounded.ChevronRight, null)
         }
     }
 }

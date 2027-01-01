@@ -3,6 +3,7 @@ package com.aidx.app
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class HomeLayoutTest {
@@ -39,7 +40,7 @@ class HomeLayoutTest {
         assertTrue(home.contains("val compactLibrary = playlist != null || music"))
         for (flag in listOf("recentExpanded", "seriesExpanded")) {
             assertTrue(home.contains("var $flag by rememberSaveable { mutableStateOf(false) }"))
-            assertTrue(home.contains("&& $flag) item("))
+            assertTrue(home.contains("&& $flag) {"))
         }
         assertTrue(home.contains("LibraryModeSelector(selected, labels)"))
         assertTrue(home.contains("selectableGroup()"))
@@ -48,7 +49,8 @@ class HomeLayoutTest {
         val header = home.substringAfter("item(key = \"library_modes\"").substringBefore("// A list from the web")
         assertTrue(header.indexOf("LibraryModeSelector") < header.indexOf("OutlinedTextField"))
         assertTrue(header.contains("LibraryFilter(\"Favourites\""))
-        assertTrue(header.contains("LibraryFilter(\"All\""))
+        assertTrue(header.contains("AidxChoiceField(\"Channel group\""))
+        assertFalse(home.contains("LazyRow("))
         assertTrue(home.contains("MediaListRow(context, v, music"))
         assertTrue(home.contains("if (recentExpanded) seriesExpanded = false"))
         assertTrue(home.contains("if (seriesExpanded) recentExpanded = false"))
