@@ -79,6 +79,7 @@ import com.aidx.engine.EngineStats
 import com.aidx.engine.EnhanceStage
 import com.aidx.engine.FadedFilm
 import com.aidx.engine.Pilot
+import com.aidx.engine.DecoderOrder
 import com.aidx.engine.Processors
 import com.aidx.engine.Situation
 import com.aidx.engine.SoundFormats
@@ -105,6 +106,7 @@ class PlayerActivity : ComponentActivity() {
     private val sleep = SleepTimer()
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
+    private val pipelineLog: (String) -> Unit = { AppLog.add("pipeline", it) }
     private var effects: AudioEffects? = null
     private var queue: List<RecentVideo> = emptyList()
     private var index = 0
@@ -119,7 +121,7 @@ class PlayerActivity : ComponentActivity() {
     private var scenes: SceneFinder? = null
     private lateinit var online: OnlineSubtitles
     /** The video comes from the private folder: no trace in lists, no screenshots, closed when left. */
-    private var hidden = false
+    @Volatile private var hidden = false
     private var soundTold = false
     private var recallEnds: Runnable? = null
     private var textWasOff = false
@@ -143,7 +145,7 @@ class PlayerActivity : ComponentActivity() {
     private var ambient: Ambient? = null
     private var onNetworkAllowed: (() -> Unit)? = null
     /** Between onStart and onStop. The lifecycle state changes only after onStart, too late for start(). */
-    private var visible = false
+    @Volatile private var visible = false
     private val memory = TrackMemory()
     private val brain = Brain()
     private val mix = Mix()
@@ -159,6 +161,27 @@ class PlayerActivity : ComponentActivity() {
     private var charge = 1f
     private val canPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
+    private var segmentPrefetch: AdaptiveSegments? = null
+    private var offlineJob: kotlinx.coroutines.Job? = null
+    private var offlineAddress: String? = null
+    private val saveVideo = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
+        val address = offlineAddress.also { offlineAddress = null }
+        if (destination != null && address != null && !hidden && !Incognito.on && offlineJob?.isActive != true) {
+            ui.offlineProgress = 0
+            offlineJob = lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        OfflineVideo.save(this@PlayerActivity,address,destination) { percent ->
+                            withContext(Dispatchers.Main) { ui.offlineProgress = percent }
+                        }
+                    }
+                    Toast.makeText(this@PlayerActivity,"Video saved",Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { Toast.makeText(this@PlayerActivity,"Could not save complete video",Toast.LENGTH_LONG).show() }
+                finally { ui.offlineProgress = null }
+            }
+        }
+    }
     private val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) attachSubtitle(uri) }
     private val saveSrt = registerForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { uri ->
         val text = speech?.track?.toSrt()
@@ -190,6 +213,9 @@ class PlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, view).apply {
+            // This window is always black/media-backed, not ordinary app chrome.
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
@@ -219,7 +245,7 @@ class PlayerActivity : ComponentActivity() {
         ui.model = settings.model
         ui.modelsReady = SpeechModel.entries.filter(models::ready).toSet()
         ui.speechOn = ui.speechCapable && settings.speech && settings.model in ui.modelsReady
-        EngineStats.listener = { AppLog.add("pipeline", it) }
+        EngineStats.listener = pipelineLog
         ambient = Ambient(view)
         actions.subtitlePercent(settings.subtitlePercent)
         if (settings.subtitleStyle.chosen) actions.subtitleStyle(settings.subtitleStyle)
@@ -287,7 +313,7 @@ class PlayerActivity : ComponentActivity() {
         memory.forget()
         if (settings.subtitlesOff) memory.chose(C.TRACK_TYPE_TEXT, null)
         readPhone()
-        pilot.newVideo(adaptive = adaptive())
+        pilot.newVideo(order = DecoderOrder.AUTOMATIC, adaptive = adaptive())
         meter.reset()
         showItem(queue[index])
         ui.touch()
@@ -331,6 +357,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun showItem(v: RecentVideo) {
         ui.title = v.title
+        ui.offlineAvailable = !hidden && !Incognito.on && OfflineVideo.supported(v.uri)
         ui.index = index
         ui.problem = ""; ui.live = false; played = false
         ui.bookmarks = marks.bookmarks(v.uri)
@@ -340,6 +367,8 @@ class PlayerActivity : ComponentActivity() {
         freshColours()
         playId = System.currentTimeMillis() / 1000; stalls = 0; stalledMs = 0; stallAt = 0; toldMix = false; toldNet = false; lag.reset()
         autopilot.newVideo()
+        battery.reset(); tuning.saveBattery = false; tuning.chipSaving = false; tuning.plannedChip = null; tuning.planned = null
+        readPhone()
         tuning.chip.newVideo()
         openedAt = SystemClock.elapsedRealtime()
         obey(Autopilot.Orders())
@@ -395,8 +424,6 @@ class PlayerActivity : ComponentActivity() {
         super.onStart()
         visible = true
         NowPlaying.hide(owner)
-        Remote.player = remote
-        Remote.hold(this, this)
         val p = player
         if (speech == null && ui.speechOn) restartSpeech()
         if (cast?.active == true) return
@@ -405,7 +432,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         visible = false
-        Remote.hidden(this)
         settings.brain = brain.save()
         settings.costs = tuning.costs.save()
         settings.experience = experience.save()
@@ -415,7 +441,6 @@ class PlayerActivity : ComponentActivity() {
         val p = player
         if (cast?.active == true && !isFinishing) { super.onStop(); return } // the TV keeps playing
         if (p != null && (settings.background || ui.soundOnly || ui.music) && underway && !isFinishing) { showVideo(p, false); if (heard && !hidden) NowPlaying.show(owner, ui.title, true) } else { stop(); speech?.stop(); speech = null }
-        if (player == null) Remote.release(this)
         if (remember) ContinueWidget.refresh(this)
         super.onStop()
         if (hidden && !isFinishing) finish() // coming back needs the fingerprint again
@@ -423,12 +448,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         audio.unregisterAudioDeviceCallback(plugged)
-        if (Remote.player === remote) Remote.player = null
-        Remote.release(this)
         speech?.stop(); speech = null
         preview?.close(); preview = null
         intros?.close(); scenes?.close()
-        EngineStats.listener = null
+        if (EngineStats.listener === pipelineLog) EngineStats.listener = null
         clock.removeCallbacksAndMessages(null)
         endCast()
         stop()
@@ -441,14 +464,24 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---- Player
+    private fun retireForNewPlayer() {
+        // A new intent can arrive before this finishing activity's onStop.
+        // Release the old resources now without opening the list in front of it.
+        listsOpened = false
+        try { endCast() } finally { try { stop() } finally { finish() } }
+    }
+
     private fun start() {
-        if (player != null || queue.isEmpty()) return
+        if (isFinishing || isDestroyed || player != null || queue.isEmpty()) return
         if (MobileData.ask(settings.askMobile, queue[index].uri, getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered, mobileOk)) { ui.askMobile = true; return }
+        val sessionId = SessionHolder.ownership.claim(this, ::retireForNewPlayer)
+            ?: run { ui.problem = "Previous playback is still closing. Please try again."; return }
         policy.reset()
         decoder = ""
+        val segments=AdaptiveSegments(this).also{segmentPrefetch=it}
         val p = ExoPlayer.Builder(this, AidxRenderersFactory(this, tuning))
-            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() }))
-            .setLoadControl(PatientLoadControl(meter))
+            .setMediaSourceFactory(ChannelSources(this, meter.takeUnless { adaptive() },segments) { visible && !hidden && !Incognito.on })
+            .setLoadControl(PatientLoadControl(meter,this))
             .setSeekBackIncrementMs(ui.skipSeconds * 1000L).setSeekForwardIncrementMs(ui.skipSeconds * 1000L).build()
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         p.setHandleAudioBecomingNoisy(true)
@@ -495,7 +528,9 @@ class PlayerActivity : ComponentActivity() {
         updatePip() // it told that it loads before it was known here
         val open = PendingIntent.getActivity(this, 0, Intent(this, PlayerActivity::class.java).setData(Uri.parse(queue[index].uri))
             .setAction(ACTION_RETURN), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, p).setSessionActivity(open).build().also { SessionHolder.session = it }
+        val created = MediaSession.Builder(this, p).setId(sessionId).setSessionActivity(open).build()
+        session = created
+        if (!SessionHolder.ownership.publish(this, created)) { stop(); return }
         if (settings.background || ui.soundOnly || ui.music) runCatching { startService(Intent(this, PlaybackService::class.java)) }
     }
 
@@ -532,11 +567,12 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
             lag.reset()
+            segmentPrefetch?.discontinuity()
             if (old.mediaItemIndex == new.mediaItemIndex) return
             save(old.mediaItemIndex, if (ui.live) 0 else old.positionMs, lengthMs)
             // Every video gets its own chance: one that AIDX or the processor could not manage says nothing about the next.
             tuning.refuse = false; tuning.sound = 0; turned = false
-            pilot.newVideo(adaptive = adaptive())
+            pilot.newVideo(order = DecoderOrder.AUTOMATIC, adaptive = adaptive())
             player?.let { it.trackSelectionParameters = TrackMemory.askAgain(it.trackSelectionParameters) }
             index = new.mediaItemIndex
             lengthMs = 0
@@ -559,6 +595,7 @@ class PlayerActivity : ComponentActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) { ui.playing = isPlaying; AppLog.add("player", if (isPlaying) "plays" else "rests"); if (NowPlaying.owner === owner) NowPlaying.playing = isPlaying; updatePip() }
         override fun onPlaybackStateChanged(playbackState: Int) {
             ui.buffering = playbackState == Player.STATE_BUFFERING
+            if(playbackState != Player.STATE_READY)segmentPrefetch?.cancel()
             updatePip()
             val now = SystemClock.elapsedRealtime()
             if (playbackState == Player.STATE_BUFFERING) { stallAt = now; lag.reset() }
@@ -567,6 +604,7 @@ class PlayerActivity : ComponentActivity() {
             if (playbackState == Player.STATE_ENDED) { ui.touch(); seen(1, 1, ended = true) }
         }
         override fun onTracksChanged(tracks: Tracks) {
+            segmentPrefetch?.discontinuity()
             player?.let { p -> memory.restore(tracks, p.trackSelectionParameters)?.let { p.trackSelectionParameters = it } }
             ui.audioTracks = choices(tracks, C.TRACK_TYPE_AUDIO)
             ui.textTracks = choices(tracks, C.TRACK_TYPE_TEXT)
@@ -629,22 +667,36 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun stop() {
-        val p = player ?: return
+        offlineJob?.cancel(); offlineAddress = null
+        segmentPrefetch?.close(); segmentPrefetch=null
+        val p = player
+        if (p == null) {
+            val oldSession = session
+            session = null
+            if (SessionHolder.ownership.release(this, oldSession) && oldSession != null)
+                stopService(Intent(this, PlaybackService::class.java))
+            oldSession?.release()
+            return
+        }
         NowPlaying.hide(owner)
         stopTrying()
         positionMs = if (ui.live) 0 else p.currentPosition
         playWhenReady = p.playWhenReady
         if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         save(index, positionMs, lengthMs)
-        stopService(Intent(this, PlaybackService::class.java))
-        SessionHolder.session = null
-        session?.release()
+        val oldSession = session
         session = null
+        // Late lifecycle callbacks from a retiring activity cannot clear the
+        // replacement session or shut down its foreground playback service.
+        if (SessionHolder.ownership.release(this, oldSession))
+            stopService(Intent(this, PlaybackService::class.java))
+        p.removeListener(listener)
+        player = null
+        oldSession?.release()
         effects?.release()
         effects = null
         view.player = null
         p.release()
-        player = null
     }
 
     /** Hands the video to the phone's chip inside the running player, for as long as this video lasts. */
@@ -818,6 +870,7 @@ class PlayerActivity : ComponentActivity() {
         ticks++
         if (ticks % 2 == 0) keepFinishTime(p, at)
         if (ticks % 4 != 0) return
+        segmentPrefetch?.tick(p,visible,hidden,now)
 
         if (p.duration != C.TIME_UNSET && !ui.live) lengthMs = p.duration
         ui.sleepLeft = sleep.minutesLeft(now)
@@ -832,10 +885,13 @@ class PlayerActivity : ComponentActivity() {
         ui.chip = if (ui.aidx) null else EngineStats.chip
         ui.judging = EngineStats.upscaleMs > 0f || EngineStats.judge[0] >= 0f && EngineStats.judge[2] > 0f
         speech?.busy = ui.aidx && EngineStats.threads >= 5
-        pilot.reserved = if (ui.speechOn) SPEECH_CORES else 0
+        pilot.reserved = if (speech?.active==true) SPEECH_CORES else 0
         val figures = PlaybackText.stats(ui.aidx, decoder, EngineStats.threads, EngineStats.workMs, EngineStats.ease, EngineStats.stage, EngineStats.npuMs, EngineStats.reason,
             EngineStats.switches, EngineStats.ready, EngineStats.gpuNote, shown, dropped, EngineStats.damagedFrames, EngineStats.npuTask, ui.chip, EngineStats.judge, EngineStats.upscaleMs, PlaybackText.sound(tuning.room.active, tuning.room.leaveToAndroid && ui.immersive, tuning.room.listening, tuning.voices.talk))
-        ui.stats = if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}"
+        val (normalBytes, wifiBytes, mobileBytes) = meter.routeBytes()
+        val networkFigures = if (normalBytes + wifiBytes + mobileBytes == 0L) "" else "\nNetwork: ${meter.speed()} kbit/s, default ${normalBytes / 1_000_000} MB, bound Wi-Fi ${wifiBytes / 1_000_000} MB, boost mobile ${mobileBytes / 1_000_000} MB"
+        ui.stats = (if (counters == null) "" else figures + if (ui.brain.isEmpty()) "" else "\nBrain: ${ui.brain}") + networkFigures
+        if (ticks % 40 == 0) ArneDiagnostics.log.flush()
         if (ticks % 40 == 0 && p.isPlaying) AppLog.add("stats", "$figures heat ${tuning.thermal}")
         if (ticks % 40 == 0 && p.isPlaying) EngineStats.colours().takeIf { it.isNotEmpty() }?.let { AppLog.add("stats", it) }
         if (ticks % 40 == 0 && p.isPlaying && ui.aidx) AppLog.add("stats", EngineStats.stages())
@@ -891,7 +947,7 @@ class PlayerActivity : ComponentActivity() {
         val need = EngineStats.workMs * Effort.SPARE / Processors.frameMs(realFps(f.frameRate))
         if (lag.lagging(now, need, mostThreads(f.sampleMimeType) - pilot.reserved, EngineStats.ease, EngineStats.ready, shown, dropped)) {
             report(p, shown.toInt(), dropped.toInt()) // keeps what AIDX managed
-            if (!pilot.lags(f.width, f.height, f.frameRate)) { lag.reset(); return }
+            if (!pilot.lags(f.width, f.height, f.frameRate, now)) { lag.reset(); return }
             toldMix = true
             autopilot.tell(now, "Video chip took over, too heavy for the processor")
             EngineStats.event(now, "Brain: %.1f threads needed, moving to the video chip".format(java.util.Locale.ROOT, need))
@@ -958,17 +1014,30 @@ class PlayerActivity : ComponentActivity() {
         val light = if (own >= 0f) own else Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
         pilot.phone(
             Situation(0, 0, 0f, tuning.thermal, light.coerceIn(0f, 1f), charge, charging),
-            Brain.Rules(Goal.BALANCED, npuPossible = EngineStats.npuTask == NpuTask.DETAIL && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
-                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = true, needsColour = colourAsked),
+            Brain.Rules(if (EnergyPriority.qualityFirst(charge, charging)) Goal.QUALITY else Goal.BATTERY, npuPossible = EngineStats.npuTask == NpuTask.DETAIL && Processors.npuName.isNotEmpty() && EngineStats.npuUsable,
+                detail = EngineStats.npuTask == NpuTask.DETAIL, sharpen = ui.brainOn, needsColour = colourAsked,
+                chipEffectsPossible = (ui.brainOn || tuning.look.changed) && !tuning.chipSaving,
+                maxChipWork = if (tuning.saveBattery) ChipWork.entries[maxOf(ChipWork.LIGHT.ordinal, EngineStats.chipCeiling.ordinal)] else EngineStats.chipCeiling,
+                qualityFirst = EnergyPriority.qualityFirst(charge, charging), protectBattery = tuning.saveBattery),
         )
     }
 
     private fun steer(p: ExoPlayer, now: Long, shown: Long, dropped: Long) {
         val f = p.videoFormat ?: return
         if (!visible || !p.isPlaying || decoder.isEmpty() || shown < 5) return
-        val steady = p.playbackParameters.speed == 1f && !ui.speechOn && !ui.pip && !tuning.saveBattery && ui.panel == Panel.NONE
-        val amps = BatteryReading.amps(getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
-        val step = pilot.step(now, Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask), f.width, f.height, f.frameRate, steady, amps, shown, dropped, realFps(f.frameRate))
+        val steady = p.playbackParameters.speed == 1f && !ui.speechOn && speech?.active != true && !ui.pip && ui.panel == Panel.NONE && ui.scrubMs == null && !ui.music
+        val manager = getSystemService(BatteryManager::class.java)
+        val amps = BatteryReading.amps(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
+        val actualChip = if (EngineStats.chip == ChipWork.FULL && tuning.rest) ChipWork.LIGHT else EngineStats.chip
+        val actual = Pilot.plan(ui.aidx, EngineStats.stage, EngineStats.npuTask, actualChip)
+        val sampleContext = listOf(decoder, f.sampleMimeType, f.bitrate / 500_000, tuning.look, tuning.rest, tuning.saveBattery, tuning.compare,
+            EngineStats.upscaleMs > 0f, tuning.voices.automatic, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+        val step = pilot.step(now, actual, f.width, f.height, f.frameRate, steady, amps, shown, dropped, realFps(f.frameRate),
+            samplingContext = sampleContext, chargeUah = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER))
+        step.sample?.let { sample ->
+            AppLog.add("stats", "Energy: ${actual.label}, device drain ${sample.amps?.let { "%.0f mA".format(java.util.Locale.ROOT,it*1000) } ?: "unreliable"}, frame drops ${"%.2f".format(java.util.Locale.ROOT,sample.dropShare*100)}%, learned windows ${brain.samples(actual)}")
+        }
+        tuning.plannedChip = step.chipWork
         tuning.plannedWhy = step.why
         tuning.planned = step.stage
         ui.brain = step.why
@@ -1036,7 +1105,13 @@ class PlayerActivity : ComponentActivity() {
     /** Finish on battery: measures the real drain and gives up extras, then AIDX's decoder, before the film is cut short. */
     private fun planBattery(p: ExoPlayer, now: Long) {
         val manager = getSystemService(BatteryManager::class.java)
-        if (!ui.brainOn || !p.isPlaying || p.duration == C.TIME_UNSET) return
+        if (!ui.brainOn || EnergyPriority.qualityFirst(charge, charging) || p.duration == C.TIME_UNSET) {
+            val wasSaving = tuning.saveBattery
+            battery.reset(); tuning.saveBattery = false; tuning.chipSaving = false; ui.batteryText = ""
+            if (wasSaving) readPhone()
+            return
+        }
+        if (!p.isPlaying) return
         val left = ((p.duration - p.currentPosition) / p.playbackParameters.speed.coerceAtLeast(0.25f)).toLong()
         // Some phones report discharge as negative, others as positive.
         val drain = kotlin.math.abs(manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE).takeIf { it != 0 && it != Int.MIN_VALUE }
@@ -1045,12 +1120,13 @@ class PlayerActivity : ComponentActivity() {
         ui.batteryText = when {
             battery.hoursLeft == null -> ""
             battery.step != BatteryPlanner.Step.FULL -> "Saving battery to reach the end"
-            else -> "Battery lasts to the end"
+            else -> "Estimated battery lasts to the end"
         }
         tuning.saveBattery = battery.step != BatteryPlanner.Step.FULL
+        tuning.chipSaving = battery.step == BatteryPlanner.Step.SAVER
         if (changed) {
+            readPhone()
             EngineStats.event(now, "Battery: ${battery.step.label}")
-            if (battery.step == BatteryPlanner.Step.SAVER && ui.aidx) moveToChip(R.string.switched_battery)
         }
     }
 
@@ -1076,6 +1152,11 @@ class PlayerActivity : ComponentActivity() {
 
     // ---- Automatic subtitles
     private fun showSpoken(at: Long, now: Long) {
+        if(Incognito.on) {
+            speech?.stop();speech=null;ui.spoken="";ui.found=emptyList()
+            ui.speechNote=if(ui.speechOn)"Automatic subtitles paused in private playback" else ""
+            return
+        }
         val s = speech
         s?.positionMs = at
         s?.durationMs = lengthMs
@@ -1090,8 +1171,10 @@ class PlayerActivity : ComponentActivity() {
         speech = null
         ui.found = emptyList()
         val v = queue.getOrNull(index) ?: return
-        if (!ui.speechOn || !models.ready(ui.model)) return
-        speech = AutoSubtitles(this, RoutingDataSource.Factory(this), v.uri).also { it.positionMs = positionMs; it.start(models.file(ui.model), ui.translate) }
+        if (Incognito.on || !ui.speechOn || !models.ready(ui.model)) return
+        speech = AutoSubtitles(this, RoutingDataSource.Factory(this), v.uri).also {
+            it.positionMs=positionMs;it.thermal=tuning.thermal;it.start(models.file(ui.model),ui.translate)
+        }
     }
 
     // ---- Picture in picture
@@ -1380,6 +1463,15 @@ class PlayerActivity : ComponentActivity() {
                 else if (settings.speech && ui.model == m) { ui.speechOn = true; restartSpeech() }
             }
         }
+        override fun saveOffline() {
+            val v = queue.getOrNull(index) ?: return
+            if (hidden || Incognito.on || ui.live || !OfflineVideo.supported(v.uri) || offlineJob?.isActive == true || player?.currentMediaItem?.localConfiguration?.drmConfiguration != null) return
+            offlineAddress = v.uri
+            val suffix = Uri.parse(v.uri).lastPathSegment?.substringAfterLast('.', "mp4")?.take(6).orEmpty()
+            val name = v.title.substringBeforeLast('.').map { if (it == '/' || it == '\\') '_' else it }.joinToString("").take(100).ifBlank { "Video" }
+            saveVideo.launch("$name.${suffix.ifBlank { "mp4" }}")
+        }
+        override fun cancelOffline() { offlineJob?.cancel() }
         override fun exportSpoken() {
             val text = speech?.track?.toSrt().orEmpty()
             if (text.isEmpty()) toast(R.string.nothing_heard) else saveSrt.launch(ui.title.substringBeforeLast('.') + ".srt")
@@ -1420,32 +1512,6 @@ class PlayerActivity : ComponentActivity() {
         }
         override fun cast(device: CastDevice) { cast?.connect(device) }
         override fun stopCast() { cast?.disconnect() }
-    }
-
-    /** What a paired browser sees and does. Private videos keep their name to themselves. */
-    private val remote = object : RemotePlayer {
-        override fun state(): Map<String, Any?> = mapOf(
-            "open" to (player != null), "title" to if (hidden) getString(R.string.private_video) else ui.title, "playing" to ui.playing, "at" to ui.positionMs, "length" to ui.durationMs,
-            "volume" to audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
-            "audio" to ui.audioTracks.map { mapOf("label" to it.label, "on" to it.selected) }, "text" to ui.textTracks.map { mapOf("label" to it.label, "on" to it.selected) },
-        )
-        override fun act(what: String, value: String): Boolean {
-            if (player == null || hidden) return false
-            when (what) {
-                "toggle" -> actions.playPause()
-                "back" -> actions.skip(false)
-                "forward" -> actions.skip(true)
-                "next" -> actions.next()
-                "previous" -> actions.previous()
-                "seek" -> actions.seek(value.toLongOrNull() ?: return false)
-                "volume" -> audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value.toIntOrNull() ?: return false).coerceIn(0, 100) * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 100, 0)
-                "audio" -> actions.audioTrack(ui.audioTracks.getOrNull(value.toIntOrNull() ?: return false) ?: return false)
-                "text" -> actions.textTrack(ui.textTracks.getOrNull(value.toIntOrNull() ?: return false))
-                "close" -> finish()
-                else -> return false
-            }
-            return true
-        }
     }
 
     // ---- Cast

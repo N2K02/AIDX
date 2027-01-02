@@ -2,6 +2,8 @@
 
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
@@ -125,27 +127,35 @@ internal class SmbDataSource(context: Context) : BaseDataSource(true) {
 }
 
 /** Sends smb addresses to [SmbDataSource], web files to [SwiftSource] when a [meter] is given, and everything else to Media3's standard source. */
-internal class RoutingDataSource(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap()) : DataSource {
+internal class RoutingDataSource(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap(), private val originalProgressive:Uri?=null, private val foreground: ()->Boolean = {false}) : DataSource {
     /** No [meter] for adaptive streams: they come in small pieces and measure the network themselves. */
-    class Factory(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap()) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext, meter, wishes) }
+    class Factory(private val context: Context, private val meter: NetMeter? = null, private val wishes: Map<String, String> = emptyMap(), private val originalProgressive:Uri?=null, private val foreground: ()->Boolean = {false}) : DataSource.Factory { override fun createDataSource() = RoutingDataSource(context.applicationContext, meter, wishes, originalProgressive, foreground) }
 
     private val listeners = ArrayList<TransferListener>()
     private var active: DataSource? = null
+    private var stats:ArneTelemetry.Attempt?=null
 
     override fun addTransferListener(transferListener: TransferListener) { listeners += transferListener }
     override fun open(spec: DataSpec): Long {
         val asked = spec.uri.toString()
         val own = wishes.ifEmpty { WebAddress.wishes(asked) }
         val dataSpec = if (WebAddress.plain(asked) == asked) spec else spec.withUri(Uri.parse(WebAddress.plain(asked)))
-        val source: DataSource = if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context)
-            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(meter)
+        val mode = AppSettings(context).networkMode
+        val web = dataSpec.uri.scheme?.lowercase() in listOf("http", "https")
+        val source: DataSource = if (web && mode.strict) StrictNetworkSource(context, mode, own)
+            else if (dataSpec.uri.scheme.equals("smb", true)) SmbDataSource(context)
+            else if (meter != null && own.isEmpty() && dataSpec.uri.scheme?.lowercase() in listOf("http", "https") && dataSpec.length == C.LENGTH_UNSET.toLong()) SwiftSource(context,meter,ProgressiveRequestPolicy.exactOriginal(originalProgressive?.toString(),dataSpec.uri.toString()),foreground)
             else DefaultDataSource.Factory(context, WebSource.factory(own)).createDataSource()
         listeners.forEach(source::addTransferListener)
         active = source
-        return source.open(dataSpec)
+        if(web && source !is StrictNetworkSource && source !is SwiftSource) {
+            stats=ArneDiagnostics.log.begin(Route.DEFAULT,Purpose.PLAYBACK)
+        }
+        return try {source.open(dataSpec)}catch(e:Exception){stats?.close();stats=null;throw e}
     }
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = checkNotNull(active).read(buffer, offset, length)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        checkNotNull(active).read(buffer, offset, length).also { stats?.payload(it) }
     override fun getUri(): Uri? = active?.uri
     override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
-    override fun close() { active?.close(); active = null }
+    override fun close() { try { active?.close() } finally { active=null;stats?.close();stats=null } }
 }

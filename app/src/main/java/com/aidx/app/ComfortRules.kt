@@ -7,7 +7,11 @@ internal class Reconnect {
     private var tries = 0
     val trying: Boolean get() = tries > 0
     /** Milliseconds to wait before the next try, or null when it is time to ask the user. What never [played] gets one more try only: it is most likely off air. */
-    fun next(played: Boolean = true): Long? = STEPS.getOrNull(tries++)?.takeIf { played || tries <= 1 }
+    fun next(played: Boolean = true): Long? {
+        val attempt=tries++
+        LocalMediaNative.rule(0,attempt.toLong(),flags=if(played)1 else 0)?.let{return it.takeIf{v->v>=0}}
+        return STEPS.getOrNull(attempt)?.takeIf { played || tries <= 1 }
+    }
     fun worked() { tries = 0 }
 
     companion object {

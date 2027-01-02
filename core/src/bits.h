@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "nal_framing.h"
 
 namespace aidx {
 
@@ -48,14 +49,9 @@ class Bits {
 };
 
 inline std::vector<uint8_t> unescape(const uint8_t* d, size_t n) {
-  std::vector<uint8_t> o;
-  o.reserve(n + 8);
-  int z = 0;
-  for (size_t i = 0; i < n; i++) {
-    if (z >= 2 && d[i] == 3) { z = 0; continue; }
-    z = d[i] ? 0 : z + 1;
-    o.push_back(d[i]);
-  }
+  std::vector<uint8_t> o(n);
+  const size_t written = aidx_rbsp_unescape(d, n, o.data(), o.size());
+  o.resize(written <= n ? written : 0);
   return o;
 }
 

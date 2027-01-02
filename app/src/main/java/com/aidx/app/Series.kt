@@ -43,6 +43,18 @@ internal object SeriesRules {
 
     /** What to watch now: the started episode, otherwise the one after the last watched, otherwise the first. Null when all are seen. */
     fun next(s: Series, watched: Set<String>, recent: List<RecentVideo>): LibraryVideo? {
+        if(s.episodes.size in 1..4096&&recent.size<=4096){
+            val list=s.episodes.map{it.second}
+            val rank=HashMap<String,Int>()
+            for((i,item) in recent.withIndex())if(item.positionMs>0&&item.uri !in watched)rank.putIfAbsent(item.uri,i)
+            val mask=IntArray(list.size){if(list[it].uri in watched)1 else 0}
+            val ranks=IntArray(list.size){rank[list[it].uri]?:-1}
+            LocalMediaNative.next(mask,ranks)?.let{return list.getOrNull(it)}
+        }
+        return nextReference(s,watched,recent)
+    }
+
+    internal fun nextReference(s:Series,watched:Set<String>,recent:List<RecentVideo>):LibraryVideo? {
         val list = s.episodes.map { it.second }
         recent.firstOrNull { r -> r.uri !in watched && r.positionMs > 0 && list.any { it.uri == r.uri } }?.let { r -> return list.first { it.uri == r.uri } }
         val last = list.indexOfLast { it.uri in watched }
@@ -57,19 +69,6 @@ internal object SeriesRules {
 
     /** Credits count as seen. */
     fun seen(positionMs: Long, durationMs: Long) = durationMs > 60_000 && positionMs >= durationMs - maxOf(20_000L, durationMs / 20)
-}
-
-/** Openings found so far: video to its opening, or an empty one when a search found nothing. */
-internal object IntroBook {
-    const val LIMIT = 400
-    fun find(book: String, key: String): LongRange? = book.lineSequence().map { it.split('\t') }.firstOrNull { it.size == 3 && it[0] == key }?.let { f ->
-        val a = f[1].toLongOrNull(); val b = f[2].toLongOrNull()
-        if (a != null && b != null) a..b else null
-    }
-    fun add(book: String, key: String, range: LongRange?): String =
-        (book.lineSequence().filter { it.isNotEmpty() && it.substringBefore('\t') != key }.toList() + "$key\t${range?.first ?: 0}\t${range?.last ?: -1}").takeLast(LIMIT).joinToString("\n")
-    /** The place to jump to while the opening plays, or null. */
-    fun skipTo(range: LongRange?, positionMs: Long): Long? = range?.takeIf { !it.isEmpty() && positionMs >= it.first && positionMs < it.last - 3_000 }?.last
 }
 
 /** A short, stable name for files that belong to a video. */

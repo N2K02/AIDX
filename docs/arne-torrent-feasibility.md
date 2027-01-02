@@ -1,0 +1,5 @@
+# Optional BitTorrent streaming feasibility
+
+Research: https://crates.io/crates/librqbit and https://docs.rs/librqbit/latest/librqbit/ (Apache-2.0 library); rqbit documents seekable piece-priority streaming at https://docs.rs/crate/rqbit/latest/source/README.md.
+
+Decision: technically feasible, not enabled in the core ARNE APK. AIDX would need a separate bounded Rust P2P session and seekable data source, explicit user consent for downloading and uploading, user-selected lawful/public-domain content, piece verification, quotas including upload traffic, foreground lifecycle and immediate quit, VPN/proxy policy enforcement, no public HTTP server, no default DHT or peer discovery, safe metadata/path parsing and resource limits. The current native HTTP scheduler cannot be reused as a BitTorrent protocol engine. Before shipping, pin and audit the dependency tree, measure ARM64/x86_64 binary size and power, and run private synthetic swarm seek/cancellation tests. Do not add a dormant torrent dependency to this experimental APK.

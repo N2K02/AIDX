@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -33,6 +36,8 @@ android {
         }
     }
 
+    // Keep source/license notices alongside distributed native binaries.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
     buildFeatures { compose = true }
     packaging { resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -45,12 +50,15 @@ android {
 
 val material3Version = "1.6.0-alpha03"
 val media3Version = providers.gradleProperty("media3Version").get()
+val themeVersion = "0.1.0-exp-bbf520932885"
+val themeChecksum = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.52")
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") { version { strictly("0.1.0-exp-3de2e7f2c331") } }
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
+    implementation("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -65,7 +73,7 @@ dependencies {
 }
 
 // Shared updater compatibility contract: every Android build must use a pinned
-// dev.n2k02:updater version >= 0.1.19. This task is also available standalone.
+// dev.n2k02:updater version >= 0.1.54. This task is also available standalone.
 val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
     group = "verification"
     description = "Reject missing, dynamic, or outdated shared Android updater dependencies"
@@ -75,18 +83,20 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
             .flatMap { it.dependencies }
             .filter { it.group == "dev.n2k02" && it.name == "updater" }
         check(updaterDependencies.isNotEmpty()) {
-            "Missing dev.n2k02:updater dependency. Require a pinned version >= 0.1.19."
+            "Missing dev.n2k02:updater dependency. Require a pinned version >= 0.1.54."
         }
         updaterDependencies.forEach { dependency ->
-            val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
+            val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
+            // Accept only this independently verified experiment, not arbitrary previews.
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
             }
-            val different = segments.filterNotNull().zip(listOf(0, 1, 19))
+            val different = segments.filterNotNull().zip(listOf(0, 1, 54))
                 .firstOrNull { (actual, minimum) -> actual != minimum }
             check(different == null || different.first > different.second) {
-                "dev.n2k02:updater:$version is outdated; require >= 0.1.19."
+                "dev.n2k02:updater:$version is outdated; require >= 0.1.54."
             }
         }
     }
@@ -125,4 +135,69 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     // Keep the standalone updater hook for the shared compatibility workflow.
     dependsOn(verifySharedUpdaterVersion)
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+// Resolve the original external AAR in isolation, not AGP's project-artifact variants.
+val networkCoreVersion = "0.1.0-exp-504f687a4a62"
+val networkCoreChecksum = "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val sha = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "NetworkCore AAR does not match the verified experimental artifact" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "dev.n2k02" && it.name == "networkcore" }
+                .map { it.version }.distinct()
+            check(versions == listOf(networkCoreVersion)) { "$name must resolve the verified NetworkCore version: $versions" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(verifyNetworkCoreArtifact) }
+
+// Exact experimental updater AAR provenance; stable versions retain the original floor.
+val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
+    group = "verification"
+    doLast {
+        val version = configurations.getByName("implementation").dependencies
+            .single { it.group == "dev.n2k02" && it.name == "updater" }.version
+        if (version == "0.1.0-exp-3de2e7f2c331") {
+            val dep = dependencies.create("dev.n2k02:updater:$version@aar")
+            val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+            val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            check(digest == "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f") {
+                "Experimental updater AAR does not match the independently verified Maven artifact"
+            }
+            ZipFile(original).use { aar ->
+                for (abi in listOf("arm64-v8a", "x86_64")) {
+                    val entry = aar.getEntry("jni/$abi/libn2k02_updater_metadata.so")
+                    check(entry == null) { "Manual updater must not ship retired $abi native metadata" }
+                }
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyExperimentalUpdaterArtifact)
+}
+
+
+// Provenance of the independently verified grouped Theme AAR and exact resolved classpaths.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == themeChecksum) { "Grouped Theme AAR mismatch" }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }

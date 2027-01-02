@@ -25,20 +25,60 @@ class UiContractTest {
         val quit = main.indexOf("label = { Text(\"Quit\") }")
         assertTrue(home in 0 until settings && settings < quit)
         val cleanup = main.substringAfter("cleanupActions = listOf(").substringBefore("finishActivity =")
-        listOf("NowPlaying.owner?.end()", "PlaybackService::class.java", "MusicService::class.java", "Remote.quit()", "LiveUpdater.controller.cancel()").forEach { assertTrue(it, cleanup.contains(it)) }
+        listOf("NowPlaying.owner?.end()", "PlaybackService::class.java", "MusicService::class.java", "LiveUpdater.controller.cancel()").forEach { assertTrue(it, cleanup.contains(it)) }
         assertTrue(main.contains("finishAndRemoveTask()"))
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
         assertTrue(player.substringAfter("override fun end()").substringBefore("override fun open()").contains("try { stop() } finally"))
         val stop = player.substringAfter("private fun stop() {").substringBefore("private fun moveToChip")
-        listOf("stopTrying()", "session?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
-        val remote = src("app/src/main/java/com/aidx/app/Remote.kt").substringAfter("fun quit()").substringBefore("fun off(")
-        listOf("main.removeCallbacks(leave)", "users.clear()", "seen.clear()", "player = null", "stop()").forEach { assertTrue(it, remote.contains(it)) }
-        assertFalse(remote.contains("remote = false"))
+        listOf("stopTrying()", "SessionHolder.ownership.release(this, oldSession)", "oldSession?.release()", "effects?.release()", "view.player = null", "p.release()", "player = null").forEach { assertTrue(it, stop.contains(it)) }
     }
 
     @Test fun updatesComeLastAfterADivider() {
         val menu = main.substringAfter("Screen.SETTINGS -> {").substringBefore("Screen.PLAYBACK -> PlaybackPage")
-        assertTrue(menu.indexOf("HorizontalDivider(") in 0 until menu.indexOf("\"About & updates\""))
+        assertTrue(menu.indexOf("N2K02SettingsDivider()") in 0 until menu.indexOf("\"About & updates\""))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"Player\")"))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"Library & access\")"))
+        assertTrue(menu.contains("N2K02SettingsGroup(\"App\")"))
+        assertTrue(menu.contains("N2K02UpdateBadge(updaterState)"))
+    }
+
+    @Test fun primaryMediaTransportAndSelectedCardsUseMeaningfulAccessibleRoles() {
+        val player = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        val transport = player.substringAfter("private fun Transport(").substringBefore("private fun BottomArea")
+        assertTrue(transport.contains("color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary"))
+        assertTrue(transport.contains("backplate = true"))
+        assertTrue(player.contains("if (backplate) Color.Black.copy(alpha = 0.62f) else Color.Transparent"))
+        val channel = src("app/src/main/java/com/aidx/app/HomePage.kt")
+            .substringAfter("private fun ChannelCard(").substringBefore("private fun Logo(")
+        assertTrue(channel.contains("if (picked) scheme.surfaceContainerHigh"))
+        assertTrue(channel.contains("if (picked) BorderStroke(1.5.dp, scheme.primary)"))
+        assertTrue(channel.contains("color = titleInk"))
+    }
+    @Test fun systemThemeCannotBeOverriddenByOldBackup() {
+        val theme = src("app/src/main/java/com/aidx/app/Theme.kt")
+        val prefs = src("app/src/main/java/com/aidx/app/AppSettings.kt")
+        val pages = src("app/src/main/java/com/aidx/app/SettingsPages.kt")
+        val updater = src("app/src/main/java/com/aidx/app/LiveUpdater.kt")
+        assertFalse(updater.contains("UpdateAutoInstallGuard"))
+        assertTrue(theme.contains("N2K02Theme(darkTheme = isSystemInDarkTheme())"))
+        assertTrue(theme.contains("N2K02DashboardTheme(content = content)"))
+        assertTrue(main.contains("colorScheme.surface.luminance() > 0.179f"))
+        assertTrue(main.contains("colorScheme.surfaceContainer.luminance() > 0.179f"))
+        assertTrue(main.contains("isAppearanceLightStatusBars = lightStatus"))
+        assertTrue(main.contains("isAppearanceLightNavigationBars = lightNavigation"))
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertTrue(player.contains("isAppearanceLightStatusBars = false"))
+        assertTrue(player.contains("isAppearanceLightNavigationBars = false"))
+        assertFalse(main.contains("Shade.") || prefs.contains("var shade") || pages.contains("onShade"))
+        assertFalse(pages.contains("Choice(\"Look\""))
+        assertTrue(main.contains("Backup & permissions"))
+        for (value in listOf("SYSTEM", "LIGHT", "DARK", "unknown")) {
+            val legacy = BackupText.read("AIDX backup 1\naidx_settings\tshade\ts\t$value\naidx_settings\tautoNext\tb\tfalse\n", setOf("aidx_settings"))!!
+            val restorable = legacy.getValue("aidx_settings").filterKeys { Backup.transferable("aidx_settings", it) }
+            assertEquals(mapOf("autoNext" to false), restorable)
+        }
+        assertTrue(Backup.transferable("aidx_bookmarks", "shade"))
+        assertFalse(Backup.transferable("aidx_settings", "remote"))
     }
 
     @Test fun pictureInPictureIsWired() {
@@ -50,7 +90,7 @@ class UiContractTest {
 
     @Test fun liveFiguresHaveAButtonAndStartHidden() {
         val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
-        assertTrue(overlay.contains("actions.stats(!ui.showStats)"))
+        assertTrue(src("app/src/main/java/com/aidx/app/PlayerSheets.kt").contains("actions.stats(it)"))
         assertTrue(overlay.contains("if (ui.showStats && ui.stats.isNotEmpty())"))
         assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("getBoolean(\"showFigures\", false)"))
     }
@@ -149,6 +189,25 @@ class UiContractTest {
         for (part in listOf("android.intent.action.SEND", "text/plain", "android.intent.category.BROWSABLE", "application/x-mpegurl")) assertTrue(part, m.contains(part))
     }
 
+    @Test fun playerControlsStayReachableAndFeaturesHaveDedicatedPages() {
+        assertFalse(showInlineQueueButtons(360f, 4))
+        assertFalse(showInlineQueueButtons(520f, 1))
+        assertTrue(showInlineQueueButtons(520f, 2))
+        assertEquals("Player settings", playerSettingsTitle(PLAYER_SETTINGS_HOME))
+        assertEquals("Sound", playerSettingsTitle(1))
+        assertEquals("Subtitles", playerSettingsTitle(2))
+        assertEquals("Tools", playerSettingsTitle(5))
+        val overlay = src("app/src/main/java/com/aidx/app/PlayerOverlay.kt")
+        val bottom = overlay.substringAfter("private fun BottomArea(").substringBefore("private fun Pill(")
+        assertEquals(4, bottom.split("Pill(").size - 1)
+        assertTrue(bottom.contains("ui.moreTab = PLAYER_SETTINGS_HOME"))
+        assertTrue(bottom.contains("ui.moreTab = 1"))
+        assertTrue(bottom.contains("ui.moreTab = 2"))
+        val sheets = src("app/src/main/java/com/aidx/app/PlayerSheets.kt")
+        for (name in playerSettingPages) assertTrue(sheets.contains("PlayerMenuRow(") && sheets.contains("\"$name\""))
+        assertTrue(sheets.contains("Back to player settings"))
+    }
+
     @Test fun fewSwitchesAndRareThingsFolded() {
         val pages = src("app/src/main/java/com/aidx/app/SettingsPages.kt")
         for (page in pages.split("internal fun ").drop(1).filter { "Page(" in it.substringBefore('{') }) assertTrue("no page is a wall of switches", page.split(" Toggle(").size - 1 <= 7)
@@ -240,10 +299,20 @@ class UiContractTest {
         assertTrue(player.contains("remember = !hidden && settings.history && !Incognito.on &&"))
     }
 
-    @Test fun theRemoteControlNeverNamesPrivateVideos() {
-        val remote = src("app/src/main/java/com/aidx/app/PlayerActivity.kt").substringAfter("private val remote =").substringBefore("// ---- Cast")
-        assertTrue(remote.contains("if (hidden) getString(R.string.private_video)") && remote.contains("if (player == null || hidden) return false"))
-        assertTrue(src("app/src/main/java/com/aidx/app/AppSettings.kt").contains("var remote by flag(\"remote\", false)"))
+    @Test fun browserRemoteControlCannotBeReenabled() {
+        val root = listOf(File("app/src/main"), File("src/main"), File("../app/src/main")).first { it.isDirectory }
+        val source = root.resolve("java/com/aidx/app")
+        assertFalse(source.resolve("Remote.kt").exists())
+        assertFalse(source.resolve("RemoteServer.kt").exists())
+        assertFalse(root.resolve("assets/remote.html").exists())
+        assertFalse(main.contains("Screen.REMOTE") || main.contains("Remote."))
+        val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt")
+        assertFalse(player.contains("RemotePlayer") || player.contains("Remote."))
+        assertTrue(player.contains("CastControl("))
+        val prefs = src("app/src/main/java/com/aidx/app/AppSettings.kt")
+        assertFalse(prefs.contains("var remote"))
+        assertTrue(prefs.contains("remove(\"remote\")"))
+        assertFalse(Backup.transferable("aidx_settings", "remote"))
     }
 
     @Test fun musicIsOnlyForTheCarAndAndroid() {

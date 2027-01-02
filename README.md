@@ -1,6 +1,6 @@
 # AIDX
 
-An Android video player with its **own video decoders**, written from scratch in C++, and a pipeline that spreads the work over the phone's processors.
+An Android video player with its **own video decoders**, written from scratch in C++ with bounded Rust bitstream handling, and a pipeline that spreads the work over the phone's processors.
 
 | Processor | Work |
 | --- | --- |
@@ -58,10 +58,10 @@ Web files are loaded over up to four connections at once, because one connection
 
 ### One engine, two decoders
 
-The processor, with AIDX's own code, and the phone's video chip are two parts of the same engine. The processor decodes what it does with ease, the chip what would be hard work, such as most 4K. The picture stage on the GPU is the same for both, so colours, clean-up, sharpening and cutting off black bars work either way.
+The processor, with AIDX's own code, and Android's video decoder are two parts of the same engine. The adaptive controller prioritizes CPU + GPU/NPU, then chip + full GPU, chip + light GPU and chip direct when battery is at least 30%. Format support, measured frame timing and thermal limits can override the preference. GPU processing can change without replacing the decoder; decoder changes preserve the playback position but may briefly interrupt the picture.
 
 - The first answer is an estimate from format, size, speed and bit rate and from what such pictures cost before; then the brain remembers how each kind of video really went
-- If the processor lags, the chip takes over within about three seconds. If the chip shows pictures late, or either of them fails, the other one continues at the same place. Each video gets one such change, and the next video starts afresh
+- If the processor lags, the chip takes over within about three seconds. If the chip shows pictures late, or either of them fails, the other one continues at the same place. Performance-driven changes have recovery delays; a decoder failure remains a separate safety fallback for that video
 - Sound works the same way: AIDX decodes Dolby, DTS and the other formats phones often lack, Android the common ones, and each stands in when the other fails
 - If the chip's pictures reach the screen late, extras go first, and then the chip draws directly; that is remembered for this size and speed. The live figures over the video always name the parts really in use
 
@@ -69,7 +69,7 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 
 - **Learns the cores**: tries which processor cores finish pictures soonest, tells Android ahead of time how fast they must run, and remembers what each format costs on this phone
 - **Speed test** (Settings > Brain): decodes public clips in every format and shows pictures a second against what each needs
-- **Finish on battery**, always on: measures the real drain and, if the film would be cut short, pauses extras first and then hands decoding to the video chip. Never on the charger
+- **Adaptive energy and picture quality:** at 30% battery or above, or while charging, quality takes priority. Below 30%, the engine gives energy efficiency priority and can pause extras if the estimated remaining charge may not finish the movie. See [adaptive engine policy](docs/adaptive-energy-engine.md).
 - **Finish by a set time without rushing the dialogue**: only the stretches where nobody speaks are played faster
 - **Automatic subtitles** made on the phone, with translation to English, word search and SRT export
 - Colour presets and help for colour-weak eyes
@@ -97,7 +97,6 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 - Music on the phone with covers, untouched by the film sound helpers. It goes on behind the lists with a small bar, and in the car with Android Auto
 - Playlists: make them, open and save M3U files, station lists from the web; several videos at once with "Select several"
 - Channel lists (M3U) by link, file, Share or "Open with": thousands of channels grouped by country or subject, with search and Refresh; a channel that is off air says why, and web pages such as YouTube open in their own app
-- Remote control from any browser on the same Wi-Fi: choose, play, seek, volume, tracks. Off by default, opened with a code that works once, plain HTTP
 - Parental PIN for settings, links, network, the private folder and deleting
 - History that can be cleared or switched off, incognito, hidden folders
 - Subtitle files with the video's name open by themselves, beside videos on shares and in folders you choose; old files in Cyrillic, Greek, Chinese and other letters are read right; colour, background, edge and bold
@@ -110,15 +109,21 @@ The processor, with AIDX's own code, and the phone's video chip are two parts of
 
 ## Layout
 
-- `core/`: the decoders, plain C++17, no dependencies
+- `core/`: the C++17 decoders; H.264 and H.265 use the allocation-free Rust NAL framing and RBSP parser in `core/rust/`. Rust is statically linked into the existing decoder library, not a separate Android service or shared library. Pixel reconstruction, the hardware fallback, and all other codecs are unchanged.
 - `engine/`: Android library with the native bridge, GPU stage, NPU runtime and Media3 renderer
 - `app/`: the player, using the shared N2K02 theme and updater
 
 ## Checks
 
+Install [rustup](https://rustup.rs/) alongside the Android NDK and CMake. The repository pins Rust 1.101.0 and the ARM64/x86_64 Android targets in `rust-toolchain.toml`. Once that toolchain is installed, Cargo builds the dependency-free parser with the checked-in lockfile and no network access. The actual Gradle/CMake build links the native code for each existing ABI.
+
 ```
+rustup show
+cargo test --release --locked --offline --manifest-path core/rust/Cargo.toml
+
 cmake -S core -B build/core -G Ninja && cmake --build build/core
-ctest --test-dir build/core                                  # NPU runtime, simulated device
+ctest --test-dir build/core                                  # parser and NPU runtime on a simulated device
+ctest --test-dir build/core -V -R nal_framing                # old-vs-Rust randomized byte equivalence/throughput
 python3 core/tests/conformance.py build/core/aidx_cli        # byte-for-byte against FFmpeg
 python3 core/tests/fields.py build/core/aidx_cli             # H.264 field pictures
 python3 core/tests/hevc.py build/core/aidx_cli               # the same for H.265
@@ -131,6 +136,8 @@ python3 core/tests/links.py build/core/aidx_cli              # public clips: exa
 core/tests/fuzz.sh 60                                        # damaged files, memory and thread checkers
 ./gradlew :engine:testDebugUnitTest                          # no secrets needed
 ```
+
+The release emulator comparison records APK and per-ABI native sizes, 16 KiB ELF load alignment, three cold starts, PSS, CPU tick sampling and the app's reported dropped/stalled frames against the exact signed [AIDX 1.0 stable package](https://github.com/N2K02/AIDX/releases/tag/v1.0), pinned by SHA-256. These are CI emulator and synthetic workload measurements, not a real phone battery or Android Auto claim.
 
 The app contains FFmpeg's sound decoders only; everything else of FFmpeg is used by the tests alone.
 
@@ -147,3 +154,9 @@ When pictures of the video chip run late, AIDX takes its extras away step by ste
 - Openings are searched only in videos on the phone, and only while a video plays without trouble.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for the source of the CABAC constant tables.
+
+The shared decoder library also validates already supplied subtitle UTF-8 bytes in bounded 32 KiB chunks, with at most three carried partial-codepoint bytes. ASCII input can be decoded by the exact Latin-1 fast path; other valid UTF-8 uses the platform decoder without retaining a separate strict-validation character buffer. Native-versus-managed allocation/timing is workload- and runtime-dependent. BOM and legacy charset decoding remain unchanged, and a missing JNI library uses the original strict Java decoder. The release About check uses generated text crossing a chunk boundary; the actual subtitle production decoder is checked for valid, invalid and truncated UTF-8. No subtitle sources or player controls are changed.
+
+### Choosing media and settings
+
+Rounded selectors show the current choice. Short lists open a Material dropdown; longer lists open a searchable vertical chooser. Folders, albums, playlist groups, languages, tracks and picture/audio presets no longer need horizontal swiping. Recent history and series expand vertically; bookmarks can be selected or removed in their chooser.

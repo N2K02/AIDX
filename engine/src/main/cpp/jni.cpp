@@ -1,8 +1,12 @@
 // Bridge between com.aidx.engine.AidxNative and the C++ core.
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
+#include <memory>
+#include <new>
+#include <cstring>
 #include "aidx.h"
 #include "boost.h"
 #include "gpu.h"
@@ -216,3 +220,192 @@ FN(jfloat, npuRun)(JNIEnv*, jobject, jlong h, jlong frame) {
   f.owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(f.owner, out);
   return ms;
 }
+
+
+// One small, checked batch per observed measurement, not per pixel or media byte.
+// The original decoder JNI export contract stays unchanged.
+extern "C" uint8_t aidx_learner_update(const float*, const float*, const float*, size_t,
+    float, float, float, float*);
+extern "C" JNIEXPORT jboolean JNICALL Java_com_aidx_engine_LearnerNative_stepNative(
+    JNIEnv* env, jobject, jfloatArray weights, jfloatArray covariance, jfloatArray features,
+    jfloat observed, jfloat noise, jfloat drift, jfloatArray output) {
+  if (!weights || !covariance || !features || !output) return JNI_FALSE;
+  const auto n = env->GetArrayLength(weights);
+  if (n < 1 || n > 8 || env->GetArrayLength(covariance) != n*n ||
+      env->GetArrayLength(features) != n || env->GetArrayLength(output) != n+n*n) return JNI_FALSE;
+  float w[8]{}, p[64]{}, x[8]{}, result[72]{};
+  env->GetFloatArrayRegion(weights, 0, n, w);
+  env->GetFloatArrayRegion(covariance, 0, n*n, p);
+  env->GetFloatArrayRegion(features, 0, n, x);
+  if (env->ExceptionCheck()) return JNI_FALSE;
+  if (!aidx_learner_update(w,p,x,static_cast<size_t>(n),observed,noise,drift,result)) return JNI_FALSE;
+  env->SetFloatArrayRegion(output, 0, n+n*n, result);
+  return env->ExceptionCheck() ? JNI_FALSE : JNI_TRUE;
+}
+
+
+extern "C" int32_t aidx_speech_cut(const float*, size_t);
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_LearnerNative_speechCutNative(
+    JNIEnv* env, jobject, jfloatArray pcm, jint count) {
+  if (!pcm || count < 0 || count > 24*16000 || count > env->GetArrayLength(pcm)) return -1;
+  if (count == 0) return 0;
+  // Bounded sliding scan, no JNI calls or blocking while the array is pinned.
+  auto* samples = static_cast<float*>(env->GetPrimitiveArrayCritical(pcm, nullptr));
+  if (!samples) return -1;
+  jint result = aidx_speech_cut(samples, static_cast<size_t>(count));
+  env->ReleasePrimitiveArrayCritical(pcm, samples, JNI_ABORT);
+  return result;
+}
+
+// Matching can scan tens of millions of pairs. Copy bounded signatures;
+// do not pin the Java heap across the long native operation.
+extern "C" int64_t aidx_intro_match(const int32_t*, size_t, const int32_t*, size_t, size_t, size_t);
+extern "C" JNIEXPORT jlong JNICALL Java_com_aidx_engine_LearnerNative_introMatchNative(
+    JNIEnv* env, jobject, jintArray a, jintArray b, jint need, jint max_frames) {
+  if (!a || !b || need <= 0 || max_frames < 0) return -1;
+  const auto na=env->GetArrayLength(a), nb=env->GetArrayLength(b);
+  if (na > 10000 || nb > 10000) return -1;
+  if (na < need || nb < need) return 0;
+  auto x=std::unique_ptr<jint[]>(new (std::nothrow) jint[na]);
+  auto y=std::unique_ptr<jint[]>(new (std::nothrow) jint[nb]);
+  if (!x || !y) return -1;
+  env->GetIntArrayRegion(a,0,na,x.get());
+  if (env->ExceptionCheck()) return -1;
+  env->GetIntArrayRegion(b,0,nb,y.get());
+  if (env->ExceptionCheck()) return -1;
+  return aidx_intro_match(x.get(),na,y.get(),nb,need,max_frames);
+}
+
+// Strict validation in Rust using private 32 KiB chunks; no whole-file JNI
+// copy, Java heap pinning, decoded buffer or persistent native state.
+extern "C" int32_t aidx_utf8_prefix(const uint8_t*, size_t);
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_engine_Utf8Native_validateNative(
+    JNIEnv* env, jobject, jbyteArray bytes) {
+  if (!bytes) return -1;
+  const jsize length = env->GetArrayLength(bytes);
+  if (length < 0 || length > 5000000) return -1;
+  constexpr jsize chunk = 32768;
+  uint8_t scratch[chunk + 3];
+  jsize offset = 0, carry = 0;
+  bool ascii = true;
+  while (offset < length) {
+    const jsize count = std::min(chunk, length - offset);
+    env->GetByteArrayRegion(bytes, offset, count, reinterpret_cast<jbyte*>(scratch + carry));
+    if (env->ExceptionCheck()) return -1;
+    offset += count;
+    const jsize total = count + carry;
+    const int32_t packed = aidx_utf8_prefix(scratch, total);
+    if (packed < 0) return 0;
+    constexpr int32_t ascii_flag = 1 << 17;
+    ascii = ascii && (packed & ascii_flag) != 0;
+    const int32_t consumed = packed & ~ascii_flag;
+    if (consumed > total || total - consumed > 3) return -1;
+    carry = total - consumed;
+    for (jsize i = 0; i < carry; ++i) scratch[i] = scratch[consumed + i];
+  }
+  return carry == 0 ? (ascii ? 2 : 1) : 0;
+}
+
+// Source spans only. The bounded heap buffer is call-local; no critical
+// Java heap pinning, network I/O, retained source or native state.
+extern "C" int32_t aidx_playlist_index(const uint16_t*,size_t,int32_t*,size_t);
+extern "C" JNIEXPORT jintArray JNICALL Java_com_aidx_engine_PlaylistNative_scanNative(
+    JNIEnv* env,jobject,jstring input) {
+  if (!input) return nullptr;
+  const auto length=env->GetStringLength(input);
+  if (length<0||length>8000000) return nullptr;
+  if (length==0) return env->NewIntArray(0);
+  const auto* chars=env->GetStringChars(input,nullptr);
+  if (!chars) return nullptr;
+  const auto* units=reinterpret_cast<const uint16_t*>(chars);
+  // Typical metadata lines are much wider than eight UTF-16 units.
+  // A capped proportional buffer avoids a second full scan; unusually
+  // dense input safely falls back to the original managed parser.
+  const auto capacity=std::min(400000,std::max(64,(length/4+3)&~3));
+  std::unique_ptr<int32_t[]> result(new(std::nothrow) int32_t[capacity]);
+  const int32_t count=result ? aidx_playlist_index(units,length,result.get(),capacity) : -1;
+  env->ReleaseStringChars(input,chars);
+  if (count<0||count>capacity||count%4) return nullptr;
+  auto output=env->NewIntArray(count);
+  if (output&&count) env->SetIntArrayRegion(output,0,count,result.get());
+  return output;
+}
+
+// Scene analysis: app-owned downsampled RGB and numeric descriptors only.
+// Bounded copies, no pinned heap during the batch, no retained pointers.
+extern "C" uint8_t aidx_scene_describe(const int32_t*,size_t,size_t,size_t,float*);
+extern "C" int32_t aidx_scene_starts(const int64_t*,const float*,size_t,int64_t,int64_t*);
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_aidx_app_SceneNative_describeNative(
+    JNIEnv* env,jobject,jintArray pixels,jint w,jint h){
+    if(!pixels||w<=0||h<=0)return nullptr;
+    const jsize n=env->GetArrayLength(pixels);
+    if(n<=0||n>65536||static_cast<int64_t>(w)*h!=n)return nullptr;
+    auto* src=env->GetIntArrayElements(pixels,nullptr);
+    if(!src)return nullptr;
+    float out[70];
+    const bool ok=aidx_scene_describe(src,n,w,h,out);
+    env->ReleaseIntArrayElements(pixels,src,JNI_ABORT);
+    if(!ok)return nullptr;
+    auto result=env->NewFloatArray(70);
+    if(result)env->SetFloatArrayRegion(result,0,70,out);
+    return result;
+}
+extern "C" JNIEXPORT jlongArray JNICALL Java_com_aidx_app_SceneNative_startsNative(
+    JNIEnv* env,jobject,jlongArray times,jfloatArray samples,jlong duration){
+    if(!times||!samples)return nullptr;
+    const auto n=env->GetArrayLength(times);
+    if(n<12||n>1024||env->GetArrayLength(samples)!=n*70)return nullptr;
+    auto t=std::unique_ptr<int64_t[]>(new(std::nothrow) int64_t[n]);
+    auto f=std::unique_ptr<float[]>(new(std::nothrow) float[n*70]);
+    if(!t||!f)return nullptr;
+    jlong javaTimes[1024];
+    env->GetLongArrayRegion(times,0,n,javaTimes);
+    for(jsize i=0;i<n;++i)t[i]=javaTimes[i];
+    env->GetFloatArrayRegion(samples,0,n*70,f.get());
+    if(env->ExceptionCheck())return nullptr;
+    int64_t out[24];
+    int32_t used=aidx_scene_starts(t.get(),f.get(),n,duration,out);
+    if(used<0||used>24)return nullptr;
+    auto result=env->NewLongArray(used);
+    jlong javaOut[24];
+    for(int32_t i=0;i<used;++i)javaOut[i]=out[i];
+    if(result&&used)env->SetLongArrayRegion(result,0,used,javaOut);
+    return result;
+}
+
+// Local metadata-only hash/rank/series/timing numeric bridge.
+extern "C" uint8_t aidx_subtitle_hash(uint64_t,const uint8_t*,const uint8_t*,uint64_t*);
+extern "C" int32_t aidx_series_next(const int32_t*,const int32_t*,size_t);
+extern "C" uint8_t aidx_subtitle_order(const int32_t*,const int32_t*,size_t,int32_t*);
+extern "C" int64_t aidx_playback_rule(int32_t,int64_t,int64_t,int64_t,int32_t);
+extern "C" JNIEXPORT jlongArray JNICALL Java_com_aidx_app_LocalMediaNative_hashNative(
+    JNIEnv*env,jobject,jlong size,jbyteArray a,jbyteArray b){
+    if(!a||!b||size<131072||env->GetArrayLength(a)!=65536||env->GetArrayLength(b)!=65536)return nullptr;
+    auto x=env->GetByteArrayElements(a,nullptr);if(!x)return nullptr;
+    auto y=env->GetByteArrayElements(b,nullptr);if(!y){env->ReleaseByteArrayElements(a,x,JNI_ABORT);return nullptr;}
+    uint64_t out=0;
+    bool ok=aidx_subtitle_hash(size,reinterpret_cast<const uint8_t*>(x),reinterpret_cast<const uint8_t*>(y),&out);
+    env->ReleaseByteArrayElements(b,y,JNI_ABORT);env->ReleaseByteArrayElements(a,x,JNI_ABORT);
+    if(!ok)return nullptr;
+    auto result=env->NewLongArray(1);jlong value;static_assert(sizeof(value)==sizeof(out));std::memcpy(&value,&out,sizeof(value));
+    if(result)env->SetLongArrayRegion(result,0,1,&value);
+    return result;
+}
+extern "C" JNIEXPORT jintArray JNICALL Java_com_aidx_app_LocalMediaNative_orderNative(
+    JNIEnv*env,jobject,jintArray flags,jintArray downloads){
+    if(!flags||!downloads)return nullptr;
+    auto n=env->GetArrayLength(flags);if(n<1||n>4096||env->GetArrayLength(downloads)!=n)return nullptr;
+    int32_t f[4096],d[4096],out[4096];
+    env->GetIntArrayRegion(flags,0,n,f);env->GetIntArrayRegion(downloads,0,n,d);
+    if(env->ExceptionCheck()||!aidx_subtitle_order(f,d,n,out))return nullptr;
+    auto result=env->NewIntArray(n);if(result)env->SetIntArrayRegion(result,0,n,out);return result;
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_aidx_app_LocalMediaNative_nextNative(
+    JNIEnv*env,jobject,jintArray watched,jintArray ranks){
+    if(!watched||!ranks)return -2;
+    auto n=env->GetArrayLength(watched);if(n<1||n>4096||env->GetArrayLength(ranks)!=n)return -2;
+    int32_t w[4096],r[4096];env->GetIntArrayRegion(watched,0,n,w);env->GetIntArrayRegion(ranks,0,n,r);
+    return env->ExceptionCheck()?-2:aidx_series_next(w,r,n);
+}
+extern "C" JNIEXPORT jlong JNICALL Java_com_aidx_app_LocalMediaNative_ruleNative(
+    JNIEnv*,jobject,jint op,jlong a,jlong b,jlong c,jint flags){return aidx_playback_rule(op,a,b,c,flags);}

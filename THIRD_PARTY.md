@@ -80,3 +80,5 @@ The two small picture models were trained by the scripts in `training/`, whose R
 The app also uses AndroidX, Media3 and Kotlin libraries under the Apache License 2.0. Network folders use smbj (Apache 2.0) with Bouncy Castle (MIT-style), and casting uses Google's Cast SDK.
 
 Automatic subtitles use whisper.cpp (MIT, ggml-org) and the Whisper models (MIT, OpenAI), which the app downloads from Hugging Face only when the user asks.
+
+The memory-safe bitstream parser is built with Rust 1.101.0. It is dependency-free and uses only Rust core and compiler builtins; the Rust project licenses and copyright notices are included at [licenses/Rust-LICENSE-APACHE.txt](licenses/Rust-LICENSE-APACHE.txt), [licenses/Rust-LICENSE-MIT.txt](licenses/Rust-LICENSE-MIT.txt) and [licenses/Rust-COPYRIGHT.txt](licenses/Rust-COPYRIGHT.txt), from the pinned [Rust source release](https://github.com/rust-lang/rust/tree/1.101.0).

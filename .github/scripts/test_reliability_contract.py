@@ -1,6 +1,6 @@
 import unittest
 
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast, bright_media_control_contrast
 
 
 class ReliabilityContractTest(unittest.TestCase):
@@ -28,6 +28,41 @@ class ReliabilityContractTest(unittest.TestCase):
                     points[:-1] + [("Quit", 800, 1700)]):
             with self.assertRaises(AssertionError):
                 check_shell_layout(bad, 1080, 2200, "Home")
+
+    def test_status_bar_actual_foreground_and_background(self):
+        import struct
+        def pixels(bg, fg):
+            width, height = 200, 500
+            data = bytearray([bg, bg, bg, 255] * width * height)
+            for y in range(5, 12):
+                for x in range(10, 25):
+                    at = 4 * (y * width + x)
+                    data[at:at+3] = bytes([fg] * 3)
+            return struct.pack("<III", width, height, 1) + b"\0"*4 + data
+        self.assertTrue(status_bar_contrast(pixels(20, 240), True))
+        self.assertTrue(status_bar_contrast(pixels(235, 10), False))
+        self.assertTrue(status_bar_contrast(pixels(249, 100), False))
+        self.assertFalse(status_bar_contrast(pixels(249, 160), False))
+        self.assertFalse(status_bar_contrast(pixels(20, 0), True))
+        self.assertFalse(status_bar_contrast(pixels(235, 255), False))
+        with self.assertRaises(ValueError):
+            status_bar_contrast(b"invalid", True)
+
+
+
+class MediaControlContrastTest(unittest.TestCase):
+    def test_bright_art_requires_dark_local_backplate(self):
+        import struct
+        w,h=300,500
+        def fixture(bg):
+            rgba=bytearray(bytes((*bg,255))*(w*h))
+            for y in range(230,260):
+                for x in range(142,151):
+                    at=(y*w+x)*4
+                    rgba[at:at+4]=bytes((255,255,255,255))
+            return struct.pack("<IIII",w,h,1,0)+rgba
+        assert bright_media_control_contrast(fixture((0,90,0)),(110,200,190,280))
+        assert not bright_media_control_contrast(fixture((0,255,0)),(110,200,190,280))
 
 
 if __name__ == "__main__":

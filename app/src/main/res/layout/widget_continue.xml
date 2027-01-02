@@ -36,7 +36,7 @@
             style="@android:style/Widget.Material.ProgressBar.Horizontal"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:progressTint="@color/widget_ink" />
+            android:progressTint="@color/widget_accent" />
     </LinearLayout>
 
     <ImageView

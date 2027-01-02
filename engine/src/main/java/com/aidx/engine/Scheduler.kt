@@ -44,7 +44,7 @@ class StageScheduler(@Volatile var frameMs: Float) {
 
     /** Reports one NPU run; negative means it failed. True when the NPU turned out to be too slow for its job. */
     fun npuTook(ms: Float, nowMs: Long): Boolean {
-        if (ms < 0f) { dead = "the NPU stopped responding"; to(EnhanceStage.GPU, nowMs, dead); return false }
+        if (!ms.isFinite() || ms < 0f) { dead = "the NPU stopped responding"; to(EnhanceStage.GPU, nowMs, dead); return false }
         if (++runs <= WARM_UP) return false // includes the chip waking up
         recent.addLast(ms)
         if (recent.size > WINDOW) recent.removeFirst()

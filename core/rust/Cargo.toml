@@ -1,0 +1,16 @@
+[package]
+name = "aidx-bitstream"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "aidx_bitstream"
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+
+[dependencies]

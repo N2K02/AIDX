@@ -14,6 +14,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +27,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -40,14 +45,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
@@ -92,7 +99,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
-    var wide by rememberSaveable { mutableStateOf(false) }
+    var videoList by rememberSaveable { mutableStateOf(false) }
+    var musicList by rememberSaveable { mutableStateOf(true) }
+    var playlistList by rememberSaveable { mutableStateOf(true) }
+    val wide = libraryUsesList(playlist != null, music, videoList, musicList, playlistList)
+    fun toggleLayout() { when { playlist != null -> playlistList = !playlistList; music -> musicList = !musicList; else -> videoList = !videoList } }
+    var recentExpanded by rememberSaveable { mutableStateOf(false) }
+    var seriesExpanded by rememberSaveable { mutableStateOf(false) }
+    var playlistsExpanded by remember { mutableStateOf(false) }
     var favourites by remember { mutableStateOf(marks.favourites()) }
     var onlyFavourites by rememberSaveable { mutableStateOf(false) }
     val silent = remember(refresh) { marks.silent() }
@@ -120,9 +134,9 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     }
     val rows = remember(shown, group, groups) { if (groups.isEmpty()) emptyList() else ChannelRules.rows(shown, titles = group == null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = library.allowed(); refresh++ }
-    val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { music = it; folder = null; if (!it) say("Android needs your permission to list music") }
+    val askMusic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { music = true; playlist = null; group = null; folder = null; picked = emptySet(); query = "" } else say("Android needs your permission to list music") }
     /** Keeps the entries of a playlist file under its name and shows them. */
-    fun show(name: String) { listNames = lists.names(); refresh++; query = ""; picked = emptySet(); if (playlist != name) group = null; playlist = name }
+    fun show(name: String) { listNames = lists.names(); refresh++; query = ""; picked = emptySet(); if (playlist != name) group = null; music = false; playlist = name }
     fun take(from: String, again: () -> Unit, stream: () -> Unit, look: () -> Opened) {
         loading?.second?.cancel()
         loading = from to scope.launch {
@@ -166,12 +180,13 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
     }
     val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
+    val compactLibrary = playlist != null || music
     LazyVerticalGrid(
-        columns = if (wide) GridCells.Fixed(1) else GridCells.Adaptive(164.dp), modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        columns = if (wide || LocalDensity.current.fontScale >= 1.6f) GridCells.Fixed(1) else GridCells.Adaptive(LIBRARY_GRID_MIN_DP.dp), modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (compactLibrary) 10.dp else 16.dp),
     ) {
-        // Music and playlists start at the top instead of below the videos.
+        // Music and playlists start without video history.
         val videosFirst = !music && playlist == null
         val newest = recent.firstOrNull().takeIf { videosFirst }
         // A finished episode makes room for the one after it.
@@ -180,23 +195,137 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
             val v = follow?.let { f -> recent.firstOrNull { it.uri == f.uri } ?: RecentVideo(f.uri, f.title) } ?: newest
             Hero(context, v, if (follow == null) "Continue watching" else "Next episode", Modifier.animateItem(), onPlay = { playVideo(v.uri, listOfNotNull(follow).ifEmpty { listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0)) }) }, onRemove = { onRemove(newest) }, onHold = { held = v })
         }
-        if (videosFirst && recent.size > 1) item(key = "recent", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { it.uri }) { v ->
-                    VideoCard(context, v.uri, v.title, null, v.progress, null, Modifier.width(168.dp).animateItem(), onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
+        item(key = "sources", span = full) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!compactLibrary) HomeSectionTitle("Open media")
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = homeSourceColumns(maxWidth.value, LocalDensity.current.fontScale)
+                    val actions = listOf<Triple<ImageVector, String, () -> Unit>>(
+                        Triple(Icons.Rounded.FolderOpen, "File", { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }),
+                        Triple(Icons.Rounded.Link, "Link", { guarded { wantsLink.value = true } }),
+                        Triple(Icons.Rounded.Lan, "Network", onNetwork),
+                        Triple(Icons.Rounded.Lock, "Private", onPrivate),
+                    )
+                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            actions.chunked(columns).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    row.forEach { (icon, label, click) ->
+                                        Source(icon, label, Modifier.weight(1f), compact = columns == 4, click = click)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        item(key = "sources", span = full) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Source(Icons.Rounded.FolderOpen, "File", Modifier.weight(1f)) { picker.launch(arrayOf("video/*", "audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "text/plain")) }
-                Source(Icons.Rounded.Link, "Link", Modifier.weight(1f)) { guarded { wantsLink.value = true } }
-                Source(Icons.Rounded.Lan, "Network", Modifier.weight(1f), onNetwork)
-                Source(Icons.Rounded.Lock, "Private", Modifier.weight(1f), onPrivate)
+        if (videosFirst && (recent.size > 1 || series.isNotEmpty())) item(key = "shelves", span = full) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.3f
+                val recentShelf: @Composable (Modifier) -> Unit = { m ->
+                    HomeShelf(Icons.Rounded.History, "Recently watched", minOf(recent.size - 1, RecentCodec.SHOWN - 1),
+                        recentExpanded, m) { recentExpanded = !recentExpanded; if (recentExpanded) seriesExpanded = false }
+                }
+                val seriesShelf: @Composable (Modifier) -> Unit = { m ->
+                    HomeShelf(Icons.Rounded.VideoLibrary, "Series", series.size, seriesExpanded, m) {
+                        seriesExpanded = !seriesExpanded; if (seriesExpanded) recentExpanded = false
+                    }
+                }
+                if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recent.size > 1) recentShelf(Modifier.fillMaxWidth())
+                    if (series.isNotEmpty()) seriesShelf(Modifier.fillMaxWidth())
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recent.size > 1) recentShelf(Modifier.weight(1f))
+                    if (series.isNotEmpty()) seriesShelf(Modifier.weight(1f))
+                }
+            }
+        }
+        if (videosFirst && recent.size > 1 && recentExpanded) {
+            items(recent.drop(1).take(RecentCodec.SHOWN - 1), key = { "history:${it.uri}" }, span = { GridItemSpan(maxLineSpan) }) { v ->
+                MediaHistoryRow(context, v.uri, v.title, "Resume playback", v.progress, onHold = { held = v }) { playVideo(v.uri, listOf(LibraryVideo(v.uri, v.title, "", 0, 0, 0, 0))) }
+            }
+        }
+        if (videosFirst && series.isNotEmpty() && seriesExpanded) {
+            items(series, key = { "series:${it.show}:${it.episodes.first().second.uri}" }, span = { GridItemSpan(maxLineSpan) }) { s ->
+                val now = SeriesRules.next(s, watched, recent)
+                MediaHistoryRow(context, (now ?: s.episodes.first().second).uri, s.show,
+                    now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched",
+                    s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size) { openSeries = s.episodes.first().second.uri }
+            }
+        }
+        item(key = "library_modes", span = full) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val count = if (playlist != null) entries?.takeIf { it.first == playlist }?.second?.size else if (music) songs?.size else all?.size
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Library", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (count != null && (allowed || music || playlist != null)) Text(libraryCount(count, if (playlist != null) "entry" else if (music) "song" else "video"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+                }
+                Box {
+                    val selected = if (playlist != null) 2 else if (music) 1 else 0
+                    val labels = listOf("Videos", "Music", "Playlists")
+                    LibraryModeSelector(selected, labels) { index ->
+                                when (index) {
+                                    0 -> if (music || playlist != null) { music = false; playlist = null; group = null; folder = null; picked = emptySet(); query = "" }
+                                    1 -> if (!music || playlist != null) {
+                                        if (musicLibrary.allowed()) { music = true; playlist = null; group = null; folder = null; picked = emptySet(); query = "" }
+                                        else askMusic.launch(MusicLibrary.permission)
+                                    }
+                                    else -> playlistsExpanded = true
+                                }
+                    }
+                    if (playlistsExpanded) AidxChoiceDialog("Playlists", listNames, listNames.indexOfFirst { it == playlist }, { playlistsExpanded = false }) { index ->
+                        playlistsExpanded = false; show(listNames[index])
+                    }
+                }
+                if (allowed || music || playlist != null) {
+                    if (playlist != null) Text(checkNotNull(playlist), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val searchLabel = if (playlist != null) "Search ${shown.size} entries" else if (music) "Search songs" else "Search videos"
+                    OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                        singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text(searchLabel) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        trailingIcon = if (query.isNotEmpty()) ({ IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } }) else null,
+                        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant))
+                    if (playlist == null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AidxChoiceField("Sort by", LibrarySort.entries.map { it.label }, sort.ordinal, Modifier.weight(1f)) { sort = LibrarySort.entries[it] }
+                            IconButton(onClick = { toggleLayout() }) {
+                                Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
+                            }
+                        }
+                        LibraryFilter("Favourites", onlyFavourites, outlined = true, icon = Icons.Rounded.StarBorder) { onlyFavourites = !onlyFavourites }
+                    } else {
+                        val open = checkNotNull(playlist)
+                        val source = lists.source(open)
+                        val options = listOfNotNull("Refresh".takeIf { source.isNotEmpty() }, "Edit", "Save as file")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AidxChoiceField("Playlist actions", options, -1, Modifier.weight(1f), fallback = "Manage playlist") { index ->
+                                when (options[index]) {
+                                    "Refresh" -> openLink(source)
+                                    "Edit" -> editing = open
+                                    "Save as file" -> { exporting = open; exporter.launch("$open.m3u") }
+                                }
+                            }
+                            IconButton(onClick = { toggleLayout() }) {
+                                Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show as list")
+                            }
+                        }
+                    }
+                    if (playlist == null && folders.isNotEmpty()) {
+                        AidxChoiceField(if (music) "Album" else "Folder", listOf("All") + folders, folders.indexOfFirst { it == folder } + 1) { index -> folder = folders.getOrNull(index - 1) }
+                    }
+                    if (playlist != null && groups.isNotEmpty()) {
+                        AidxChoiceField("Channel group", listOf("All") + groups.map { (g, count) -> "$g · $count" },
+                            groups.indexOfFirst { it.first == group } + 1) { index -> group = groups.getOrNull(index - 1)?.first }
+                    }
+                }
+            }
             }
         }
         // A list from the web needs no access to the phone's videos.
-        if (!allowed && playlist == null) {
+        if (!allowed && !music && playlist == null) {
             item(key = "allow", span = full) {
                 Card(shape = RoundedCornerShape(24.dp)) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -206,35 +335,14 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                     }
                 }
             }
-            if (listNames.isNotEmpty()) item(key = "lists", span = full) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listNames, key = { it }) { n -> FilterChip(selected = false, onClick = { group = null; playlist = n }, label = { Text(n) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) }) }
-                }
-            }
             return@LazyVerticalGrid
-        }
-        if (videosFirst && series.isNotEmpty()) item(key = "series", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(series, key = { it.show + it.episodes.first().second.uri }) { s ->
-                    val now = SeriesRules.next(s, watched, recent)
-                    VideoCard(context, (now ?: s.episodes.first().second).uri, s.show, null, s.episodes.count { it.second.uri in watched }.toFloat() / s.episodes.size, null, Modifier.width(168.dp).animateItem(), detail = now?.let { n -> "Next: " + s.episodes.first { it.second.uri == n.uri }.first.label } ?: "All watched") { openSeries = s.episodes.first().second.uri }
-                }
-            }
-        }
-        item(key = "search", span = full) {
-            TextField(
-                query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("Search ${if (playlist == null) videos.size else shown.size} ${if (playlist != null) "entries" else if (music) "songs" else "videos"}") },
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
-            )
         }
         if (picked.isNotEmpty()) item(key = "picked", span = full) {
             val chosen = shown.filter { it.uri in picked }.map { RecentVideo(it.uri, it.title) }
             Card(shape = RoundedCornerShape(22.dp)) {
                 Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Rounded.Close, "Stop selecting") }
-                    Text("${chosen.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text("${chosen.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     IconButton(onClick = { picked = shown.mapTo(HashSet()) { it.uri } }) { Icon(Icons.Rounded.SelectAll, "Select all") }
                     IconButton(enabled = chosen.isNotEmpty(), onClick = { picked = emptySet(); play(chosen, chosen[0].uri, false) }) { Icon(Icons.Rounded.PlayArrow, "Play selected") }
                     IconButton(enabled = chosen.isNotEmpty(), onClick = { adding = chosen }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add selected to playlist") }
@@ -245,39 +353,17 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 }
             }
         }
-        item(key = "filters", span = full) {
-            // Lazy, because music has a chip for every album.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                item { FilledTonalIconButton(onClick = { wide = !wide }) { Icon(if (wide) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda, if (wide) "Show as grid" else "Show large") } }
-                item { FilterChip(selected = music, onClick = { playlist = null; folder = null; picked = emptySet(); if (music) music = false else if (musicLibrary.allowed()) music = true else askMusic.launch(MusicLibrary.permission) }, label = { Text("Music") }, leadingIcon = { Icon(Icons.Rounded.MusicNote, null) }) }
-                val open = playlist
-                items(if (open == null) listNames else listOf(open), key = { "list $it" }) { n -> FilterChip(selected = open == n, onClick = { picked = emptySet(); group = null; query = ""; playlist = if (open == n) null else n }, label = { Text(n) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) }) }
-                if (open != null) {
-                    val source = lists.source(open)
-                    if (source.isNotEmpty()) item { AssistChip(onClick = { openLink(source) }, label = { Text("Refresh") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }) }
-                    item { AssistChip(onClick = { editing = open }, label = { Text("Edit") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }) }
-                    item { AssistChip(onClick = { exporting = open; exporter.launch("$open.m3u") }, label = { Text("Save as file") }, leadingIcon = { Icon(Icons.Rounded.Save, null) }) }
-                    return@LazyRow
-                }
-                item { AssistChip(onClick = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] }, label = { Text(sort.label) }, leadingIcon = { Icon(Icons.Rounded.SwapVert, "Sort by") }) }
-                item { FilterChip(selected = onlyFavourites, onClick = { onlyFavourites = !onlyFavourites }, label = { Text("Favourites") }, leadingIcon = { Icon(Icons.Rounded.Star, null) }) }
-                item { FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("All") }) }
-                items(folders, key = { "folder $it" }) { f -> FilterChip(selected = folder == f, onClick = { folder = f }, label = { Text(f) }) }
-            }
-        }
-        if (playlist != null && groups.isNotEmpty()) item(key = "groups", span = full) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(selected = group == null, onClick = { group = null }, label = { Text("All") }) }
-                items(groups, key = { it.first }) { (g, n) -> FilterChip(selected = group == g, onClick = { group = if (group == g) null else g }, label = { Text("$g  $n") }) }
-            }
-        }
         if (if (playlist != null) entries?.first != playlist else if (music) songs == null else all == null) item(key = "loading", span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (shown.isEmpty()) item(key = "empty", span = full) {
-            Text(if (playlist?.let(lists::source).orEmpty().isNotEmpty() && query.isEmpty() && entries?.second.isNullOrEmpty()) "Tap Refresh to load this list." else if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(if (music) Icons.Rounded.MusicNote else Icons.Rounded.VideoLibrary, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (playlist?.let(lists::source).orEmpty().isNotEmpty() && query.isEmpty() && entries?.second.isNullOrEmpty()) "Tap Refresh to load this list." else if (playlist != null && query.isEmpty()) "This playlist is empty. Press and hold a video to add it." else if (query.isEmpty() && !onlyFavourites) (if (music) "No music found." else "No videos found.") else "Nothing matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (query.isNotBlank() || onlyFavourites || folder != null || group != null) TextButton(onClick = { query = ""; onlyFavourites = false; folder = null; group = null }) { Text("Clear filters") }
+            }
         }
-        if (playlist != null && groups.isNotEmpty()) {
+        if (playlist != null) {
             // Channels stand under the name of their group, as cards or as rows.
-            items(rows, key = { it.key }, span = { GridItemSpan(if (it.video == null) maxLineSpan else 1) }, contentType = { it.video == null }) { row ->
+            items(if (groups.isEmpty()) ChannelRules.rows(shown, titles = false) else rows, key = { it.key }, span = { GridItemSpan(if (it.video == null) maxLineSpan else 1) }, contentType = { it.video == null }) { row ->
                 val v = row.video
                 if (v == null) Text(row.group.ifEmpty { "Other" }, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 else ChannelCard(v, wide, v.uri in favourites, v.uri in picked, v.uri in silent,
@@ -286,7 +372,11 @@ internal fun HomePage(recent: List<RecentVideo>, modifier: Modifier, wantsLink: 
                 ) { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else if (ChannelRules.page(v.uri) != null) webPage = v else playVideo(v.uri, shown) }
             }
         } else items(shown, key = { it.uri }) { v ->
-            VideoCard(
+            if (wide) MediaListRow(context, v, music, v.uri in favourites, v.uri in picked, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
+                onFavourite = { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
+                onHold = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else held = recent.firstOrNull { it.uri == v.uri }?.copy(title = v.title) ?: RecentVideo(v.uri, v.title) },
+                onClick = { if (picked.isNotEmpty()) picked = picked.toggled(v.uri) else playVideo(v.uri, shown) })
+            else VideoCard(
                 context, v.uri, v.title, v, recent.firstOrNull { it.uri == v.uri }?.progress ?: 0f,
                 favourite = (v.uri in favourites) to { favourites = MarkRules.toggle(favourites, v.uri); marks.setFavourites(favourites) },
                 modifier = Modifier.animateItem().then(if (v.uri in picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier),
@@ -346,11 +436,20 @@ private fun ChannelCard(v: LibraryVideo, row: Boolean, favourite: Boolean, picke
     val site = remember(v.uri) { ChannelRules.page(v.uri) }
     val note = if (site != null) "$site page" else if (silent) "Did not play last time" else ""
     val star = @Composable { tint: Color -> IconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) Color(0xFFFFB300) else tint) } }
-    Surface(shape = RoundedCornerShape(20.dp), color = if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onClick)) {
+    val scheme = MaterialTheme.colorScheme
+    val titleInk = if (picked) scheme.primary else scheme.onSurface
+    // Match mRadio's neutral selected-card pattern; only selected outline/title
+    // use the system accent, so supporting text remains on a neutral surface.
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (picked) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
+        border = if (picked) BorderStroke(1.5.dp, scheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onClick),
+    ) {
         if (row) Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Logo(v, site != null, Modifier.size(72.dp, 44.dp).clip(RoundedCornerShape(14.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(v.title, color = titleInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             star(MaterialTheme.colorScheme.onSurfaceVariant)
@@ -360,7 +459,7 @@ private fun ChannelCard(v: LibraryVideo, row: Boolean, favourite: Boolean, picke
                 Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape).background(Color(0x66000000)), contentAlignment = Alignment.Center) { star(Color.White) }
             }
             Column(Modifier.padding(12.dp)) {
-                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(v.title, color = titleInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
@@ -373,10 +472,10 @@ private fun Logo(v: LibraryVideo, page: Boolean, modifier: Modifier) {
     val logo by produceState(Logos.ready(v.logo), v.logo) { value = Logos.ready(v.logo) ?: Logos.load(context, v.logo) }
     val picture = logo
     // Logos are made for white or for black; a middle grey shows both.
-    Box(modifier.background(if (picture != null) Color(0xFF8A93A0) else Color.hsv(AmbientRules.hue(v.title), 0.55f, 0.5f)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (page) Icon(Icons.Rounded.Public, null, tint = Color.White)
-        else Text(v.title.trim().take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge)
+        else if (page) Icon(Icons.Rounded.Public, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text(v.title.trim().take(1).uppercase(), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -401,36 +500,192 @@ private fun SeriesSheet(s: Series, watched: Set<String>, recent: List<RecentVide
     }
 }
 
+/** A single compact dock on typical phones; accessible rows for narrow or enlarged text. */
+internal fun homeSourceColumns(widthDp: Float, fontScale: Float): Int = when {
+    widthDp < 280f || fontScale >= 1.6f -> 1
+    widthDp >= 320f && fontScale < 1.3f -> 4
+    else -> 2
+}
+
+internal const val LIBRARY_GRID_MIN_DP = 144
+
+/** One neutral pill with equal-width tabs; stack only for very large text or narrow windows. */
 @Composable
-private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit, onHold: () -> Unit) = Card(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onPlay), shape = RoundedCornerShape(28.dp)) {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-        Picture(context, v.uri, v.title, 960)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xDD000000))))
-        IconButton(onClick = onRemove, modifier = Modifier.align(Alignment.TopEnd), colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White)) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
-        Row(Modifier.align(Alignment.BottomStart).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.labelLarge)
-                Text(v.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (v.progress > 0) LinearProgressIndicator(progress = { v.progress }, modifier = Modifier.fillMaxWidth(0.8f), color = MaterialTheme.colorScheme.primaryContainer, trackColor = Color(0x55FFFFFF))
+private fun LibraryModeSelector(selected: Int, labels: List<String>, change: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 250.dp || LocalDensity.current.fontScale >= 1.6f
+        val tab: @Composable (Int, Modifier) -> Unit = { index, modifier ->
+            val active = selected == index
+            Surface(modifier = modifier.heightIn(min = 48.dp).clip(CircleShape)
+                .selectable(selected = active, role = Role.Tab, onClick = { change(index) }),
+                shape = CircleShape, color = if (active) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface) {
+                Box(Modifier.padding(horizontal = 6.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(labels[index], style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
+        }
+        Surface(shape = RoundedCornerShape(if (stacked) 18.dp else 50.dp), color = Color.Transparent,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            if (stacked) Column(Modifier.fillMaxWidth().selectableGroup().padding(2.dp)) { labels.indices.forEach { tab(it, Modifier.fillMaxWidth()) } }
+            else Row(Modifier.fillMaxWidth().selectableGroup().padding(2.dp)) { labels.indices.forEach { tab(it, Modifier.weight(1f)) } }
         }
     }
 }
 
 @Composable
-private fun Source(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) = Surface(onClick = click, modifier = modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-    Column(Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null); Text(label, style = MaterialTheme.typography.labelLarge)
+private fun LibraryFilter(label: String, selected: Boolean, outlined: Boolean = false, icon: ImageVector? = null, change: () -> Unit) {
+    Surface(modifier = Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
+        .selectable(selected = selected, role = Role.Checkbox, onClick = change),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else if (outlined) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (outlined) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (icon != null) Icon(if (selected) Icons.Rounded.Star else icon, null, Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
 @Composable
+private fun MediaHistoryRow(context: Context, uri: String, title: String, detail: String, progress: Float, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = onHold, onClick = onClick)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(88.dp, 56.dp).clip(RoundedCornerShape(10.dp))) { Picture(context, uri, title, 192) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (progress > 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+            Icon(Icons.Rounded.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun HomeShelf(icon: ImageVector, label: String, count: Int, expanded: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier.heightIn(min = 64.dp), shape = RoundedCornerShape(18.dp),
+        color = if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (expanded) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
+        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                Text(count.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Collapse $label" else "Expand $label", Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionTitle(label: String) {
+    Text(label, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+}
+
+internal fun libraryUsesList(playlist: Boolean, music: Boolean, videoList: Boolean, musicList: Boolean, playlistList: Boolean): Boolean =
+    when { playlist -> playlistList; music -> musicList; else -> videoList }
+
+internal fun libraryCount(count: Int, singular: String): String =
+    "$count " + if (count == 1) singular else if (singular == "entry") "entries" else singular + "s"
+
+@Composable
+private fun MediaListRow(context: Context, v: LibraryVideo, music: Boolean, favourite: Boolean, picked: Boolean, progress: Float,
+    onFavourite: () -> Unit, onHold: () -> Unit, onClick: () -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (picked) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = onClick, onLongClick = onHold, onLongClickLabel = "Options")) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(if (music) 56.dp else 96.dp, 56.dp).clip(RoundedCornerShape(12.dp))) { Picture(context, v.uri, v.title, 192) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(listOf(v.folder, LibraryRules.detail(v)).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (progress > 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+            IconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+@Composable
+private fun HomeDisclosure(label: String, expanded: Boolean, onClick: () -> Unit, detail: String) {
+    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Collapse $label" else "Expand $label")
+        }
+    }
+}
+
+@Composable
+private fun Hero(context: Context, v: RecentVideo, label: String, modifier: Modifier, onPlay: () -> Unit, onRemove: () -> Unit, onHold: () -> Unit) =
+    Card(modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onHold, onClick = onPlay), shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, "Remove ${v.title} from recent") }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.6f
+                val art: @Composable (Modifier) -> Unit = { m ->
+                    Box(m.clip(RoundedCornerShape(18.dp))) {
+                        Picture(context, v.uri, v.title, 480)
+                        Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                }
+                val info: @Composable (Modifier) -> Unit = { m ->
+                    Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(v.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (v.progress > 0) LinearProgressIndicator(progress = { v.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(if (label == "Next episode") "Play episode" else "Resume playback", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Rounded.ArrowForward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                if (stacked) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    art(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    info(Modifier.fillMaxWidth())
+                } else Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    art(Modifier.width(112.dp).aspectRatio(4f / 3f))
+                    info(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+@Composable
+private fun Source(icon: ImageVector, label: String, modifier: Modifier, compact: Boolean, click: () -> Unit) =
+    Surface(onClick = click, modifier = modifier.heightIn(min = if (compact) 72.dp else 56.dp), shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        if (compact) {
+            Column(Modifier.padding(horizontal = 2.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+                }
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        }
+    }
+
+@Composable
 private fun VideoCard(context: Context, uri: String, title: String, info: LibraryVideo?, progress: Float, favourite: Pair<Boolean, () -> Unit>?, modifier: Modifier, detail: String = "", onHold: (() -> Unit)? = null, play: () -> Unit) =
-    Card(modifier = modifier.clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = if (onHold == null) null else "Options", onLongClick = onHold, onClick = play), shape = RoundedCornerShape(20.dp)) {
+    Card(modifier = modifier.clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = if (onHold == null) null else "Options", onLongClick = onHold, onClick = play), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             Picture(context, uri, title, 480)
             if (info != null && info.durationMs > 0) Text(
@@ -445,9 +700,9 @@ private fun VideoCard(context: Context, uri: String, title: String, info: Librar
             if (progress > 0) LinearProgressIndicator(progress = { progress }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp))
         }
         Column(Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            if (info != null) Text(LibraryRules.detail(info.copy(durationMs = 0)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            if (info != null) Text(listOf(LibraryRules.detail(info.copy(durationMs = 0)), info.folder).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 
@@ -459,9 +714,8 @@ private fun Picture(context: Context, uri: String, title: String, width: Int) {
             runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(width, width * 9 / 16), null) }.getOrNull()
         }
     }
-    val hue = AmbientRules.hue(title)
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.55f, 0.55f), Color.hsv((hue + 50) % 360, 0.6f, 0.3f)))), contentAlignment = Alignment.Center) {
-        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(if (MusicFiles.isMusic(uri)) Icons.Rounded.MusicNote else Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = Color(0x88FFFFFF))
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(if (MusicFiles.isMusic(uri)) Icons.Rounded.MusicNote else Icons.Rounded.Movie, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

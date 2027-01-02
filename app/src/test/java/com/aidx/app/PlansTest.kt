@@ -31,7 +31,9 @@ class PlansTest {
         val p = BatteryPlanner()
         repeat(BatteryPlanner.ENOUGH) { p.update(0, false, 300_000, 1_000_000, hour) }
         assertEquals(BatteryPlanner.Step.SAVER, p.step)
-        assertEquals("quality returns once there is plenty again, without flip-flopping", 1, (0 until 50).count { p.update(200_000L + it * 1000, false, 4_000_000, 300_000, hour) })
+        assertEquals("recover one level and wait before restoring everything", 1, (0 until 50).count { p.update(200_000L + it * 1000, false, 4_000_000, 300_000, hour) })
+        assertEquals(BatteryPlanner.Step.LEAN, p.step)
+        assertEquals("second recovery after settling", 1, (0 until 50).count { p.update(300_000L + it * 1000, false, 4_000_000, 300_000, hour) })
         assertEquals(BatteryPlanner.Step.FULL, p.step)
     }
 
@@ -42,6 +44,21 @@ class PlansTest {
         assertEquals(BatteryPlanner.Step.FULL, p.step)
         assertNull(p.hoursLeft)
         assertFalse(BatteryPlanner().update(0, false, 0, 0, hour))
+    }
+
+    @Test fun invalidBatteryAndDialogueEvidenceFailsSafely() {
+        val p=BatteryPlanner()
+        repeat(BatteryPlanner.ENOUGH) {p.update(it*1000L,false,3_000_000,600_000,hour)}
+        assertTrue(p.hoursLeft!=null)
+        assertFalse(p.update(7000,false,0,0,hour));assertNull(p.hoursLeft)
+        assertEquals(FinishPlanner.plan(100_000,80_000,null),FinishPlanner.plan(100_000,80_000,Float.NaN))
+    }
+    @Test fun malformedTranscriptCannotPoisonTimelineOrInventHeardRanges() {
+        val t=SpokenTrack.load("0-999,0-9223372036854775807\n-1\t10\tnegative\n10\t5\treversed\n2000\t3000\toutside\n100\t200\tvalid")
+        assertEquals(listOf(SpokenLine(100,200,"valid")),t.all())
+        assertEquals(1000L,t.nextGap(0))
+        t.add(0L..Long.MAX_VALUE,emptyList())
+        assertEquals(1000L,t.nextGap(0))
     }
 
     @Test fun dialogueKeepsItsNaturalSpeed() {
@@ -136,6 +153,18 @@ class PlansTest {
         val late = SoundMixer(FloatArray(1600), 50_000)
         late.add(b, 0, 4800 * 4, 2, 48_000, false, 0)
         assertEquals(799, late.count) // sound before the start is skipped
+    }
+
+    @Test fun malformedAudioMetadataOrNonfiniteSamplesCannotPoisonSpeechInput() {
+        val out=FloatArray(10)
+        val m=SoundMixer(out,0)
+        val b=java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.nativeOrder())
+        repeat(4){b.putFloat(if(it==0)Float.NaN else .5f)}
+        m.add(b,0,16,0,16000,true,0);m.add(b,0,16,1,0,true,0)
+        m.add(b,8,16,1,16000,true,0)
+        assertEquals(0,m.count)
+        m.add(b,0,16,1,16000,true,0)
+        assertEquals(3,m.count);assertEquals(0f,out[0],0f);assertEquals(.5f,out[1],0f)
     }
 
     @Test fun glowUsesTheRightEdges() {

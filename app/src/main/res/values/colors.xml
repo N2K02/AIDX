@@ -1,4 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#0B1B2B</color>    <color name="widget_back">#FFEADDFF</color>
-    <color name="widget_ink">#FF21005D</color>
-    <color name="widget_dim">#FF4F378B</color>
+<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#0B1B2B</color>    <color name="widget_back">@color/n2k02_surface_container_low</color>
+    <color name="widget_ink">@color/n2k02_on_surface</color>
+    <color name="widget_dim">@color/n2k02_on_surface_variant</color>
+    <color name="widget_accent">@color/n2k02_control_accent</color>
 </resources>

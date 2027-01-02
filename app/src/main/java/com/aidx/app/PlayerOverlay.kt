@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aidx.engine.Autopilot
@@ -58,7 +59,7 @@ internal class PlayerUi {
     var locked by mutableStateOf(false)
     var pip by mutableStateOf(false)
     var panel by mutableStateOf(Panel.NONE)
-    var moreTab by mutableIntStateOf(0)
+    var moreTab by mutableIntStateOf(PLAYER_SETTINGS_HOME)
     var hint by mutableStateOf("")
     var flash by mutableIntStateOf(0)          // sign: side, changes on every double tap
     var level by mutableStateOf<Pair<DragKind, Float>?>(null)
@@ -89,6 +90,8 @@ internal class PlayerUi {
     var decisions by mutableStateOf(emptyList<Autopilot.Note>())
     /** Black bars inside the video are cut off right now. */
     var cropped by mutableStateOf(false)
+    var offlineAvailable by mutableStateOf(false)
+    var offlineProgress by mutableStateOf<Int?>(null)
     var showStats by mutableStateOf(false)
     var stats by mutableStateOf("")
 
@@ -213,6 +216,8 @@ internal interface PlayerActions {
     fun translate(on: Boolean)
     fun model(model: SpeechModel)
     fun downloadModel()
+    fun saveOffline() {}
+    fun cancelOffline() {}
     fun exportSpoken()
     fun findSpoken(words: String)
     fun recall()
@@ -313,22 +318,29 @@ private fun Spoken(ui: PlayerUi, modifier: Modifier, size: Float) {
 }
 
 @Composable
-private fun Tool(icon: ImageVector, name: String, on: Boolean = false, click: () -> Unit) = IconButton(
-    onClick = click,
-    colors = IconButtonDefaults.iconButtonColors(contentColor = if (on) MaterialTheme.colorScheme.primaryContainer else Color.White),
-) { Icon(icon, name) }
+private fun Tool(icon: ImageVector, name: String, on: Boolean = false, backplate: Boolean = false, modifier: Modifier = Modifier, iconSize: Dp = 24.dp, click: () -> Unit) = IconButton(
+    onClick = click, modifier = modifier,
+    // Transport tools can overlap bright video. Keep only the small control
+    // backplate translucent black; the rest of the picture remains untouched.
+    colors = IconButtonDefaults.iconButtonColors(
+        containerColor = if (backplate) Color.Black.copy(alpha = 0.62f) else Color.Transparent,
+        contentColor = if (on) MaterialTheme.colorScheme.primaryContainer else Color.White,
+    ),
+) { Icon(icon, name, Modifier.size(iconSize)) }
 
 @Composable
-private fun TopRow(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) = Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Back", click = actions::close)
+private fun TopRow(ui: PlayerUi, canPip: Boolean, actions: PlayerActions) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+) {
+    Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Back", backplate = true, click = actions::close)
     Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
         Text(ui.title, Modifier.basicMarquee(), color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
-        ProcessorBadge(ui)
+        if (ui.showStats || ui.casting) ProcessorBadge(ui)
     }
-    Tool(Icons.Rounded.Analytics, if (ui.showStats) "Hide live figures" else "Show live figures", ui.showStats) { ui.touch(); actions.stats(!ui.showStats) }
-    if (canPip) Tool(Icons.Rounded.PictureInPictureAlt, "Picture in picture", click = actions::enterPip)
-    if (ui.queue.size > 1) Tool(Icons.Rounded.PlaylistPlay, "Up next") { ui.panel = Panel.QUEUE }
-    Tool(Icons.Rounded.Tune, "All options") { ui.panel = Panel.MORE }
+    if (canPip) Tool(Icons.Rounded.PictureInPictureAlt, "Picture in picture", backplate = true, click = actions::enterPip)
+    if (ui.queue.size > 1) Tool(Icons.Rounded.PlaylistPlay, "Up next", backplate = true) { ui.touch(); ui.panel = Panel.QUEUE }
+    Tool(Icons.Rounded.Lock, "Lock", backplate = true) { actions.lock(true) }
 }
 
 /** Shows which processors are working right now; the colours change the moment work moves. */
@@ -347,27 +359,34 @@ private fun Chip(name: String, on: Boolean, colour: Color) {
     Text(name, color = if (on) Color.Black else Color(0x99FFFFFF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.background(back, CircleShape).padding(horizontal = 7.dp, vertical = 1.dp))
 }
 
+internal fun showInlineQueueButtons(widthDp: Float, queueSize: Int): Boolean = widthDp >= 520f && queueSize > 1
+
 @Composable
 private fun Transport(ui: PlayerUi, actions: PlayerActions) {
     val haptics = LocalHapticFeedback.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipPrevious, "Previous video") { ui.touch(); actions.previous() }
-        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Replay5; 10 -> Icons.Rounded.Replay10; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.FastRewind }, "Back ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(false) }
-        // Round while paused, squarer while playing.
-        val corner by animateIntAsState(if (ui.playing) 30 else 50, spring(Spring.DampingRatioMediumBouncy), label = "corner")
-        val width by animateDpAsState(if (ui.playing) 92.dp else 80.dp, spring(Spring.DampingRatioMediumBouncy), label = "width")
-        Surface(
-            onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); ui.touch(); actions.playPause() },
-            shape = RoundedCornerShape(corner), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.size(width, 80.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (ui.buffering) CircularProgressIndicator(Modifier.size(36.dp), color = LocalContentColor.current)
-                else Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", Modifier.size(44.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val showQueue = showInlineQueueButtons(maxWidth.value, ui.queue.size)
+        val small = maxWidth < 300.dp
+        val secondarySize = if (small) 48.dp else 56.dp
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (small) 8.dp else 16.dp)) {
+            if (showQueue) Tool(Icons.Rounded.SkipPrevious, "Previous video", backplate = true, modifier = Modifier.size(secondarySize), iconSize = 28.dp) { ui.touch(); actions.previous() }
+            Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Replay5; 10 -> Icons.Rounded.Replay10; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.FastRewind },
+                "Back ${ui.skipSeconds} seconds", backplate = true, modifier = Modifier.size(secondarySize), iconSize = 30.dp) { ui.touch(); actions.skip(false) }
+            val corner by animateIntAsState(if (ui.playing) 32 else 50, spring(Spring.DampingRatioMediumBouncy), label = "corner")
+            Surface(
+                onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); ui.touch(); actions.playPause() },
+                shape = RoundedCornerShape(corner), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(if (small) 72.dp else 84.dp).semantics { contentDescription = if (ui.playing) "Pause" else "Play" },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (ui.buffering) CircularProgressIndicator(Modifier.size(32.dp), color = LocalContentColor.current)
+                    else Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(44.dp))
+                }
             }
+            Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Forward5; 10 -> Icons.Rounded.Forward10; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.FastForward },
+                "Forward ${ui.skipSeconds} seconds", backplate = true, modifier = Modifier.size(secondarySize), iconSize = 30.dp) { ui.touch(); actions.skip(true) }
+            if (showQueue) Tool(Icons.Rounded.SkipNext, "Next video", backplate = true, modifier = Modifier.size(secondarySize), iconSize = 28.dp) { ui.touch(); actions.next() }
         }
-        Tool(when (ui.skipSeconds) { 5 -> Icons.Rounded.Forward5; 10 -> Icons.Rounded.Forward10; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.FastForward }, "Forward ${ui.skipSeconds} seconds") { ui.touch(); actions.skip(true) }
-        if (ui.queue.size > 1) Tool(Icons.Rounded.SkipNext, "Next video") { ui.touch(); actions.next() }
     }
 }
 
@@ -384,28 +403,28 @@ private fun BottomArea(ui: PlayerUi, actions: PlayerActions) = Column(Modifier.f
         Text(if (ui.live) "Live" else "-" + TimeText.clock(ui.durationMs - shown), color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
     Timeline(ui, actions)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!ui.playing && !ui.casting) {
-            Pill(Icons.Rounded.ChevronLeft, "Frame") { ui.touch(); actions.frame(false) }
-            Pill(Icons.Rounded.ChevronRight, "Frame") { ui.touch(); actions.frame(true) }
+    // The everyday controls stay visible; specialist features live in the settings menu.
+    Surface(shape = RoundedCornerShape(22.dp), color = Color.Black.copy(alpha = 0.62f), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Pill(Icons.Rounded.Equalizer, "Sound", Modifier.weight(1f)) { ui.touch(); ui.moreTab = 1; ui.panel = Panel.MORE }
+            Pill(Icons.Rounded.Subtitles, "Subtitles", Modifier.weight(1f), ui.speechOn || ui.textTracks.any { it.selected }) { ui.touch(); ui.moreTab = 2; ui.panel = Panel.MORE }
+            Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), Modifier.weight(1f), ui.speed != 1f) { ui.touch(); ui.moreTab = 0; ui.panel = Panel.MORE }
+            Pill(Icons.Rounded.MoreHoriz, "Options", Modifier.weight(1f), description = "All options") { ui.touch(); ui.moreTab = PLAYER_SETTINGS_HOME; ui.panel = Panel.MORE }
         }
-        Pill(Icons.Rounded.Subtitles, "Subtitles", ui.speechOn || ui.textTracks.any { it.selected }) { ui.panel = Panel.MORE; ui.moreTab = 2 }
-        Pill(Icons.Rounded.Movie, "Scenes", ui.scenes.isNotEmpty()) { actions.scenes() }
-        Pill(Icons.Rounded.Hearing, "What did they say?") { ui.touch(); actions.recall() }
-        Pill(Icons.Rounded.Speed, "%.2f×".format(ui.speed).replace(".00", ""), ui.speed != 1f) { ui.touch(); actions.speed(if (ui.speed >= 2f) 1f else ui.speed + 0.25f) }
-        Pill(Icons.Rounded.ScreenRotation, "Rotate") { ui.touch(); actions.rotate() }
-        Pill(Icons.Rounded.Lock, "Lock") { actions.lock(true) }
-        if (ui.casting) Pill(Icons.Rounded.Cast, "Stop casting", true) { actions.stopCast() }
     }
 }
 
 @Composable
-private fun Pill(icon: ImageVector, label: String, on: Boolean = false, click: () -> Unit) = Surface(
-    onClick = click, shape = CircleShape, color = if (on) MaterialTheme.colorScheme.primaryContainer else Color(0x33FFFFFF),
+private fun Pill(icon: ImageVector, label: String, modifier: Modifier, on: Boolean = false, description: String = label, click: () -> Unit) = Surface(
+    onClick = click, modifier = modifier.heightIn(min = 52.dp).semantics { contentDescription = description },
+    shape = RoundedCornerShape(16.dp),
+    color = if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
     contentColor = if (on) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
 ) {
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label, style = MaterialTheme.typography.labelLarge)
+    Column(Modifier.padding(horizontal = 2.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Icon(icon, null, Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
     }
 }
 

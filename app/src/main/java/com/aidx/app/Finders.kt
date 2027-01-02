@@ -46,7 +46,19 @@ internal class IntroFinder(context: Context, private val sources: DataSource.Fac
 
     private fun print(uri: String): IntArray? {
         val file = File(prints, videoKey(uri))
-        if (file.isFile && file.length() % 4 == 0L) return IntArray((file.length() / 4).toInt()).also { ByteBuffer.wrap(file.readBytes()).asIntBuffer().get(it) }
+        if (file.isFile && file.length() in 0..(SoundPrint.MAX_ENTRIES*4L) && file.length() % 4 == 0L) {
+            // Read exactly the bounded entry count; do not allocate from a
+            // corrupt cache length or trust a file that grew during the read.
+            val count = (file.length()/4).toInt()
+            if (count in 0..SoundPrint.MAX_ENTRIES) {
+                val cached = runCatching {
+                    java.io.DataInputStream(file.inputStream().buffered()).use { input ->
+                        IntArray(count) { input.readInt() }.takeIf { input.read() == -1 }
+                    }
+                }.getOrNull()
+                if (cached != null) return cached
+            }
+        }
         val maker = SoundPrint.Maker()
         SoundReader(sources, Uri.parse(uri)).use { sound ->
             if (!sound.hasSound) return null

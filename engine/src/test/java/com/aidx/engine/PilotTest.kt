@@ -103,7 +103,7 @@ class PilotTest {
 
     @Test fun batteryUnits() {
         assertEquals(0.65f, BatteryReading.amps(-650_000)!!, 0.001f)
-        assertEquals(0.65f, BatteryReading.amps(650)!!, 0.001f)
+        assertNull(BatteryReading.amps(650))
         assertNull(BatteryReading.amps(0))
         assertNull(BatteryReading.amps(Int.MIN_VALUE))
     }

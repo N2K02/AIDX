@@ -5,7 +5,10 @@ package com.aidx.app
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aidx.engine.ColourHelp
 import com.aidx.engine.PictureLook
@@ -35,11 +39,27 @@ import com.aidx.engine.PicturePreset
 internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
     var naming by remember { mutableStateOf(false) }
     Text("Up next", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = ui.shuffle, onClick = { actions.shuffle(!ui.shuffle) }, label = { Text("Shuffle") }, leadingIcon = { Icon(Icons.Rounded.Shuffle, null) })
-        FilterChip(selected = ui.repeatAll, onClick = { actions.repeatAll(!ui.repeatAll) }, label = { Text("Repeat all") }, leadingIcon = { Icon(Icons.Rounded.Repeat, null) })
-        FilterChip(selected = ui.repeatOne, onClick = { actions.repeatOne(!ui.repeatOne) }, label = { Text("Repeat one") }, leadingIcon = { Icon(Icons.Rounded.RepeatOne, null) })
-        AssistChip(onClick = { naming = true }, label = { Text("Save as playlist") }, leadingIcon = { Icon(Icons.Rounded.Save, null) })
+    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switcher("Shuffle", "", ui.shuffle, actions::shuffle)
+                AidxChoiceField("Repeat", listOf("Off", "Repeat all", "Repeat one"), if (ui.repeatOne) 2 else if (ui.repeatAll) 1 else 0) { index ->
+                    when (index) {
+                        0 -> { actions.repeatAll(false); actions.repeatOne(false) }
+                        1 -> actions.repeatAll(true)
+                        2 -> actions.repeatOne(true)
+                    }
+                }
+                OutlinedButton(onClick = { naming = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Save, null); Spacer(Modifier.width(8.dp)); Text("Save as playlist") }
+            }
+        }
+        itemsIndexed(ui.queue) { i, v ->
+            ListItem(
+                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                leadingContent = { if (i == ui.index) Icon(Icons.Rounded.GraphicEq, "Playing now", tint = MaterialTheme.colorScheme.primary) else Text("${i + 1}") },
+                modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
+            )
+        }
     }
     if (naming) {
         var name by remember { mutableStateOf("") }
@@ -48,15 +68,6 @@ internal fun QueueSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { naming = false; actions.keepQueue(name.trim()) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
         )
-    }
-    LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
-        itemsIndexed(ui.queue) { i, v ->
-            ListItem(
-                headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { if (i == ui.index) Icon(Icons.Rounded.GraphicEq, "Playing now", tint = MaterialTheme.colorScheme.primary) else Text("${i + 1}") },
-                modifier = Modifier.clickable { ui.panel = Panel.NONE; actions.playItem(i) },
-            )
-        }
     }
 }
 
@@ -83,30 +94,96 @@ internal fun SceneSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet
     }
 }
 
+internal const val PLAYER_SETTINGS_HOME = -1
+internal val playerSettingPages = listOf("Playback", "Sound", "Subtitles", "Picture", "Cast", "Tools")
+internal fun playerSettingsTitle(page: Int): String = playerSettingPages.getOrNull(page) ?: "Player settings"
+
 @Composable
-internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(onDismissRequest = { ui.panel = Panel.NONE }) {
-    val tabs = listOf("Play", "Sound", "Subtitles", "Picture", "Cast")
-    PrimaryScrollableTabRow(selectedTabIndex = ui.moreTab, edgePadding = 12.dp) {
-        tabs.forEachIndexed { i, t -> Tab(selected = i == ui.moreTab, onClick = { ui.moreTab = i }, text = { Text(t) }) }
-    }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        when (ui.moreTab) {
-            0 -> PlayTab(ui, actions)
-            1 -> SoundTab(ui, actions)
-            2 -> SubtitleTab(ui, actions)
-            3 -> PictureTab(ui, actions)
-            else -> CastTab(ui, actions)
+internal fun MoreSheet(ui: PlayerUi, actions: PlayerActions) = ModalBottomSheet(
+    onDismissRequest = { ui.panel = Panel.NONE },
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+) {
+    val page = ui.moreTab
+    val inPage = page in playerSettingPages.indices
+    androidx.activity.compose.BackHandler(enabled = inPage) { ui.moreTab = PLAYER_SETTINGS_HOME }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (inPage) IconButton(onClick = { ui.moreTab = PLAYER_SETTINGS_HOME }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to player settings") }
+            Text(playerSettingsTitle(page), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            IconButton(onClick = { ui.panel = Panel.NONE }) { Icon(Icons.Rounded.Close, "Close player settings") }
         }
-        Spacer(Modifier.height(12.dp))
+        key(page) {
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (page) {
+                    0 -> PlayTab(ui, actions)
+                    1 -> SoundTab(ui, actions)
+                    2 -> SubtitleTab(ui, actions)
+                    3 -> PictureTab(ui, actions)
+                    4 -> CastTab(ui, actions)
+                    5 -> ToolsTab(ui, actions)
+                    else -> {
+                        PlayerMenuRow(Icons.Rounded.Speed, "Playback", "Speed, repeat, sleep timer and bookmarks") { ui.moreTab = 0 }
+                        PlayerMenuRow(Icons.Rounded.Equalizer, "Sound", "Audio tracks, equalizer and voice enhancement") { ui.moreTab = 1 }
+                        PlayerMenuRow(Icons.Rounded.Subtitles, "Subtitles", "AI subtitles, languages and appearance") { ui.moreTab = 2 }
+                        PlayerMenuRow(Icons.Rounded.Tune, "Picture", "Aspect ratio, enhancement and colours") { ui.moreTab = 3 }
+                        PlayerMenuRow(Icons.Rounded.Cast, "Cast", "Play on your television") { ui.moreTab = 4 }
+                        PlayerMenuRow(Icons.Rounded.Build, "Tools", "Scenes, rotation, frame controls and diagnostics") { ui.moreTab = 5 }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 }
 
-/** Rarely needed things stay out of sight until they are asked for. */
+@Composable
+private fun PlayerMenuRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun ToolsTab(ui: PlayerUi, actions: PlayerActions) {
+    fun run(action: () -> Unit) { ui.panel = Panel.NONE; ui.touch(); action() }
+    PlayerMenuRow(Icons.Rounded.Movie, "Scenes", "Find a moment in the video") { run(actions::scenes) }
+    PlayerMenuRow(Icons.Rounded.Hearing, "What did they say?", "Recall recent dialogue") { run(actions::recall) }
+    PlayerMenuRow(Icons.Rounded.ScreenRotation, "Rotate", "Change screen orientation") { run(actions::rotate) }
+    PlayerMenuRow(Icons.Rounded.Lock, "Lock", "Prevent accidental taps") { run { actions.lock(true) } }
+    if (ui.queue.size > 1) {
+        PlayerMenuRow(Icons.Rounded.SkipPrevious, "Previous video", "") { run(actions::previous) }
+        PlayerMenuRow(Icons.Rounded.SkipNext, "Next video", "") { run(actions::next) }
+    }
+    if (!ui.playing && !ui.casting) {
+        PlayerMenuRow(Icons.Rounded.ChevronLeft, "Previous frame", "") { run { actions.frame(false) } }
+        PlayerMenuRow(Icons.Rounded.ChevronRight, "Next frame", "") { run { actions.frame(true) } }
+    }
+    Switcher("Live figures", "Show playback diagnostics", ui.showStats) { actions.stats(it) }
+}
+
 @Composable
 private fun Folded(title: String, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
-    TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) { Text(title); Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }
-    if (open) Column(verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 56.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Collapse $title" else "Expand $title")
+            }
+            if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        }
+    }
 }
 
 @Composable
@@ -123,18 +200,17 @@ private fun PlayTab(ui: PlayerUi, actions: PlayerActions) {
         if (ui.stopAtEnd) times.size else if (ui.sleepLeft == null) 0 else -1,
     ) { if (it == times.size) actions.stopAtEnd(true) else { actions.stopAtEnd(false); actions.sleep(times[it]) } }
     if (ui.bookmarks.isNotEmpty()) {
-        Text("Bookmarks", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ui.bookmarks.forEach { at ->
-                InputChip(
-                    selected = false, onClick = { actions.seek(at) }, label = { Text(TimeText.clock(at)) },
-                    trailingIcon = { IconButton(onClick = { actions.removeBookmark(at) }, modifier = Modifier.size(24.dp)) { Icon(Icons.Rounded.Close, "Remove ${TimeText.clock(at)}") } },
-                )
-            }
+        AidxChoiceField("Bookmarks", ui.bookmarks.map { TimeText.clock(it) }, -1, fallback = "Choose a bookmark",
+            onRemove = { index -> ui.bookmarks.getOrNull(index)?.let(actions::removeBookmark) }) { index ->
+            ui.bookmarks.getOrNull(index)?.let(actions::seek)
         }
     }
     OutlinedButton(onClick = actions::bookmark) { Text("Set a bookmark here") }
-    Folded("More") {
+    Folded("Repeat, timing & offline") {
+        if (ui.offlineAvailable || ui.offlineProgress != null) {
+            if (ui.offlineProgress == null) OutlinedButton(onClick = actions::saveOffline) { Text("Save video for offline playback") }
+            else { Text("Saving video: ${ui.offlineProgress}%"); OutlinedButton(onClick = actions::cancelOffline) { Text("Cancel save") } }
+        }
         Switcher("Repeat this video", "", ui.repeatOne, actions::repeatOne)
         OutlinedButton(onClick = actions::pressAb) { Text("A-B repeat: ${ui.abLabel}") }
         Jump(actions::seek)
@@ -162,7 +238,7 @@ private fun SoundTab(ui: PlayerUi, actions: PlayerActions) {
     Switcher("Immersive sound", "Places the film around you on headphones, wider on the phone's speakers", ui.immersive, actions::immersive)
     Switcher("Clearer voices", "A voice AI lifts talk out of music and noise. It already helps a little by itself where talk is hard to hear", ui.clearVoices, actions::clearVoices)
     if (!ui.music) Switcher("Only the sound", "Rests the picture and goes on when you leave the app", ui.soundOnly, actions::soundOnly)
-    Folded("More") {
+    Folded("Equalizer, boost & delay") {
         if (ui.presets.isNotEmpty()) {
             Chips("Equalizer", listOf("Off", "Own") + ui.presets, when (ui.preset) { -1 -> 0; AudioEffects.OWN -> 1; else -> ui.preset + 2 }) { actions.preset(when (it) { 0 -> -1; 1 -> AudioEffects.OWN; else -> it - 2 }) }
             if (ui.preset == AudioEffects.OWN) ui.bands.forEachIndexed { i, hz ->
@@ -293,20 +369,21 @@ private fun CastTab(ui: PlayerUi, actions: PlayerActions) {
 }
 
 @Composable
-private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) = Column {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
-    }
-}
+private fun Chips(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) =
+    AidxChoiceField(title, labels, selected, onPick = onPick)
 
 @Composable
-private fun Switcher(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Switcher(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Surface(
+    shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier = Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = change),
+) {
+    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = on, onCheckedChange = null)
     }
-    Switch(on, change)
 }
 
 @Composable

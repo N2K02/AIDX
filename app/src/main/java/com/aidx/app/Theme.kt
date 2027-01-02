@@ -3,9 +3,10 @@ package com.aidx.app
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import dev.n2k02.theme.N2K02Theme
+import dev.n2k02.theme.N2K02DashboardTheme
 
-/** Shared Material 3 Expressive design system used by all N2K02 apps. */
+/** App-owned surfaces always follow Android, including live uiMode changes. */
 @Composable
-internal fun AidxTheme(shade: Shade = Shade.SYSTEM, content: @Composable () -> Unit) {
-    N2K02Theme(darkTheme = when (shade) { Shade.SYSTEM -> isSystemInDarkTheme(); Shade.LIGHT -> false; Shade.DARK -> true }, content = content)
+internal fun AidxTheme(content: @Composable () -> Unit) {
+    N2K02Theme(darkTheme = isSystemInDarkTheme()) { N2K02DashboardTheme(content = content) }
 }

@@ -14,3 +14,6 @@ captures/
 *.p12
 keys.tar
 __pycache__/
+
+# Native Rust local build output (CI also supplies its own target directory)
+core/rust/target/

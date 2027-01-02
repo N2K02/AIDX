@@ -135,7 +135,9 @@ class ChannelListTest {
         fun src(p: String) = listOf(File(p), File("../$p")).first { it.isFile }.readText()
         val player = src("app/src/main/java/com/aidx/app/PlayerActivity.kt"); val home = src("app/src/main/java/com/aidx/app/HomePage.kt")
         assertTrue(player.contains("M3u.maybe(uri, name, intent.type)) look(") && player.contains("startActivity(MainActivity.list("))
-        assertTrue(home.contains("web(url)") && home.contains("ListOpener.file(context, uri, name)") && home.contains("if (!allowed && playlist == null)"))
+        assertTrue(home.contains("web(url)") && home.contains("ListOpener.file(context, uri, name)"))
+        // Video permission must not block either imported playlists or independently permitted music.
+        assertTrue(home.contains("if (!allowed && !music && playlist == null)"))
         assertEquals("open and share", 4, src("app/src/main/AndroidManifest.xml").split("application/vnd.apple.mpegurl").size)
         assertTrue("moving on after an error wakes the player", player.substringAfter("private fun go(").substringBefore("override fun retry").contains("p.prepare()"))
     }

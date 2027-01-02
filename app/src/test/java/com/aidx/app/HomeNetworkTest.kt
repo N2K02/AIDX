@@ -1,74 +1,9 @@
 package com.aidx.app
 
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
-class RemoteTest {
-    private var last = ""
-    private val host = object : RemoteHost {
-        override fun state() = RemoteDesk.json(mapOf("title" to "A \"b\" </script>\n", "at" to 5L, "list" to listOf(true, null)))
-        override fun library() = "[]"
-        override fun act(what: String, value: String): Boolean { last = "$what=$value"; return what != "bad" }
-    }
-    private var clock = 0L
-    private val desk = RemoteDesk(host, "<p>page</p>") { clock }
-    private fun ask(method: String, path: String, body: String = "", token: String? = "none", from: String = "192.168.1.9", name: String = "192.168.1.2:8420") =
-        desk.answer(RemoteDesk.Ask(method, path, listOfNotNull("host" to name, token?.let { "x-aidx" to it }).toMap(), body, from))
-    private fun ok(a: RemoteDesk.Answer) = a.status.startsWith("2")
-
-    @Test fun nothingWithoutTheCode() {
-        assertTrue(ok(ask("GET", "/", token = null)))
-        for (p in listOf("/state", "/library")) { assertEquals("401 Unauthorized", ask("GET", p).status); assertEquals("403 Forbidden", ask("GET", p, token = null).status) }
-        assertFalse(ok(ask("POST", "/do", "what=toggle"))); assertEquals("", last)
-        val token = ask("POST", "/pair", desk.code).body
-        assertTrue(ok(ask("GET", "/state", token = token)) && ok(ask("POST", "/do", "what=seek&value=12%2B1", token))); assertEquals("seek=12+1", last)
-        assertEquals("409 Conflict", ask("POST", "/do", "what=bad&value=", token).status); assertEquals("404 Not Found", ask("GET", "/etc", token = token).status)
-        assertFalse("another method", ok(ask("GET", "/do", "what=toggle", token)))
-    }
-    @Test fun aCodeWorksOnceAndCannotBeGuessed() {
-        val first = desk.code
-        assertTrue(ok(ask("POST", "/pair", first))); assertNotEquals(first, desk.code); assertEquals(1, desk.paired)
-        val now = desk.code; val wrong = if (now == "000000") "000001" else "000000"
-        repeat(5) { assertEquals("401 Unauthorized", ask("POST", "/pair", wrong).status) }
-        assertEquals("429 Too Many Requests", ask("POST", "/pair", desk.code).status)
-        clock += 30_000; assertTrue(ok(ask("POST", "/pair", desk.code)))
-        repeat(12) { ask("POST", "/pair", desk.code) }; assertEquals("old browsers make room", 8, desk.paired)
-    }
-    @Test fun onlyFromHome() {
-        assertEquals("403 Forbidden", ask("GET", "/", from = "8.8.8.8").status)
-        assertEquals("a foreign name pointing here", "403 Forbidden", ask("GET", "/", name = "evil.example").status); assertEquals("403 Forbidden", ask("GET", "/", name = "10.evil.example").status)
-        assertTrue(HttpRules.atHome("10.0.0.1") && HttpRules.atHome("172.20.1.1")); assertFalse(HttpRules.atHome("172.32.1.1") || HttpRules.atHome("10.evil.example") || HttpRules.atHome(""))
-    }
-    @Test fun textsStayTexts() {
-        assertEquals("{\"title\":\"A \\\"b\\\" \\u003c/script>\\u000a\",\"at\":5,\"list\":[true,null]}", host.state())
-        assertEquals(mapOf("a" to "1 2", "b" to ""), RemoteDesk.form("a=1+2&b=&junk"))
-    }
-    @Test fun aRealBrowserGetsThrough() {
-        RemoteServer(desk, 0).use { s ->
-            fun web(path: String, token: String?, body: String? = null): Pair<Int, String> {
-                val c = URL("http://127.0.0.1:${s.port}$path").openConnection() as HttpURLConnection
-                token?.let { c.setRequestProperty("X-AIDX", it) }
-                if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
-                val code = c.responseCode
-                return code to ((if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty())
-            }
-            assertEquals(200 to "<p>page</p>", web("/", null))
-            val (code, token) = web("/pair", "none", desk.code)
-            assertEquals(200, code); assertEquals(200, web("/state", token).first); assertEquals(204, web("/do", token, "what=next&value=").first); assertEquals("next=", last); assertEquals(401, web("/state", "x").first)
-        }
-    }
-    @Test fun thePageLoadsNothingFromElsewhere() {
-        val page = listOf("app", ".").map { File(it, "src/main/assets/remote.html") }.first { it.isFile }.readText()
-        assertFalse(page.contains("http://") || page.contains("https://") || page.contains("innerHTML"))
-    }
-}
 
 class MediaServerTest {
     private val place = "http://192.168.1.4:8200/desc/root.xml"

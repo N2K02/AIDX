@@ -1,5 +1,7 @@
 package com.aidx.app
 
+import com.aidx.app.ArneTelemetry.*
+
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ExecutorService
@@ -13,13 +15,20 @@ internal class NetMeter(private val clock: () -> Long = { System.nanoTime() / 1_
     private var bytes = 0L
     /** Size of the file that is playing; 0 when unknown. */
     @Volatile var fileBytes = 0L
+    @Volatile var demandKbps = 0L
+    private var mobileBytes = 0L
+    private var defaultBytes = 0L
+    private var wifiBytes = 0L
+    @Synchronized fun pathBytes(n:Int,mobile:Boolean,wifi:Boolean=false) { if(n>0) { if(mobile) mobileBytes+=n else if(wifi)wifiBytes+=n else defaultBytes+=n } }
+    @Synchronized fun paths():Pair<Long,Long> = defaultBytes to mobileBytes
+    @Synchronized fun routeBytes():Triple<Long,Long,Long> = Triple(defaultBytes,wifiBytes,mobileBytes)
 
     @Synchronized fun begin() { if (active++ == 0) since = clock() }
     @Synchronized fun end() { settle(); active = (active - 1).coerceAtLeast(0) }
     @Synchronized fun got(n: Int) { bytes += n; settle() }
     /** Kilobits a second; 0 while too little was loaded to tell. */
     @Synchronized fun speed(): Long { settle(); return if (busyMs < 400 || bytes < 400_000) 0 else bytes * 8 / busyMs }
-    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; since = clock() }
+    @Synchronized fun reset() { busyMs = 0; bytes = 0; fileBytes = 0; demandKbps = 0; mobileBytes = 0; defaultBytes = 0; wifiBytes = 0; since = clock() }
 
     private fun settle() {
         val now = clock()
@@ -52,7 +61,8 @@ internal object WaitPlan {
  */
 internal class SwiftReader(
     private val from: Long, private val end: Long, private val connections: Int = 4, private val piece: Int = 2_000_000,
-    private val pauseMs: Long = 300, private val meter: NetMeter? = null, private val fetch: Fetch,
+    private val pauseMs: Long = 300, private val meter: NetMeter? = null,
+    private val adapt: ((Int) -> Int)? = null, private val aligned: Boolean = false, private val fetch: Fetch,
 ) {
     /** Loads [length] bytes at [position], giving them to [take] until it returns false. Throws when it cannot. */
     fun interface Fetch { fun load(position: Long, length: Int, take: (ByteArray, Int) -> Boolean) }
@@ -82,8 +92,10 @@ internal class SwiftReader(
                 if (p != null && here > 0) {
                     System.arraycopy(p.data, p.read, out, offset, here)
                     p.read += here; passed += here
-                    if (p.read == p.size) pieces.removeFirst()
-                    if (allowed == 1 && !refused && passed >= WARM) allowed = connections
+                    if (p.read == p.size) {
+                        pieces.removeFirst()
+                        if (!refused && passed >= WARM) allowed = adapt?.invoke(allowed)?.coerceIn(1, connections) ?: connections
+                    }
                     more()
                     return here
                 }
@@ -102,7 +114,8 @@ internal class SwiftReader(
     /** Starts what is allowed; never more than two pieces per connection wait in memory. */
     private fun more() {
         while (!closed && next < end && running < allowed && pieces.size < allowed * 2) {
-            val p = Piece(next, minOf(if (next == from) FIRST.coerceAtMost(piece) else piece, (end - next).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            val requested = if(aligned) RangeLayout.length(next,end,next==from,piece) else minOf(if(next==from) FIRST.coerceAtMost(piece) else piece,(end-next).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            val p = Piece(next, requested)
             next += p.size; pieces.addLast(p); running++
             pool.execute { work(p) }
         }
@@ -128,8 +141,10 @@ internal class SwiftReader(
                 } catch (e: Exception) {
                     synchronized(lock) {
                         if (closed) return
+                        if (e is RangeRejected) { ArneDiagnostics.log.event(Event.BLOCK,Purpose.PLAYBACK,Reason.RANGE_REJECTED); refused = true; allowed = 1; p.error = e; lock.notifyAll(); return }
                         if (running > 1) { refused = true; allowed = (allowed / 2).coerceAtLeast(1) } // perhaps it was too much at once
                         if (p.filled > before) tries = 0
+                        ArneDiagnostics.log.event(Event.FALLBACK,Purpose.PLAYBACK,Reason.RETRY)
                         if (++tries >= TRIES) { p.error = e as? IOException ?: IOException(e); lock.notifyAll(); return }
                     }
                     try { Thread.sleep(pauseMs * tries) } catch (_: InterruptedException) { return }

@@ -17,8 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg ninja-build python3-numpy nasm
+      - name: Test the bounded native parser
+        run: |
+          rustup show
+          cargo test --release --locked --offline --manifest-path core/rust/Cargo.toml
       - name: Build core
         run: cmake -S core -B build/core -G Ninja && cmake --build build/core
+      - name: Cross-language byte equivalence and parser throughput
+        run: ctest --test-dir build/core -V -R nal_framing
       - name: NPU runtime against a simulated device, and the choice of cores
         run: ctest --test-dir build/core --output-on-failure
       - name: Sound formats against FFmpeg, and damaged sound
@@ -77,5 +83,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Install the pinned Rust toolchain and Android targets
+        run: rustup show && cargo --version
       - name: Compile, test and lint the engine module
         run: ./gradlew --no-daemon :engine:assembleDebug :engine:testDebugUnitTest :engine:lintDebug

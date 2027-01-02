@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.AIDX" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.AIDX" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/n2k02_window_background</item>
+        <item name="android:colorAccent">@color/n2k02_control_accent</item>
+    </style>
     <style name="Theme.AIDX.Player" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27" xmlns:tools="http://schemas.android.com/tools">shortEdges</item>

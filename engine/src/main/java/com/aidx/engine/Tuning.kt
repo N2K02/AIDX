@@ -73,6 +73,8 @@ class Tuning {
     @Volatile var thermal = 0
     /** Set while saving battery: enhancement pauses without changing the user's choice. */
     @Volatile var saveBattery = false
+    @Volatile var chipSaving = false
+    @Volatile var plannedChip: ChipWork? = null
     /** The autopilot pauses sharpening and added detail for a moment. */
     @Volatile var rest = false
     @Volatile var restWhy = ""

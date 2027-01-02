@@ -4,10 +4,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../core ${CMAKE_BINARY_DIR}/core)
 target_compile_options(aidx_core PRIVATE -O3)
-add_library(aidx SHARED jni.cpp gpu.cpp npu.cpp boost.cpp)
+add_library(aidx SHARED jni.cpp gpu.cpp npu.cpp boost.cpp intro_book_jni.cpp)
 target_compile_options(aidx PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(aidx aidx_core android EGL GLESv3 dl)
-target_link_options(aidx PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(aidx aidx_core android EGL GLESv3 dl m)
+# The archive code is private to this JNI library. Exporting its C++ or Rust
+# symbols prevents release section stripping and needlessly grows the APK.
+target_link_options(aidx PRIVATE -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -Wl,--gc-sections)
 
 # Sound formats Android lacks. A library of its own, so the LGPL part can be replaced.
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/ffmpeg.cmake)

@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -17,7 +18,9 @@ import time
 import urllib.request
 
 from emulator import (OUT, CheckFailed, adb, alive, back, focused, install, launch, nodes, ok, run, screenshot, see, shell, tap, texts, tree, wait_for)
-from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services
+from reliability_contract import startup_ms, total_pss_kib, check_shell_layout, active_services, status_bar_contrast, bright_media_control_contrast
+from playback_probe import current_sessions, check_continuity, link_field, named_toggle
+from progressive_fixture import make_video, reply as progressive_reply
 
 PACKAGE = "com.aidx.app"
 BIG = "https://iptv-org.github.io/iptv/index.m3u"
@@ -50,6 +53,7 @@ http://10.0.2.2:9/dead.m3u8
 class Internet(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     asked = []
+    progressive_requests = []
 
     def log_message(self, *args):
         pass
@@ -63,6 +67,13 @@ class Internet(http.server.BaseHTTPRequestHandler):
         elif path == "/slow.m3u8":
             time.sleep(12)  # a busy emulator takes long to show anything
             status, body = 200, LIST.encode()
+        elif path in ("/progressive.mp4", "/icy.mp4"):
+            range_header=self.headers.get("Range")
+            status, body, extra, interval = progressive_reply(os.path.join(FOLDER,"progressive.mp4"),range_header)
+            kind="video/mp4"
+            if path=="/icy.mp4":
+                extra["icy-name"]="Synthetic ordinary fallback"
+            Internet.progressive_requests.append((path,status,interval,self.headers.get("Icy-MetaData")=="1",bool(range_header and not range_header.endswith("-"))))
         elif path == "/a.png":
             status, kind = 200, "image/png"
             with open(os.path.join(FOLDER, "a.png"), "rb") as f:
@@ -86,8 +97,14 @@ class Internet(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
+        for name,value in extra.items():
+            self.send_header(name,value)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionResetError,BrokenPipeError):
+            if path not in ("/progressive.mp4","/icy.mp4"):
+                raise
 
 
 def broadcast():
@@ -106,13 +123,21 @@ def session():
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
+def playback_states():
+    # Ask for the current session's actual transitions, not just the single last
+    # state. Android may report a resolved live-HLS buffer at exactly the old
+    # three-second snapshot. Genuine pauses, stops and long stalls still fail.
+    return current_sessions(shell("logcat -d -s MediaSessionService", check=False))
+
+
 def plays(what, timeout=40):
     time.sleep(1.5)  # so that the channel before it no longer counts
-    wait_for(f"{what} plays", lambda: session()[0] == 3, timeout)
+    first = wait_for(f"{what} plays", lambda: next((e for e in playback_states()[-1:] if e.state == 3), None), timeout)
     a = pictures()
     time.sleep(3)
-    if session()[0] != 3:
-        raise CheckFailed(f"{what} stopped again")
+    def continuous():
+        return check_continuity(first, playback_states())
+    wait_for(f"{what} continues playing", continuous, 5, every=0.25)
     print("       video decoder:", a)
 
 
@@ -140,15 +165,28 @@ def to_top():
 
 
 def open_link(url):
-    tap("Link")
-    for _ in range(3):
-        shell(f"input text '{url}'")
+    # Do not send keystrokes to whichever window happens to be in front. A
+    # freshly booted emulator can lose the first hit while an inset changes.
+    for attempt in range(3):
+        if not link_field(tree()):
+            tap("Link")
+        try:
+            field = wait_for("the Open link text field", lambda: link_field(tree()), 8, every=0.25)
+        except CheckFailed:
+            if "Link" not in texts() or attempt == 2:
+                raise
+            print("       Link tap did not open the dialog; retrying the visible Link button")
+            continue
+        shell(f"input tap {field[0]} {field[1]}")
+        wait_for("the link field has focus", lambda: link_field(tree(), focused_only=True), 12, every=0.25)
+        shell(f"input text {shlex.quote(url)}")
         time.sleep(1)
-        typed = [t for t in texts() if t.startswith("http") or url.endswith(t[-8:])]
-        if url in typed:
+        typed = link_field(tree())
+        if typed and typed[2] == url:
             return tap("Play")
-        print("       a busy emulator lost letters:", typed)
-        shell("input keycombination 113 29; input keyevent 67")  # select all, delete
+        print("       a busy emulator lost letters:", typed[2] if typed else "dialog closed")
+        if typed:
+            shell("input keycombination 113 29; input keyevent 67")  # select all, delete
     raise CheckFailed("the address could not be typed")
 
 
@@ -238,8 +276,9 @@ def choices_stay():
     screenshot("kept")
     shell(f"am force-stop {PACKAGE}")
     launch(PACKAGE, ".MainActivity")
+    tap("Playlists")
     tap("tv")
-    tap("Show large")
+    tap("Show as grid")
     tap("Live One")
     plays("Live One after a restart")
     x, y, on = picture()
@@ -260,9 +299,10 @@ def big_list():
     screenshot("big")
     shell(f"am force-stop {PACKAGE}")
     print("      ", " ".join(shell(f"am start -W -n {PACKAGE}/.MainActivity | grep -E 'TotalTime|LaunchState'").split()))
+    tap("Playlists")
     tap("iptv")
     wait_for("the list is still there after a restart", lambda: any(re.match(r"Search \d{4,} entries", t) for t in texts()), 30)
-    tap("iptv")
+    tap("Videos")
 
 
 def search_and_groups():
@@ -287,11 +327,11 @@ def same_link_again():
     """The same link again renews the list instead of adding a second one"""
     open_link(PUBLIC)
     time.sleep(8)
-    if "IPTV 2" in texts():
-        raise CheckFailed("a second list")
-    tap("IPTV")
-    if texts().count("IPTV") != 1:
+    tap("Videos")
+    tap("Playlists")
+    if "IPTV 2" in texts() or texts().count("IPTV") != 1:
         raise CheckFailed(f"lists: {texts()}")
+    back()
     ok("one list called IPTV")
 
 
@@ -307,14 +347,36 @@ def loading_and_errors():
     tap("Close")
 
 
+def check_transport_contrast():
+    for _ in range(4):
+        visible=list(tree().iter("node"))
+        controls=[]
+        for direction in ("Back ", "Forward "):
+            node=next((n for n in visible if n.get("content-desc","").startswith(direction)
+                       and n.get("content-desc","").endswith("seconds")),None)
+            if node is not None:
+                controls.append(tuple(map(int,re.findall(r"\d+",node.get("bounds")))))
+        if len(controls)==2:
+            raw=adb("exec-out","screencap",binary=True)
+            if all(bright_media_control_contrast(raw,bounds) for bounds in controls):
+                screenshot("live-transport-contrast")
+                return
+        # Existing safe video tap reveals transient controls, without changing play state.
+        shell("input tap 540 1500")
+        time.sleep(0.3)
+    screenshot("live-transport-contrast-failure")
+    raise CheckFailed("White secondary transport icons need accessible dark backplates on bright synthetic video")
+
+
 def channels():
     """Channels: live, off air, HLS without saying so, closed, a web page, YouTube"""
     wait_for("the logo was asked for", lambda: "/a.png" in Internet.asked, 15)
     screenshot("cards")
-    tap("Show large")
+    tap("Show as grid")
     tap("Live One")
     plays("Live One")
     screenshot("live")
+    check_transport_contrast()
     shell("cmd media_session dispatch next")
     see("Off air", 20)
     screenshot("offair")
@@ -383,7 +445,7 @@ def from_a_file():
     """A list saved on the phone"""
     path = os.path.join(FOLDER, "saved.m3u8")
     with open(path, "w") as f:
-        f.write(LIST)
+        f.write(LIST + ("\n# synthetic ignored padding" * 170) + "\n")
     adb("push", path, "/sdcard/Download/saved.m3u8")
     shell("content call --uri content://media --method scan_file --arg /sdcard/Download/saved.m3u8", check=False)
     shell(f"am force-stop {PACKAGE}")
@@ -399,7 +461,132 @@ def from_a_file():
         if "Just once" in texts():
             tap("Just once")
     see("Live One", 20)
+    wait_for("Rust playlist index in signed local file path", lambda: "structural index native=true" in shell("logcat -d -s AIDX-list", check=False), 20)
     screenshot("file")
+
+
+def open_settings_menu():
+    def on_menu():
+        visible = texts()
+        return (visible.count("Settings") >= 2 and "AIDX" in visible
+                and any(text in ("Player", "Library & access", "App")
+                        or text.startswith(("Brain", "Playback", "About & updates", "Streaming & downloads"))
+                        for text in visible))
+    def opened():
+        if on_menu():
+            return True
+        tap("Settings", last=True)
+        return on_menu()
+    wait_for("real Settings menu opened", opened, 40)
+
+
+
+def shared_updates_page():
+    """Real shrunk About & updates page exposes installed build and channel controls."""
+    open_settings_menu()
+    scroll_settings("About & updates")
+    tap("About & updates", exact=False)
+    see("Installed")
+    seen = shell(f"dumpsys package {PACKAGE} | grep 'versionCode=' | head -1")
+    version = re.search(r"versionCode=(\d+)", seen)
+    if not version:
+        raise CheckFailed("installed versionCode unavailable")
+    see(f"(build {version.group(1)})")
+    def channel():
+        return named_toggle(tree(), "Experimental updates")
+    def is_enabled(expected):
+        current = channel()
+        return current is not None and current[2] == expected
+    for _ in range(4):
+        if channel():
+            break
+        shell("input swipe 540 1700 540 800 300")
+        time.sleep(0.8)
+    x, y, initial = wait_for("experimental channel switch rendered", channel, 20)
+    try:
+        shell(f"input tap {x} {y}")
+        wait_for("experimental channel changed", lambda: is_enabled(not initial), 20)
+        screenshot("shared-updater")
+    finally:
+        current = wait_for("channel switch still present", channel, 20)
+        if current[2] != initial:
+            shell(f"input tap {current[0]} {current[1]}")
+            wait_for("original experimental channel restored", lambda: is_enabled(initial), 20)
+    # Require an actual native metadata scan if the real product feed is reachable;
+    # the independent signed shared library fixture exercises object+array and fallback.
+    # No real APK download/install is triggered here.
+    logs = shell("logcat -d -s N2K02Updater:I", check=False)
+    native = "Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs
+    with open(os.path.join(OUT, "updater-native-metadata.json"), "w") as output:
+        json.dump({"actual_native_metadata_scan": native}, output)
+    print("Actual public updater native metadata scan: " + str(native), flush=True)
+    back()
+    tap("Home", last=True)
+    see("Link")
+
+
+
+from neutral_palette import assert_neutral_dark, verify_palette_fixture
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
+
+def check_status_bar(dark):
+    wait_for("visible clock contrast in system " + ("dark" if dark else "light"),
+             lambda: status_bar_contrast(adb("exec-out", "screencap", binary=True), dark), 20)
+
+
+def scroll_settings(label):
+    for first, last in ((1750, 650), (650, 1750)):
+        for _ in range(7):
+            if any(text == label or text.startswith(label + ",") or text.startswith(label + "\n")
+                   for text in texts()):
+                return
+            shell(f"input swipe 540 {first} 540 {last} 300")
+            time.sleep(.8)
+    raise CheckFailed("Missing grouped Settings item: " + label)
+
+
+def legacy_theme_backup():
+    """A real old backup can restore other preferences but cannot re-enable its old dark override."""
+    shell("cmd uimode night no")
+    time.sleep(2)
+    open_settings_menu()
+    scroll_settings("Playback")
+    tap("Playback", exact=False)
+    before = wait_for("labelled grouped Play next switch", lambda: named_toggle(tree(), "Play next"), 20)
+    initial = before[2]
+    back()
+    scroll_settings("Backup & permissions")
+    tap("Backup & permissions", exact=False)
+    see("Permissions")
+    if any(text in ("Look", "Light", "Dark", "Like the phone") for text in texts()):
+        raise CheckFailed("Retired app theme selector still visible")
+    screenshot("grouped-backup-permissions")
+    name = "legacy-theme-fixture.txt"
+    path = os.path.join(FOLDER, name)
+    with open(path, "w") as output:
+        output.write("AIDX backup 1\naidx_settings\tshade\ts\tDARK\naidx_settings\tautoNext\tb\t" + str(not initial).lower() + "\n")
+    adb("push", path, "/sdcard/Download/" + name)
+    shell("content call --uri content://media --method scan_file --arg /sdcard/Download/" + name, check=False)
+    tap("Restore", exact=False)
+    if not any(name in text for text in texts()):
+        tap("Show roots")
+        tap("Downloads")
+    tap(name, exact=False)
+    see("Backup & permissions")
+    check_status_bar(False)  # old DARK entry must not affect the system-light app
+    back()
+    open_settings_menu()
+    scroll_settings("Playback")
+    tap("Playback", exact=False)
+    def changed():
+        current = named_toggle(tree(), "Play next")
+        return current if current and current[2] != initial else None
+    current = wait_for("other old backup preference restored", changed, 20)
+    shell(f"input tap {current[0]} {current[1]}")
+    wait_for("original Play next restored via real grouped toggle",
+             lambda: (control := named_toggle(tree(), "Play next")) and control[2] == initial, 20)
+    screenshot("grouped-playback-toggle")
+    tap("Home", last=True)
 
 
 def reliability():
@@ -436,9 +623,10 @@ def reliability():
     frame("Home", "reliability-home")
     tap("Settings", last=True)
     frame("Settings", "reliability-settings")
-    tap("Playback")
+    tap("Playback", exact=False)
     frame("Playback", "reliability-playback-settings")
     back()
+    legacy_theme_backup()
     # CI has a disposable fresh device; restore its settings after the layout check.
     font = shell("settings get system font_scale").strip()
     try:
@@ -446,8 +634,29 @@ def reliability():
         time.sleep(3)
         tap("Home", last=True)
         frame("Home", "reliability-home-dark-large")
+        check_status_bar(True)
         tap("Settings", last=True)
         frame("Settings", "reliability-settings-dark-large")
+        check_status_bar(True)
+        verify_palette_fixture()
+        assert_neutral_dark(adb("exec-out", "screencap", binary=True))
+        verify_update_hero_fixture()
+        scroll_settings("About & updates")
+        tap("About & updates", exact=False)
+        see("Installed")
+        wait_for("update status hero painted", lambda: any(n.get("text") in (
+            "Check for updates", "Checking for updates", "You're up to date",
+            "New update available", "Update needs attention") for n in tree().iter("node")), 20)
+        time.sleep(2)
+        assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), list(tree().iter("node")))
+        screenshot("shared-updater-dark-large")
+        back()
+        tap("Playback", exact=False)
+        frame("Playback", "reliability-playback-dark-large")
+        shell("cmd uimode night no")
+        time.sleep(3)
+        check_status_bar(False)
+        frame("Playback", "reliability-playback-light-large")
     finally:
         if re.fullmatch(r"[0-9.]+", font):
             shell(f"settings put system font_scale {font}")
@@ -461,6 +670,8 @@ def reliability():
     baseline["observed_start_to_playing_ms"] = round((time.monotonic() - began) * 1000)
     wait_for("video decoder used", pictures, 30)
     plays("synthetic video")
+    wait_for("actual Rust learner parity on the minified release",
+             lambda: all(marker in shell("logcat -d -s AIDX-AI", check=False) for marker in ("RUST_LEARNER_PARITY_OK", "RUST_INTRO_MATCH_PARITY_OK", "RUST_SUBTITLE_UTF8_PARITY_OK", "RUST_PLAYLIST_INDEX_PARITY_OK", "RUST_SCENE_ANALYSIS_PARITY_OK", "RUST_LOCAL_MEDIA_DOMAIN_OK")), 30)
     baseline["decoder_log"] = pictures()
     baseline["playing_pss_kib"] = measure_pss()
     screenshot("reliability-player")
@@ -499,8 +710,62 @@ def reliability():
         raise CheckFailed("Quit left playback alive after a deliberate reopen")
 
 
+def progressive_rust_route():
+    """Real minified app UI and ordinary progressive HTTP range path, native ARNE self-check."""
+    open_settings_menu()
+    for _ in range(5):
+        if any("Streaming & downloads" in label for label in texts()):
+            break
+        shell("input swipe 540 1750 540 650 300")
+        time.sleep(0.8)
+    tap("Streaming & downloads", exact=False)
+    see("Playback network")
+    see("Wi-Fi + mobile boost")
+    see("while the player is visible")
+    screenshot("shared-route-policy")
+    back()
+    tap("Home", last=True)
+    make_video(os.path.join(FOLDER,"progressive.mp4"))
+    before=len(Internet.progressive_requests)
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/progressive.mp4 -n {PACKAGE}/.PlayerActivity")
+    wait_for("actual finite 206 requests beyond probe preserving Media3 Icy-MetaData negotiation",
+             lambda: any(path=="/progressive.mp4" and status==206 and interval and interval[1]-interval[0]+1>=32768 and icy and bounded
+                         for path,status,interval,icy,bounded in Internet.progressive_requests[before:]),30)
+    wait_for("native shared adaptive selector safe-default decision in R8 app",
+             lambda: "event=SELECTOR_SELF_CHECK purpose=PLAYBACK reason=NONE value=1" in shell("logcat -d -s AIDX-ARNE",check=False),30)
+    plays("synthetic progressive video")
+    # Loopback HTTP must stay ordinary DEFAULT; it is not proof of real Wi-Fi/cellular traffic.
+    log=shell("logcat -d -s AIDX-ARNE",check=False)
+    if "event=sample route=DEFAULT purpose=PLAYBACK" not in log:
+        raise CheckFailed("ordinary progressive route not reported")
+    if re.search(r"route=(?:WIFI|MOBILE) purpose=PLAYBACK",log):
+        raise CheckFailed("synthetic local HTTP unexpectedly entered alternate route")
+    screenshot("shared-route-progressive")
+    previous_session = playback_states()[-1].record
+    # Regression: no fixed sleep for old Activity destruction. A new intent
+    # must acquire a new unique MediaSession even while the old screen exits.
+    shell("input keyevent KEYCODE_BACK")
+    # In a finite-looking 206 response even a single ICY field means the
+    # optimizer cannot assume byte representation. Preserve ordinary playback.
+    before=len(Internet.progressive_requests)
+    shell(f"am start -W -a android.intent.action.VIEW -d {AT}/icy.mp4 -n {PACKAGE}/.PlayerActivity")
+    def icy_requests():
+        return [row for row in Internet.progressive_requests[before:] if row[0]=="/icy.mp4"]
+    wait_for("ICY response probe plus ordinary playback request",
+             lambda: any(status==206 and interval==(0,1) and icy for _,status,interval,icy,_ in icy_requests()) and
+                     any(status==200 or interval and not bounded for _,status,interval,_,bounded in icy_requests()),30)
+    plays("synthetic ICY response ordinary fallback")
+    if playback_states()[-1].record == previous_session:
+        raise CheckFailed("Rapid reopen reused the old playback session")
+    ok("rapid local progressive-to-ICY reopen owns a new playback session")
+    if any(interval and interval[1]-interval[0]+1>2 and bounded for _,_,interval,_,bounded in icy_requests()):
+        raise CheckFailed("ICY response entered optimized finite ranges")
+    screenshot("shared-route-icy-fallback")
+    back()
+
+
 PARTS = {
-    "reliability": [start, reliability],
+    "reliability": [start, shared_updates_page, reliability, progressive_rust_route],
     "player": [start, loading_and_errors, channels, pause_for_long],
     "choices": [start, loading_and_errors, rotation_lock, choices_stay, from_other_apps, from_a_file, leave_while_it_loads],
     "public": [start, public_list, search_and_groups, same_link_again, big_list],

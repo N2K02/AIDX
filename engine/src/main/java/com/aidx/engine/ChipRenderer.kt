@@ -82,8 +82,9 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
         val f = format
         val to = real ?: return
         val work = if (f == null) ChipWork.DIRECT else ChipRoute.work(
-            guard.work, ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1), f.drmInitData != null, tuning.brainOn || tuning.look.changed, tuning.saveBattery, tuning.thermal,
+            guard.work, ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1), f.drmInitData != null, tuning.brainOn || tuning.look.changed, tuning.chipSaving, tuning.thermal, tuning.plannedChip,
         )
+        EngineStats.chipCeiling = if (f == null || ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1) || f.drmInitData != null || guard.refused) ChipWork.DIRECT else guard.work
         if (work != ChipWork.DIRECT && f != null) {
             val s = screen ?: ChipScreen.open(tuning).also { screen = it }
             if (s != null && !s.broken) {
@@ -95,8 +96,10 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
         }
         if (output !== to) { screen?.detach(forget = true); give(to) }
         EngineStats.chip = null
+        EngineStats.upscaleMs = 0f
         if (f == null) return
-        val why = ChipRoute.why(guard.refused, ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1), f.drmInitData != null, tuning.brainOn || tuning.look.changed, tuning.saveBattery, tuning.thermal)
+        val why = ChipRoute.why(guard.refused, ChipRoute.hdr(f.colorInfo?.colorTransfer ?: -1), f.drmInitData != null, tuning.brainOn || tuning.look.changed, tuning.chipSaving, tuning.thermal)
+        if (tuning.plannedChip == ChipWork.DIRECT && !tuning.chipSaving && !guard.refused && tuning.thermal < 4) { EngineStats.gpuNote = "AI energy plan"; return }
         if (why != EngineStats.gpuNote) { EngineStats.gpuNote = why; EngineStats.event(SystemClock.elapsedRealtime(), "Brain: video chip draws alone, $why") }
     }
 
@@ -111,6 +114,7 @@ internal class ChipRenderer(builder: MediaCodecVideoRenderer.Builder, private va
         format = null
         screen?.detach() // AIDX's own decoder may need the screen next
         EngineStats.chip = null
+        EngineStats.chipCeiling = ChipWork.FULL
     }
 
     override fun onReset() {
@@ -225,7 +229,7 @@ internal class ChipScreen private constructor(private val tuning: Tuning) {
         val f = format ?: return
         if (enlarged && !g.enlarging) { gate.late(SystemClock.elapsedRealtime()); EngineStats.upscaleMs = 0f; return }
         if (tuning.thermal < 3) tuning.chip.learn(f.width, f.height, f.frameRate, g.work)
-        work = g.work
+        work = ChipWork.entries[maxOf(g.work.ordinal, tuning.plannedChip?.ordinal ?: 0)]
         EngineStats.event(SystemClock.elapsedRealtime(), if (g.work == ChipWork.LIGHT) "Brain: fewer extras, the GPU ran late" else "Brain: video chip draws directly, the GPU ran late")
     }
 

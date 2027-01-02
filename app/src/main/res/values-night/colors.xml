@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_back">#FF2B2930</color>
-    <color name="widget_ink">#FFE6E0E9</color>
-    <color name="widget_dim">#FFCAC4D0</color>
+    <color name="widget_back">@color/n2k02_surface_container_low</color>
+    <color name="widget_ink">@color/n2k02_on_surface</color>
+    <color name="widget_dim">@color/n2k02_on_surface_variant</color>
+    <color name="widget_accent">@color/n2k02_control_accent</color>
 </resources>
