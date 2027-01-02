@@ -2,6 +2,7 @@
 
 - Improved: Rust online learner computes each symmetric covariance pair once.
 - Added: Exact bitwise reference tests across model sizes and malformed states.
+- Improved: Preserve the same symmetric model output and rejection of malformed states.
 
 ## Stable
 - Improved: Automatic network selection and supported media streaming recovery.
