@@ -9,14 +9,21 @@ fn describe(px:&[i32],w:usize,h:usize,out:&mut[f32;FEATURES])->bool{
     out.fill(0.0);
     let mut areas=[0u32;6];
     let unit=1.0f32/(px.len() as f32);
-    for y in 0..h {
-        for x in 0..w{
-            let p=px[y*w+x] as u32;
-            let r=(p>>16)&255;let g=(p>>8)&255;let b=p&255;
-            out[((r>>6)*16+(g>>6)*4+(b>>6)) as usize]+=unit;
-            let a=y*2/h*3+x*3/w;
-            out[64+a]+=(r as f32*0.21+g as f32*0.72+b as f32*0.07)/255.0;
-            areas[a]+=1;
+    // Exact ceil boundaries of floor(x*3/w), including widths 1 and 2.
+    // Process each row in original pixel order; no division per pixel.
+    let first=w.div_ceil(3);
+    let second=(2*w).div_ceil(3);
+    for (y,row) in px.chunks_exact(w).enumerate() {
+        let base=y*2/h*3;
+        for (column,band) in [&row[..first],&row[first..second],&row[second..]].into_iter().enumerate(){
+            let a=base+column;
+            for &pixel in band {
+                let p=pixel as u32;
+                let r=(p>>16)&255;let g=(p>>8)&255;let b=p&255;
+                out[((r>>6)*16+(g>>6)*4+(b>>6)) as usize]+=unit;
+                out[64+a]+=(r as f32*0.21+g as f32*0.72+b as f32*0.07)/255.0;
+            }
+            areas[a]+=band.len() as u32;
         }
     }
     for a in 0..6{out[64+a]=out[64+a]/areas[a].max(1) as f32*0.5;}
@@ -101,6 +108,39 @@ pub unsafe extern "C" fn aidx_scene_starts(times:*const i64,samples:*const f32,n
 #[cfg(test)]
 mod tests{
     use super::*;
+    fn descriptor_reference(px:&[i32],w:usize,h:usize)->[f32;FEATURES]{
+        let mut out=[0.0;FEATURES];
+        let mut areas=[0u32;6];
+        let unit=1.0f32/(px.len() as f32);
+    for y in 0..h {
+        for x in 0..w{
+            let p=px[y*w+x] as u32;
+            let r=(p>>16)&255;let g=(p>>8)&255;let b=p&255;
+            out[((r>>6)*16+(g>>6)*4+(b>>6)) as usize]+=unit;
+            let a=y*2/h*3+x*3/w;
+            out[64+a]+=(r as f32*0.21+g as f32*0.72+b as f32*0.07)/255.0;
+            areas[a]+=1;
+        }
+    }
+        for a in 0..6{out[64+a]=out[64+a]/areas[a].max(1) as f32*0.5;}
+        out
+    }
+    #[test]fn descriptor_bands_preserve_exact_pixel_accumulation(){
+        let mut seed=17u32;
+        let mut dimensions=Vec::new();
+        for w in 1..=17 {for h in 1..=17 {dimensions.push((w,h));}}
+        dimensions.extend([(1,MAX_PIXELS),(MAX_PIXELS,1),(256,256),(255,257)]);
+        for (w,h) in dimensions {
+            let px:Vec<i32>=(0..w*h).map(|_|{
+                seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32
+            }).collect();
+            let expected=descriptor_reference(&px,w,h);
+            let mut actual=[0.0;FEATURES];
+            assert!(describe(&px,w,h,&mut actual));
+            assert_eq!(actual.map(f32::to_bits),expected.map(f32::to_bits),"dimensions {w}x{h}");
+        }
+    }
     #[test]fn descriptor_and_bounds(){
         let mut out=[0.0;FEATURES];
         assert!(describe(&[0xff0000;6],3,2,&mut out));

@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Rust scene descriptors use contiguous pixel bands instead of per-pixel region division, preserving exact feature values.
 - Improved: Modern dropdowns replace scrolling choice rows for folders, channel groups, playlists, languages and player settings.
 - Improved: Long option lists are searchable, with the current selection clearly marked.
 - Improved: History, series and queue controls are easier to browse vertically.
