@@ -5,7 +5,7 @@ import unittest
 import zipfile
 
 from performance_contract import (apk_metrics, compare_apks, compare_runs, cpu_delta, elf_load_alignments,
-                                  jni_names, playback_report, proc_stat, require_verified_updater_pair)
+                                  jni_names, playback_report, proc_stat, require_verified_updater_pair, require_manual_updater_payload)
 
 
 def elf(align, machine=183):
@@ -76,6 +76,24 @@ class PerformanceTest(unittest.TestCase):
             elf_load_alignments(elf(16384)[:100])
         with self.assertRaises(AssertionError):
             elf_load_alignments(b"invalid")
+
+    def test_manual_updater_retirement_preserves_native_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, trial = [os.path.join(tmp, name) for name in ("a.apk", "b.apk")]
+            apk(base, network=True, updater=True)
+            apk(trial, network=True)
+            require_manual_updater_payload(trial)
+            self.assertEqual(240, compare_apks(base, trial)["delta_bytes_candidate_minus_stable"]["retired_updater_uncompressed_bytes"])
+            with self.assertRaisesRegex(AssertionError, "retired updater"):
+                require_manual_updater_payload(base)
+            apk(trial, network=True, updater=True, partial=True)
+            with self.assertRaisesRegex(AssertionError, "native feature or ABI"):
+                compare_apks(base, trial)
+            apk(trial)
+            with self.assertRaisesRegex(AssertionError, "NetworkCore ABI"):
+                require_manual_updater_payload(trial)
+            with self.assertRaisesRegex(AssertionError, "native feature or ABI"):
+                compare_apks(base, trial)
 
     def test_jni_names_are_exact_dynamic_symbols(self):
         text = ("   42: 0001  272 FUNC GLOBAL DEFAULT 14 Java_com_aidx_engine_AidxNative_create\n"

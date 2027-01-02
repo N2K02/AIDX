@@ -20,11 +20,13 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'implementation\("dev\.n2k02:updater:([^"]+)"\)', build)
         self.assertEqual(1, len(versions))
-        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-11a68d0c2f74'))
-        if versions[0] == '0.1.0-exp-11a68d0c2f74':
-            self.assertIn('163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698', build)
+        self.assertIn(versions[0], ('0.1.54', '0.1.0-exp-3de2e7f2c331'))
+        if versions[0] == '0.1.0-exp-3de2e7f2c331':
+            self.assertIn('e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f', build)
             self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
             self.assertIn('jni/$abi/libn2k02_updater_metadata.so', build)
+            self.assertIn('check(entry == null)', build)
+            self.assertNotIn('0.1.0-exp-11a68d0c2f74', build)
         self.assertIn('0.1.0-exp-bbf520932885', build)
         self.assertIn('dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812', build)
         self.assertIn('dependsOn(verifyDashboardThemeArtifact)', build)

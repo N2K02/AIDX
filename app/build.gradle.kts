@@ -56,9 +56,9 @@ val themeChecksum = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b387
 dependencies {
     implementation(project(":engine"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") { version { strictly("0.1.0-exp-3de2e7f2c331") } }
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62")
     implementation("androidx.compose.material3:material3:$material3Version")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -88,7 +88,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.54")
             // Accept only this independently verified experiment, not arbitrary previews.
-            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -138,8 +138,8 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 }
 
 // Resolve the original external AAR in isolation, not AGP's project-artifact variants.
-val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
-val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
+val networkCoreVersion = "0.1.0-exp-504f687a4a62"
+val networkCoreChecksum = "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a"
 val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
@@ -165,18 +165,18 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     doLast {
         val version = configurations.getByName("implementation").dependencies
             .single { it.group == "dev.n2k02" && it.name == "updater" }.version
-        if (version == "0.1.0-exp-11a68d0c2f74") {
+        if (version == "0.1.0-exp-3de2e7f2c331") {
             val dep = dependencies.create("dev.n2k02:updater:$version@aar")
             val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
             val digest = MessageDigest.getInstance("SHA-256").digest(original.readBytes())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(digest == "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698") {
+            check(digest == "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f") {
                 "Experimental updater AAR does not match the independently verified Maven artifact"
             }
             ZipFile(original).use { aar ->
                 for (abi in listOf("arm64-v8a", "x86_64")) {
                     val entry = aar.getEntry("jni/$abi/libn2k02_updater_metadata.so")
-                    check(entry != null && entry.size > 0) { "Updater AAR missing $abi native metadata" }
+                    check(entry == null) { "Manual updater must not ship retired $abi native metadata" }
                 }
             }
         }

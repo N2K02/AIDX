@@ -80,8 +80,13 @@ def compare_apks(stable, candidate):
     network_libs = {f"lib/{abi}/libn2k02_network_jni.so" for abi in abis}
     updater_libs = {f"lib/{abi}/libn2k02_updater_metadata.so" for abi in abis}
     extra = set(b["libraries"]) - set(a["libraries"])
-    if set(a["libraries"]) - set(b["libraries"]) or extra not in (set(), network_libs, updater_libs, network_libs | updater_libs):
-        raise AssertionError("native feature or ABI set differs; only verified complete NetworkCore and updater pairs may be added")
+    removed = set(a["libraries"]) - set(b["libraries"])
+    # The exact manual updater publication retires its complete metadata JNI pair.
+    # No decoder, NetworkCore or other native library may disappear.
+    if removed not in (set(), updater_libs) or extra not in (set(), network_libs, updater_libs, network_libs | updater_libs):
+        raise AssertionError("native feature or ABI set differs; only verified complete NetworkCore and updater pairs may be added or the retired updater pair removed")
+    retired_raw = sum(a["libraries"][name]["uncompressed"] for name in removed)
+    retired_zip = sum(a["libraries"][name]["compressed"] for name in removed)
     network_extra, updater_extra = extra & network_libs, extra & updater_libs
     network_raw = sum(b["libraries"][name]["uncompressed"] for name in network_extra)
     network_zip = sum(b["libraries"][name]["compressed"] for name in network_extra)
@@ -104,10 +109,12 @@ def compare_apks(stable, candidate):
     deltas["new_networkcore_compressed_bytes"] = network_zip
     deltas["new_updater_uncompressed_bytes"] = updater_raw
     deltas["new_updater_compressed_bytes"] = updater_zip
-    if deltas["native_uncompressed_bytes"] - network_raw - updater_raw > 64 * 1024:
+    deltas["retired_updater_uncompressed_bytes"] = retired_raw
+    deltas["retired_updater_compressed_bytes"] = retired_zip
+    if deltas["native_uncompressed_bytes"] + retired_raw - network_raw - updater_raw > 64 * 1024:
         raise AssertionError(f"native payload grew by {deltas['native_uncompressed_bytes']} bytes")
     # Preserve the existing APK growth allowance excluding the separately bounded feature.
-    if deltas["apk_bytes"] - network_zip - updater_zip > max(64 * 1024, a["apk_bytes"] // 100) + (64 * 1024 if network_extra else 0) + (32 * 1024 if updater_extra else 0):
+    if deltas["apk_bytes"] + retired_zip - network_zip - updater_zip > max(64 * 1024, a["apk_bytes"] // 100) + (64 * 1024 if network_extra else 0) + (32 * 1024 if updater_extra else 0):
         raise AssertionError(f"APK grew by {deltas['apk_bytes']} bytes")
     return {"stable": a, "candidate": b, "delta_bytes_candidate_minus_stable": deltas}
 
@@ -204,3 +211,15 @@ def require_verified_updater_pair(path):
         raise AssertionError("missing or invalid updater native metadata ABI")
     if sum(metrics["libraries"][name]["uncompressed"] for name in entries) > 512 * 1024:
         raise AssertionError("updater native payload exceeds separate budget")
+
+
+def require_manual_updater_payload(path):
+    """Current exact manual-only updater must not contain retired JNI; verify all shipped ELF ABIs."""
+    metrics = apk_metrics(path)
+    if any(name.endswith("/libn2k02_updater_metadata.so") for name in metrics["libraries"]):
+        raise AssertionError("retired updater native metadata ABI present")
+    for abi in ("arm64-v8a", "x86_64"):
+        if f"lib/{abi}/libn2k02_network_jni.so" not in metrics["libraries"]:
+            raise AssertionError("missing verified NetworkCore ABI")
+    if any(e["load_min_alignment"] < 16384 for e in metrics["libraries"].values()):
+        raise AssertionError("candidate contains a native library without 16 KiB ELF alignment")

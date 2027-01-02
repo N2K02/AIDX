@@ -209,7 +209,7 @@ jobs:
             --out "$APK_NAME.apk" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --print-certs "$APK_NAME.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
           "$BT/zipalign" -c -P 16 4 "$APK_NAME.apk"
-          PYTHONPATH=.github/scripts python3 -c 'from performance_contract import require_verified_updater_pair; import sys; require_verified_updater_pair(sys.argv[1])' "$APK_NAME.apk"
+          PYTHONPATH=.github/scripts python3 -c 'from performance_contract import require_manual_updater_payload; import sys; require_manual_updater_payload(sys.argv[1])' "$APK_NAME.apk"
           # A manual-only app must not acquire Shizuku manifest privilege from a library.
           MANIFEST=$("$BT/aapt2" dump xmltree "$APK_NAME.apk" --file AndroidManifest.xml) || exit 1
           if grep -E 'moe[.]shizuku[.]manager[.]permission[.]API_V23|moe[.]shizuku[.]client[.]V3_SUPPORT|rikka[.]shizuku[.]ShizukuProvider' <<< "$MANIFEST"; then
