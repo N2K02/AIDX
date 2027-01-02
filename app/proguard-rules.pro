@@ -12,3 +12,4 @@
 
 -keepclasseswithmembernames class com.aidx.app.SceneNative { native <methods>; }
 -keepclasseswithmembernames class com.aidx.app.LocalMediaNative { native <methods>; }
+-keepclasseswithmembernames class com.aidx.app.IntroBookNative { native <methods>; }

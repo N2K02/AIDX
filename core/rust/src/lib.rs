@@ -10,6 +10,7 @@
 mod learner;
 mod speech_cut;
 mod intro;
+mod intro_book;
 mod utf8;
 mod playlist;
 mod scenes;

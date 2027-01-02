@@ -1,8 +1,7 @@
 ## Experimental
-
-- Improved: Rust online learner computes each symmetric covariance pair once.
-- Added: Exact bitwise reference tests across model sizes and malformed states.
-- Improved: Preserve the same symmetric model output and rejection of malformed states.
+- Improved: Find saved video openings using the existing Rust engine without splitting every stored record.
+- Improved: Preserve first matching entry, signed time values and the existing stored format.
+- Improved: Keep the original lookup when native code is unavailable or input requires Android text handling.
 
 ## Stable
 - Improved: Automatic network selection and supported media streaming recovery.
