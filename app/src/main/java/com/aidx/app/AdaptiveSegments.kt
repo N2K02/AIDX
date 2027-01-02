@@ -54,6 +54,13 @@ internal object SegmentWindowPolicy {
         PlaybackNetworkMode.TURBO->20_000
         else->0
     }
+    // Avoid speculative competition with a starving player or one already
+    // comfortably buffered. Limit each window to remaining useful headroom.
+    fun usefulWindowMs(mode:PlaybackNetworkMode,bufferedMs:Long):Long {
+        if(bufferedMs<8_000)return 0
+        val goal=when(mode){PlaybackNetworkMode.INTELLIGENT->35_000L;PlaybackNetworkMode.TURBO->50_000L;else->0L}
+        return minOf(durationMs(mode),(goal-bufferedMs).coerceAtLeast(0)).takeIf{it>=2_000}?:0L
+    }
     fun allowedUri(root:Uri,uri:Uri):Boolean = uri.scheme.equals("https",true)&&
         uri.host.equals(root.host,true)&&uri.port==root.port&&uri.userInfo==null&&uri.query==null&&
         AdaptiveWorkers.publicHost(uri.host.orEmpty(),false)
@@ -177,8 +184,8 @@ internal class AdaptiveSegments(context:Context) {
         }
         val item=eligible(p)?:run{ArneDiagnostics.log.event(Event.BLOCK,Purpose.PREFETCH,Reason.INELIGIBLE);cancel();return}
         val root=item.localConfiguration!!.uri
-        val duration=SegmentWindowPolicy.durationMs(settings.networkMode)
-        if(duration<=0)return
+        val duration=SegmentWindowPolicy.usefulWindowMs(settings.networkMode,p.totalBufferedDuration)
+        if(duration<=0){cancel();return}
         val from=p.bufferedPosition.coerceAtLeast(p.currentPosition)
         if(from>=p.duration-1000)return
         val remaining=p.duration-from
